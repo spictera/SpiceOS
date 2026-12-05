@@ -1,20 +1,20 @@
 # Resident libraries
 
-Active resident library implementations and public headers live here:
+| Registered library | Purpose |
+| --- | --- |
+| `exec.library` | Task scheduling, memory, messaging, and library and device interfaces. Implemented in `exec/`. |
+| `device.library` | Hardware registration, enumeration, and driver lookup. |
+| `display.library` | Framebuffer presentation, input, and cursor interfaces for Workbench. |
+| `dos.library` | File, directory, and command APIs over `filesystem.service`. Version 2 adds flag-based open and file-size queries. Later versions add file replacement, batch moves, and metadata and access operations. |
+| `network.library` | Application IPC client for `networking.service`. |
+| `location.library` | Location preferences and user-supplied manual coordinates. |
+| `program.library` | Trusted resident image loading and capability relocations. Loaded images remain resident while callbacks can use them. |
+| `virtio.device` | Compatibility library for VirtIO block I/O. Implemented in `devices/virtio.block/`. |
+| `ethernet.library` | Raw NIC interface used by the networking service. Implemented in `devices/virtio.network/`. |
 
-- `device_library`: hardware registration, enumeration and driver lookup.
-- `display_library`: framebuffer presentation and raw input for LVGL.
-- `dos_library`: file, directory and command APIs over filesystem.service.
-  Version 2 appends flag-based open/error reporting and file-size queries for
-  the newlib descriptor adapter; the version 1 function-table prefix is retained.
-- `network_library`: IPC client interface to networking.service.
-- `program_library`: trusted resident image loading and capability relocations.
-  Application linker scripts retain constructor/destructor arrays for the newlib
-  startup adapter; images remain resident while their callbacks can be used.
-
-Exec remains in `exec/`. Its `InitExecLibrary.c` registers the resident libraries
-and provides the current library-opening interface. Device-specific libraries
-remain with their drivers under `devices/`.
+[`InitExecLibrary.c`](../exec/InitExecLibrary.c) registers these libraries at
+startup. Application linker scripts retain constructor and destructor arrays
+for the newlib startup adapter.
 
 Include public headers using workspace-relative paths, for example
 `#include <libraries/dos_library.h>`. Objects are built under `build/libraries/`.
