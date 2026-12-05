@@ -1,4 +1,4 @@
-/* WASI Preview 1 imports implemented by SASOS. Offsets and all wasi32
+/* WASI Preview 1 imports implemented by SPICEOS. Offsets and all wasi32
  * structures use the guest's 32-bit ABI, independently of CHERI pointer size. */
 enum {
 	WASI_BADF = 8, WASI_FAULT = 21, WASI_INVAL = 28, WASI_IO = 29,
@@ -265,7 +265,7 @@ static void PathOpen(wasm_exec_env_t exec, uint64_t *a)
 
 	if (!app || fd != 3 || !app->preopened || a[1] > 1 || a[4] || a[5] & ~allowed || a[6] || a[7]) return;
 
-	char path[SASOS_FS_MAX_PATH + 1];
+	char path[SPICE_FS_MAX_PATH + 1];
 
 	if (!length || length >= sizeof(path) - sizeof(preopen)) return;
 

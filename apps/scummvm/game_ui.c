@@ -85,7 +85,7 @@ static void Worker(void)
 {
 	char *argv[] = {"LureGame","--auto-detect","--path=/Lure","--extrapath=/Lure",
 	                "--music-driver=adlib",NULL};
-	outcome = SasosNewlibRunMain(5,argv,scummvm_port_main);
+	outcome = SpiceOSNewlibRunMain(5,argv,scummvm_port_main);
 	lure_audio_stop();
 	__atomic_store_n(&finished,1,__ATOMIC_RELEASE);
 }

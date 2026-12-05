@@ -4,9 +4,9 @@
  typedef ucontext_t mcontext_t;
  #elif OS(QNX)
  #include <ucontext.h>
--#elif !OS(SASOS)
-+#elif OS(SASOS)
-+#include <sasos/register_snapshot.h>
+-#elif !OS(SPICEOS)
++#elif OS(SPICEOS)
++#include <spiceos/register_snapshot.h>
 +#else
  #include <sys/ucontext.h>
  #endif
@@ -16,7 +16,7 @@
  #endif
  }
 +
-+#elif OS(SASOS)
++#elif OS(SPICEOS)
 +
 +using PlatformRegisters = ExecRegisterSnapshot_t;
  

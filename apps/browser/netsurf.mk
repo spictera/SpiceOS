@@ -116,15 +116,15 @@ BROWSER_OBJECTS += $(BROWSER_MATH_OBJECTS) build/browser/platform_runtime.o
 $(BROWSER_MATH_OBJECTS): WB_CFLAGS += -Iapps/browser/math -D_GNU_SOURCE -Dhidden= -Dweak=__attribute__\(\(weak\)\) -Ithird_party/musl/src/internal -Ithird_party/musl/arch/generic -Ithird_party/musl/src/math -Ithird_party/musl/src/time
 BROWSER_QJS_SOURCES = quickjs.c dtoa.c libregexp.c libunicode.c
 BROWSER_QJS_OBJECTS = $(addprefix build/browser/quickjs/,$(BROWSER_QJS_SOURCES:.c=.o))
-$(BROWSER_QJS_OBJECTS): apps/browser/patches/quickjs-sasos.patch
+$(BROWSER_QJS_OBJECTS): apps/browser/patches/quickjs-spiceos.patch
 BROWSER_OBJECTS += $(BROWSER_QJS_OBJECTS)
-$(BROWSER_QJS_OBJECTS): WB_CFLAGS += -DQJS_SASOS -D__STDC_NO_ATOMICS__=1 -DNO_TM_GMTOFF -D_GNU_SOURCE
+$(BROWSER_QJS_OBJECTS): WB_CFLAGS += -DQJS_SPICEOS -D__STDC_NO_ATOMICS__=1 -DNO_TM_GMTOFF -D_GNU_SOURCE
 HOST_CXX ?= c++
 BROWSER_CXX_VERSION = $(shell $(HOST_CXX) -dumpversion)
 BROWSER_CXX_MACHINE = $(shell $(HOST_CXX) -dumpmachine)
 BROWSER_HB_FLAGS = -DHB_TINY -fno-exceptions -fno-rtti -std=c++17 -Iapps/browser/cxx -Ithird_party/harfbuzz/src -isystem /usr/include/c++/$(BROWSER_CXX_VERSION) -isystem /usr/include/$(BROWSER_CXX_MACHINE)/c++/$(BROWSER_CXX_VERSION)
 BROWSER_OBJECTS += build/browser/harfbuzz/harfbuzz.o
-build/browser/harfbuzz/harfbuzz.o: third_party/harfbuzz/src/harfbuzz.cc apps/browser/patches/harfbuzz-sasos.patch | build/browser/libcss-native-patches.stamp
+build/browser/harfbuzz/harfbuzz.o: third_party/harfbuzz/src/harfbuzz.cc apps/browser/patches/harfbuzz-spiceos.patch | build/browser/libcss-native-patches.stamp
 	mkdir -p $(@D)
 	$(CC) -x c++ $(BROWSER_HB_FLAGS) $(BROWSER_INCLUDES) $(WB_CFLAGS) -O2 -fno-builtin -c $< -o $@
 -include $(BROWSER_QJS_OBJECTS:.o=.d) $(BROWSER_MATH_OBJECTS:.o=.d) build/browser/platform_runtime.d build/browser/harfbuzz/harfbuzz.d

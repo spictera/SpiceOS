@@ -25,7 +25,7 @@
 #include <bit>
 #include <wtf/StdLibExtras.h>
 #if CPU(CHERI_PURECAP)
-#include <wtf/SasosAtomicRef.h>
+#include <wtf/SpiceOSAtomicRef.h>
 #endif
 
 namespace JSC {
@@ -40,12 +40,12 @@ class RopeStringSnapshot final {
 public:
     uintptr_t load() const
     {
-        return std::bit_cast<uintptr_t>(WTF::SasosAtomicRef(m_value).load(std::memory_order_acquire));
+        return std::bit_cast<uintptr_t>(WTF::SpiceOSAtomicRef(m_value).load(std::memory_order_acquire));
     }
 
     void publish(uintptr_t value)
     {
-        WTF::SasosAtomicRef(m_value).store(std::bit_cast<void*>(value), std::memory_order_release);
+        WTF::SpiceOSAtomicRef(m_value).store(std::bit_cast<void*>(value), std::memory_order_release);
     }
 
 private:

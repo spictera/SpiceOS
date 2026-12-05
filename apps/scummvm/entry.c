@@ -16,10 +16,10 @@ static int Probe(int argc, char **argv)
 
 int app_main(int argc, char **argv)
 {
-	return SasosNewlibRunMain(argc,argv,Probe);
+	return SpiceOSNewlibRunMain(argc,argv,Probe);
 }
 
-/* The upstream null backend uses usleep. SASOS supplies nanosleep. */
+/* The upstream null backend uses usleep. SPICEOS supplies nanosleep. */
 int usleep(unsigned int microseconds)
 {
 	struct timespec delay = {

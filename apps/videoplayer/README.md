@@ -1,4 +1,4 @@
-Video Player is a separate native SASOS application, installed as `VideoPlayer`.
+Video Player is a separate native SpiceOS application, installed as `VideoPlayer`.
 Run `make run`, then choose Workbench > Video Player. The generated sample
 `/Videos/demo.mpg` is already in the playlist. Select a clip and press Play;
 Pause toggles pause/resume, Stop flushes playback, and the volume slider controls
@@ -10,12 +10,12 @@ Supported files are MPEG-1 program streams with MPEG-1 video and optional MP2
 audio (32, 44.1 or 48 kHz). Input dimensions are limited to 720x576, at 20–60 fps;
 output is a 256x144 preview with aspect-preserving letterboxing. Presentation
 follows decoded frames through a 16 ms GUI poll, subject to the available CPU
-budget; there is no fixed 10 fps cap. SASOSFS limits
+budget; there is no fixed 10 fps cap. SpiceFS limits
 individual files to 8 MiB. AVI, MPEG-2, MP4/H.264, seeking and network streaming
 are not implemented. Large/high-rate clips may exceed the machine's decode
 budget; the included sample is 160x120 at 25 fps.
 
-Decoding runs entirely on SASOS in a dedicated Exec task using the vendored MIT
+Decoding runs entirely on SpiceOS in a dedicated Exec task using the vendored MIT
 pl_mpeg decoder. It publishes frames through three ownership-tracked buffers;
 the canvas reads the displayed buffer directly and keeps ownership until it
 switches to the next picture. RGB conversion runs only when the GUI has consumed
@@ -53,7 +53,7 @@ The installer upgrades legacy 32-entry directories to 64 entries, preserving
 file contents and metadata. Before replacing an upgraded image it saves the
 original as `<image>.before-directory-upgrade`. The kernel can also mount
 legacy images directly, retaining their original 32-entry capacity.
-`make test-sasosfs-capacity` checks migration, metadata retention, backup and
+`make test-spicefs-capacity` checks migration, metadata retention, backup and
 failed-install atomicity; QEMU also supports `--legacy-layout --display-only`
 for a native legacy-mount smoke test.
 

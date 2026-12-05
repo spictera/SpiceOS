@@ -1,5 +1,5 @@
-#ifndef SASOS_SCUMMVM_GAME_BACKEND_H
-#define SASOS_SCUMMVM_GAME_BACKEND_H
+#ifndef SPICEOS_SCUMMVM_GAME_BACKEND_H
+#define SPICEOS_SCUMMVM_GAME_BACKEND_H
 #include "backends/graphics/null/null-graphics.h"
 #include "common/events.h"
 #include "graphics/surface.h"

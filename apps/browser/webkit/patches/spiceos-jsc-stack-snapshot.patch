@@ -4,8 +4,8 @@
  #include <wtf/BitVector.h>
  #include <wtf/PageBlock.h>
  #include <wtf/StdLibExtras.h>
-+#if OS(SASOS) && CPU(CHERI_PURECAP)
-+#include <wtf/SasosStackSnapshot.h>
++#if OS(SPICEOS) && CPU(CHERI_PURECAP)
++#include <wtf/SpiceOSStackSnapshot.h>
 +#endif
  #include <wtf/TZoneMallocInlines.h>
  
@@ -14,7 +14,7 @@
      conservativeRoots.add(conductingMutatorState.stackTop, conductingMutatorState.stackOrigin, jitStubRoutines, codeBlocks);
  }
  
-+#if !(OS(SASOS) && CPU(CHERI_PURECAP))
++#if !(OS(SPICEOS) && CPU(CHERI_PURECAP))
  NODELETE static inline int osRedZoneAdjustment()
  {
      int redZoneAdjustment = 0;
@@ -26,10 +26,10 @@
  
  NODELETE static std::pair<void*, size_t> captureStack(Thread& thread, void* stackTop)
  {
-+#if OS(SASOS) && CPU(CHERI_PURECAP)
++#if OS(SPICEOS) && CPU(CHERI_PURECAP)
 +    void* begin = nullptr;
 +    size_t size = 0;
-+    RELEASE_ASSERT(WTF::sasosStackSnapshotRange(thread.stack().end(), thread.stack().origin(), stackTop, begin, size));
++    RELEASE_ASSERT(WTF::spiceosStackSnapshotRange(thread.stack().end(), thread.stack().origin(), stackTop, begin, size));
 +    return { begin, size };
 +#else
      char* begin = reinterpret_cast_ptr<char*>(thread.stack().origin());
@@ -45,8 +45,8 @@
  SUPPRESS_ASAN
  NODELETE static void copyMemory(void* dst, const void* src, size_t size)
  {
-+#if OS(SASOS) && CPU(CHERI_PURECAP)
-+    RELEASE_ASSERT(WTF::sasosCopyStackSnapshot(dst, src, size));
++#if OS(SPICEOS) && CPU(CHERI_PURECAP)
++    RELEASE_ASSERT(WTF::spiceosCopyStackSnapshot(dst, src, size));
 +#else
      size_t dstAsSize = reinterpret_cast<size_t>(dst);
      size_t srcAsSize = reinterpret_cast<size_t>(src);

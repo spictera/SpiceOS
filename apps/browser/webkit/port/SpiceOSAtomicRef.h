@@ -5,18 +5,18 @@
 
 namespace WTF {
 
-// The SASOS target compiler supplies native atomics for naturally aligned
+// The SPICEOS target compiler supplies native atomics for naturally aligned
 // scalar words and capability pointers. Wider non-pointer values need a
 // separate representation audit before use here.
 template<typename T>
-class SasosAtomicRef {
+class SpiceOSAtomicRef {
 public:
 	static constexpr size_t required_alignment = sizeof(T);
 	static constexpr bool is_always_lock_free = std::is_pointer_v<T>
 		|| __atomic_always_lock_free(sizeof(T), nullptr);
 	static_assert(std::is_trivially_copyable_v<T> && is_always_lock_free);
 
-	explicit SasosAtomicRef(T& value) : m_value(&value) { }
+	explicit SpiceOSAtomicRef(T& value) : m_value(&value) { }
 
 	T load(std::memory_order order) const
 	{

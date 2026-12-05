@@ -1,7 +1,7 @@
-#ifndef SASOS_SCUMMVM_SYS_DIRENT_H
-#define SASOS_SCUMMVM_SYS_DIRENT_H
+#ifndef SPICEOS_SCUMMVM_SYS_DIRENT_H
+#define SPICEOS_SCUMMVM_SYS_DIRENT_H
 #include <sys/types.h>
-#include "sasos_fs.h"
+#include "filesystem/spice_fs.h"
 
 typedef struct ScummVMDirectory DIR;
 
@@ -14,6 +14,6 @@ enum {
 
 struct dirent {
 	unsigned char d_type;
-	char d_name[SASOS_FS_MAX_NAME + 1];
+	char d_name[SPICE_FS_MAX_NAME + 1];
 };
 #endif

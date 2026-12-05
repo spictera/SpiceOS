@@ -1,5 +1,5 @@
-#ifndef SASOS_SCUMMVM_GAME_AUDIO_H
-#define SASOS_SCUMMVM_GAME_AUDIO_H
+#ifndef SPICEOS_SCUMMVM_GAME_AUDIO_H
+#define SPICEOS_SCUMMVM_GAME_AUDIO_H
 #include "backends/mixer/mixer.h"
 
 extern "C" int lure_audio_start(void);

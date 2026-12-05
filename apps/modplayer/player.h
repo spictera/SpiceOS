@@ -1,5 +1,5 @@
-#ifndef SASOS_MOD_PLAYER_H
-#define SASOS_MOD_PLAYER_H
+#ifndef SPICEOS_MOD_PLAYER_H
+#define SPICEOS_MOD_PLAYER_H
 
 #include <stdint.h>
 

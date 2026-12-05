@@ -68,7 +68,7 @@ DIR *opendir(const char *path)
 
 struct dirent *readdir(DIR *dir)
 {
-	SasosFSFileInfo_t info;
+	SpiceFSFileInfo_t info;
 	int result = dir->dos->ReadDir(dir->handle,&info);
 
 	if (result <= 0) 
@@ -96,7 +96,7 @@ int stat(const char *path, struct stat *info)
 
 	if (!dos) return -1;
 
-	SasosFSMetadata_t metadata;
+	SpiceFSMetadata_t metadata;
 	uint64_t length;
 	bool directory;
 	int result = dos->Inspect(path,&metadata,&length,&directory);
@@ -165,7 +165,7 @@ int _link(const char *source, const char *destination)
 	return -1;
 }
 
-/* Commit ScummVM's completed temporary stream through SASOSFS. */
+/* Commit ScummVM's completed temporary stream through SpiceFS. */
 int scummvm_commit_file(const char *source, const char *destination)
 {
 	DOSLibrary_t *dos = OpenDOS();
@@ -177,7 +177,7 @@ int scummvm_commit_file(const char *source, const char *destination)
 	int result = file ? dos->FileSize(file,&size) : DOS_ENOENT;
 	void *buffer = NULL;
 
-	if (!result && size > SASOS_FS_MAX_FILE_SIZE) result = DOS_E2BIG;
+	if (!result && size > SPICE_FS_MAX_FILE_SIZE) result = DOS_E2BIG;
 	if (!result && !(buffer = malloc(size ? size : 1))) result = DOS_ENOSPC;
 
 	for (uint64_t used = 0; !result && used < size;)

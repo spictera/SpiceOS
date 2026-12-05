@@ -4,8 +4,8 @@
  #include "MarkedBlockInlines.h"
  #include "WasmCallee.h"
  #include <wtf/OSAllocator.h>
-+#if OS(SASOS) && CPU(CHERI_PURECAP)
-+#include <wtf/SasosRootCandidates.h>
++#if OS(SPICEOS) && CPU(CHERI_PURECAP)
++#include <wtf/SpiceOSRootCandidates.h>
 +#endif
  
  WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
@@ -14,8 +14,8 @@
      {
  #endif
          constexpr bool lookForWasmCallees = false;
-+#if OS(SASOS) && CPU(CHERI_PURECAP)
-+        bool valid = WTF::sasosVisitRootCandidates(begin, end, [&](void* candidate) {
++#if OS(SPICEOS) && CPU(CHERI_PURECAP)
++        bool valid = WTF::spiceosVisitRootCandidates(begin, end, [&](void* candidate) {
 +            genericAddPointer<lookForWasmCallees>(static_cast<char*>(candidate), markingVersion, newlyAllocatedVersion, jsGCFilter, boxedWasmCalleeFilter, markHook);
 +        });
 +        RELEASE_ASSERT(valid);

@@ -9,7 +9,7 @@ WASM_FLAGS = --target=wasm32-wasi -O2 -nostdlib -ffreestanding -fno-builtin -Wl,
 build/runtime/newlib-purecap/sysroot/usr/include/math.h:
 	$(MAKE) probe-newlib-purecap
 
-$(WAMR_LIB): apps/wasm/platform_cheri_sasos.c apps/wasm/platform_cheri_sasos.h apps/wasm/platform_internal.h apps/wasm/compiled_pointer.h tools/build_wamr.py tools/fetch_wamr.py
+$(WAMR_LIB): apps/wasm/platform_cheri_spiceos.c apps/wasm/platform_cheri_spiceos.h apps/wasm/platform_internal.h apps/wasm/compiled_pointer.h tools/build_wamr.py tools/fetch_wamr.py
 $(WAMR_LIB): | build/runtime/newlib-purecap/sysroot/usr/include/math.h
 	python3 tools/fetch_wamr.py "$(WAMR_ARCHIVE)" "$(WAMR)"
 	python3 tools/build_wamr.py "$(CC)" "$(dir $(CC))llvm-ar" "$(WAMR)"

@@ -6,7 +6,7 @@
  
 +#if CPU(CHERI_PURECAP)
 +    // Ordinary integer temporaries lose tags in pointer-bearing objects.
-+    // The SASOS libc preserves complete aligned capabilities and overlap.
++    // The SPICEOS libc preserves complete aligned capabilities and overlap.
 +    memmove(destination, source, count);
 +    return;
 +#endif

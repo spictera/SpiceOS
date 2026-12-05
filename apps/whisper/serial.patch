@@ -198,7 +198,7 @@
          if (!params.prompt_tokens && params.initial_prompt) {
              prompt_tokens.resize(1024);
 -            prompt_tokens.resize(whisper_tokenize(ctx, params.initial_prompt, prompt_tokens.data(), prompt_tokens.size()));
-+            WHISPER_LOG_ERROR("SASOS Whisper: initial prompts are unavailable\n");
++            WHISPER_LOG_ERROR("SPICEOS Whisper: initial prompts are unavailable\n");
 +            return -1;
              params.prompt_tokens   = prompt_tokens.data();
              params.prompt_n_tokens = prompt_tokens.size();

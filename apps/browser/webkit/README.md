@@ -1,6 +1,6 @@
 # WebKit port activity
 
-Status: JSCOnly builds the WTF archive for SASOS, and a loaded QEMU probe
+Status: JSCOnly builds the WTF archive for SpiceOS, and a loaded QEMU probe
 has exercised its thread lifecycle and DOS file access. The purecap
 JavaScriptCore interpreter and collector are still gated. Workbench
 continues to use the existing browser.
@@ -11,8 +11,8 @@ rendering of a local HTML/CSS page through Workbench, including input and
 viewport updates. Navigation and resource loading follow before changing the
 default browser. See [the purecap audit](PURECAP.md) for the tested boundary.
 
-`make configure-webkit-sasos` builds WTF with the staged SASOS toolchain.
-`make build-javascriptcore-sasos` also attempts the upstream JavaScriptCore
+`make configure-webkit-spiceos` builds WTF with the staged SpiceOS toolchain.
+`make build-javascriptcore-spiceos` also attempts the upstream JavaScriptCore
 CMake target with the purecap guards enabled. Its compiler diagnostics and
 build result are recorded in `build/runtime/newlib-purecap/webkit-cmake/`.
 
@@ -24,7 +24,7 @@ build result are recorded in `build/runtime/newlib-purecap/webkit-cmake/`.
   magic framing, and adds no synthetic trailing value. The existing generated
   table contains 1,147 entries for configuration 2287. This validates framing,
   not the interpreter ABI or the legacy scalar substitutions in `fold_replay.py`.
-- `make build-javascriptcore-sasos` passes the staged purecap runtime build,
+- `make build-javascriptcore-spiceos` passes the staged purecap runtime build,
   then stops at `WebKitCommon.cmake differs from pinned upstream`. The local
   checkout currently lacks `Source/cmake`, `Source/ThirdParty`, and
   `Tools/Scripts`; an incremental CMake rebuild independently reports missing
@@ -60,13 +60,13 @@ The configure helper accepts `--output` to keep its staged source, CMake cache,
 logs, and report independent of the previous build:
 
 ```sh
-python3 tools/configure_webkit_sasos.py --webkit build/webkit-jsc-source \
+python3 tools/configure_webkit_spiceos.py --webkit build/webkit-jsc-source \
   --output build/runtime/newlib-purecap/webkit-jsc-isolated --build-jsc --jobs 4
 ```
 
-In that directory, bootstrap, SASOS threads, ICU, WebKit configuration, and the
+In that directory, bootstrap, SpiceOS threads, ICU, WebKit configuration, and the
 fresh WTF archive build passed. Generic `FindThreads` still fails as expected;
-the explicit SASOS adapter passes instead. The first JSC archive attempt failed;
+the explicit SpiceOS adapter passes instead. The first JSC archive attempt failed;
 a subsequent stable-overlay retry is recorded in `javascriptcore-retry.log`.
 That retry exposed `No magic values found`: the configure-time replay step
 ran before its generated inputs existed. The next bootstrap phase now configures
@@ -164,7 +164,7 @@ that already boxes primitive API values through `toRef(vm, value)`.
 - `purecap-jsc-api-frame-and-signal.patch` — API callbacks now use the
 capability-preserving argument `Vector` fallback and handle the managed frame's
 optional `this`; `JSConfigureSignalForGC` is gated on `USE(PTHREADS)`, which is
-false for the SASOS Exec-thread adapter.
+false for the SpiceOS Exec-thread adapter.
 
 Two build-correctness fixes were needed as well. Headers staged in the overlay
 were losing to real source `-I` entries, so the overlay now takes precedence,
@@ -178,7 +178,7 @@ The target compiler now accepts `LowLevelInterpreter.cpp`, both API callback
 headers, `APICast.h`, `JSValueRef.cpp`, and `Int128`. Every JavaScriptCore
 unified unit except `UnifiedSource-API-2.cpp` compiles. The remaining
 errors (20) are all in `JSContextGetBacktrace`, which iterates the native
-`StackVisitor` and reinterprets `CallFrame*` pointers; SASOS needs the managed
+`StackVisitor` and reinterprets `CallFrame*` pointers; SpiceOS needs the managed
 frame walk plus a JSValue-to-`JSObjectRef` conversion for it. That is the next
 concrete task.
 
@@ -211,7 +211,7 @@ managed frames or restate a size assumption for 32-byte typed values:
   a 48-byte `WeakMapBucketDataKeyValue` with a 6-word empty buffer, an
   `EncodedJSValueHash` for weak-map keys, and a `MarkedVector.h` include in
   `Heap.cpp`.
-- `purecap-jsc-weakblock-ownership` is not a patch: `SasosWeakBlock.h`/`.cpp`
+- `purecap-jsc-weakblock-ownership` is not a patch: `SpiceOSWeakBlock.h`/`.cpp`
   replace the weak block outright. A typed `WeakImpl` is exactly one weak-block
   header atom, so the header region is a single atom instead of two words and
   cannot carry three ownership states in its free bits. Ownership moves to its
@@ -262,7 +262,7 @@ Do not run upstream dependency installers against the kernel sysroot.
 
 ## Portability runtime first
 
-The first deliverable is a reusable SASOS application runtime/sysroot. WebKit
+The first deliverable is a reusable SpiceOS application runtime/sysroot. WebKit
 should consume it rather than accumulating another browser-private libc.
 The pinned newlib feasibility experiment, experimental purecap foundation
 patch and native capability-jump/copy tests are implemented, and the patched
@@ -278,14 +278,14 @@ application startup now have an isolated native acceptance image. The runtime
 still needs its remaining purecap audit and browser dependency validation before
 production integration. The first dependency experiment now builds the pinned
 Brotli decoder/common libraries against newlib; `make test-newlib-brotli` exercises
-them in a loaded SASOS application. This validates the runtime/dependency boundary
+them in a loaded SpiceOS application. This validates the runtime/dependency boundary
 and does not build WebKit or replace the current browser. Upstream newlib is not
 yet selected for the production browser. A C++23 allocation/container foundation
 now passes loaded-app tests with libc++ source headers and newlib exit handlers;
 see `make test-newlib-cxx`. The actual WTF platform-header gate
 (`make probe-webkit-runtime`) remains the unmodified baseline and rejects 16-byte
 capability pointers. A staged WTF overlay now distinguishes address/capability
-width, selects the SASOS interpreter policy, and fixes capability loss in small
+width, selects the SpiceOS interpreter policy, and fixes capability loss in small
 memory copies. `make test-webkit-runtime` validates this slice natively;
 `make probe-webkit-purecap` passes platform classification and an opt-in
 32-byte capability-preserving value record and primitive JSValue subset, then
@@ -302,7 +302,7 @@ Useful precedents:
 
 - AROS separates Exec-only `stdc.library`, DOS-dependent `stdcio.library`, and
   `posixc.library` for partial POSIX compatibility. This dependency split fits
-  SASOS well: https://developers.aros.org/cs/documentation/autodocs/stdc.html
+  SpiceOS well: https://developers.aros.org/cs/documentation/autodocs/stdc.html
   and https://developers.aros.org/cs/documentation/autodocs/posixc.html
 - AmigaOS documents newlib and clib2 runtime choices and pthreads support:
   https://wiki.amigaos.net/wiki/AmiWest_Lesson_1
@@ -313,7 +313,7 @@ Useful precedents:
 - Newlib documents target system-call hooks, reentrancy and allocator locking:
   https://sourceware.org/newlib/libc.html
 
-Proposed layering (SASOS design, not a claim about identical upstream designs):
+Proposed layering (SpiceOS design, not a claim about identical upstream designs):
 
 1. Core C runtime: one set of headers, capability-safe strings, numeric/math
    functions, aligned Exec-backed allocation and task-local errno/reentrancy.

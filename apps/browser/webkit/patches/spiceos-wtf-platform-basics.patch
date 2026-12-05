@@ -5,9 +5,9 @@
  #endif
  
 -#if USE(PTHREADS)
-+#if USE(PTHREADS) || OS(SASOS)
-+#if OS(SASOS)
-+#include <sasos/exec_pthread.h>
++#if USE(PTHREADS) || OS(SPICEOS)
++#if OS(SPICEOS)
++#include <spiceos/exec_pthread.h>
 +#else
  #include <pthread.h>
 +#endif
@@ -19,7 +19,7 @@
  using ThreadFunction = void (*)(void* argument);
  
 -#if USE(PTHREADS)
-+#if USE(PTHREADS) || OS(SASOS)
++#if USE(PTHREADS) || OS(SPICEOS)
  using PlatformThreadHandle = pthread_t;
  using PlatformMutex = pthread_mutex_t;
  using PlatformCondition = pthread_cond_t;
@@ -28,7 +28,7 @@
  
  private:
 -#if USE(PTHREADS)
-+#if USE(PTHREADS) || OS(SASOS)
++#if USE(PTHREADS) || OS(SPICEOS)
      PlatformMutex m_mutex = PTHREAD_MUTEX_INITIALIZER;
  #elif OS(WINDOWS)
      PlatformMutex m_mutex = SRWLOCK_INIT;
@@ -37,7 +37,7 @@
      
  private:
 -#if USE(PTHREADS)
-+#if USE(PTHREADS) || OS(SASOS)
++#if USE(PTHREADS) || OS(SPICEOS)
      PlatformCondition m_condition = PTHREAD_COND_INITIALIZER;
  #elif OS(WINDOWS)
      PlatformCondition m_condition = CONDITION_VARIABLE_INIT;
@@ -45,9 +45,9 @@
  };
  
 -#if USE(PTHREADS)
-+#if USE(PTHREADS) || OS(SASOS)
++#if USE(PTHREADS) || OS(SPICEOS)
  
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +static constexpr ThreadSpecificKey InvalidThreadSpecificKey = 0;
 +#else
  static constexpr ThreadSpecificKey InvalidThreadSpecificKey = PTHREAD_KEYS_MAX;
@@ -59,8 +59,8 @@
  
  } // namespace WTF
  
-+#if OS(SASOS)
-+#include <wtf/SasosThreadingPrimitivesInlines.h>
++#if OS(SPICEOS)
++#include <wtf/SpiceOSThreadingPrimitivesInlines.h>
 +#endif
 +
  using WTF::Mutex;
@@ -73,7 +73,7 @@
  #if OS(DARWIN)
      using PlatformSuspendError = kern_return_t;
 -#elif USE(PTHREADS)
-+#elif USE(PTHREADS) || OS(SASOS)
++#elif USE(PTHREADS) || OS(SPICEOS)
      using PlatformSuspendError = int;
  #elif OS(WINDOWS)
      using PlatformSuspendError = DWORD;
@@ -82,7 +82,7 @@
      bool establishHandle(NewThreadContext&, StackAllocationSpecification, QOS, SchedulingPolicy);
  
 -#if USE(PTHREADS)
-+#if USE(PTHREADS) || OS(SASOS)
++#if USE(PTHREADS) || OS(SPICEOS)
      void establishPlatformSpecificHandle(PlatformThreadHandle);
  #else
      void establishPlatformSpecificHandle(PlatformThreadHandle, ThreadIdentifier);
@@ -93,7 +93,7 @@
  #elif OS(QNX)
  #include <ucontext.h>
 -#else
-+#elif !OS(SASOS)
++#elif !OS(SPICEOS)
  #include <sys/ucontext.h>
  #endif
  

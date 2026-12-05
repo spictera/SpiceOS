@@ -4,7 +4,7 @@
  template<typename> class ThreadSafeWeakHashSet;
  template<typename, DestructionThread> class ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr;
  
-+#if OS(SASOS) && CPU(CHERI_PURECAP)
++#if OS(SPICEOS) && CPU(CHERI_PURECAP)
 +using ThreadSafeWeakControlLock = std::mutex;
 +using ThreadSafeWeakStorageLock = std::mutex;
 +using ThreadSafeWeakControlLocker = std::lock_guard<ThreadSafeWeakControlLock>;
@@ -164,9 +164,9 @@
 +    mutable ThreadSafeWeakStorageLock m_lock;
  };
  
-+#if OS(SASOS) && CPU(CHERI_PURECAP)
++#if OS(SPICEOS) && CPU(CHERI_PURECAP)
 +} // namespace WTF
-+#include <wtf/SasosThreadSafeWeakRefCounted.h>
++#include <wtf/SpiceOSThreadSafeWeakRefCounted.h>
 +namespace WTF {
 +#else
  template<typename T, DestructionThread destructionThread = DestructionThread::Any>

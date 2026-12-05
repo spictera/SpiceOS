@@ -4,7 +4,7 @@
  #include "config.h"
  #include <wtf/Language.h>
  
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +#include <unicode/uloc.h>
 +#else
  #include <locale.h>
@@ -16,7 +16,7 @@
  // always the same value.
  static String platformLanguage()
  {
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +    auto localeDefault = String::fromLatin1(uloc_getDefault());
 +    if (equalIgnoringASCIICase(localeDefault, "en_US_POSIX"_s))
 +        return "en-US"_s;
@@ -33,7 +33,7 @@
  #include "config.h"
  #include <wtf/text/TextBreakIteratorInternalICU.h>
  
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +#include <unicode/uloc.h>
 +#else
  #include <locale.h>
@@ -43,7 +43,7 @@
  
  const char* currentSearchLocaleID()
  {
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +    return uloc_getDefault();
 +#else
      if (auto* localeDefault = setlocale(LC_MESSAGES, nullptr))
@@ -54,7 +54,7 @@
  
  const char* currentTextBreakLocaleID()
  {
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +    return uloc_getDefault();
 +#else
      if (auto* localeDefault = setlocale(LC_MESSAGES, nullptr))

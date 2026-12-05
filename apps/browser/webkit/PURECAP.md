@@ -1,4 +1,4 @@
-# SASOS purecap WTF/JSC boundary
+# SpiceOS purecap WTF/JSC boundary
 
 Baseline: WebKit `78c26c626da9a882c878c9e055c1a148d093eb3c`.
 The current target has 64-bit integer registers/addresses/size_t and 128-bit,
@@ -14,7 +14,7 @@ before upstream headers; sources, generated headers and patches are hashed in
 
 - PlatformCPU classifies CHERI purecap and capability width separately from
   ADDRESS64/REGISTER64. Unsupported purecap ABIs still fail at preprocessing.
-- PlatformOS identifies SASOS through the explicit `__SASOS__` target define.
+- PlatformOS identifies SpiceOS through the explicit `__SPICEOS__` target define.
   It does not identify the platform as Unix or supply pthreads.
 - PlatformEnable forces the interpreter configuration and rejects explicit JIT,
   optimizing-JIT, regexp-JIT and WebAssembly requests. Upstream's RISC-V Wasm
@@ -31,7 +31,7 @@ before upstream headers; sources, generated headers and patches are hashed in
   managed StackVisitor subsets. RegisterInlines, C-loop entry and concurrent
   decoding remain rejected; this is not an executable JavaScriptCore configuration.
 
-`make test-webkit-runtime` calls the actual patched WTF helper in loaded SASOS
+`make test-webkit-runtime` calls the actual patched WTF helper in loaded SpiceOS
 images, alongside the existing C++ and runtime acceptance tests. It checks exact
 capability tags/bounds/permissions on data, code and integer capabilities,
 overlap in both directions, all supported copy lengths, all byte alignments,
@@ -548,16 +548,16 @@ packing are visible in compile logs; successful tests cover only this slice.
 
 ### Upstream JSCOnly cross-configuration evidence
 
-`make configure-webkit-sasos` now attempts the pinned upstream JSCOnly CMake
-configuration with a generated SASOS toolchain. It first builds C and C++ link
-probes and independently checks generic Threads, the SASOS pthread adapter,
+`make configure-webkit-spiceos` now attempts the pinned upstream JSCOnly CMake
+configuration with a generated SpiceOS toolchain. It first builds C and C++ link
+probes and independently checks generic Threads, the SpiceOS pthread adapter,
 and ICU. Reports and complete
 logs are under `build/runtime/newlib-purecap/webkit-cmake/`. Failed configuration
 returns nonzero; WTF is built only if configuration completes. These link probes
-are not loader-ready applications and are not executed in SASOS.
+are not loader-ready applications and are not executed in SPICEOS.
 
 The source staging directory symlinks unchanged upstream files and copies its
-CMake modules. The staged OS detection recognizes SASOS explicitly without
+CMake modules. The staged OS detection recognizes SpiceOS explicitly without
 implying Unix services; the ignored WebKit checkout is unchanged. A compiler VFS
 maps existing purecap header patches into this configuration. Target include,
 library and package searches stay inside the sysroot; host programs remain
@@ -571,7 +571,7 @@ On this Ubuntu amd64 host Ruby can be staged without installing system packages:
 mkdir -p build/host-tools/ruby-packages
 (cd build/host-tools/ruby-packages && apt-get download ruby3.3 libruby3.3 rubygems-integration)
 python3 tools/prepare_webkit_ruby.py
-make configure-webkit-sasos
+make configure-webkit-spiceos
 ```
 
 The extraction helper is specific to Ubuntu amd64 Ruby 3.3 packages. It records
@@ -579,9 +579,9 @@ package versions and SHA256 hashes and checks the real interpreter with JSON.
 The configure helper automatically uses this local launcher, or accepts
 `--ruby /path/to/interpreter`.
 
-The staged SASOS configuration uses a C++ link check for Exec-backed
+The staged SpiceOS configuration uses a C++ link check for Exec-backed
 thread lifecycle, keys, once, mutexes and condition variables. The
-`Threads::Threads` target includes the opt-in SASOS pthread header for
+`Threads::Threads` target includes the opt-in SpiceOS pthread header for
 its consumers. An independent CMake target verifies that usage requirement.
 The generic Threads check still requires APIs such as `pthread_atfork`.
 
@@ -601,24 +601,24 @@ compile with the target RTTI profile and the capability-sized
 `Locale` storage patch. The same patched header is installed in the
 sysroot for consumers.
 
-JSCOnly configures successfully and builds the static WTF archive. The SASOS
+JSCOnly configures successfully and builds the static WTF archive. The SpiceOS
 configuration builds bmalloc's system-allocation interface over the
 existing Exec-backed libc allocator. Its large allocations are eagerly
 backed and page-aligned. The decommit hook clears the range in place.
 
-WTF uses the SASOS atomic reference implementation when the target
+WTF uses the SpiceOS atomic reference implementation when the target
 libc++ lacks `std::atomic_ref`. It uses native scalar atomics and
 compares the full capability representation for pointer CAS.
 The loaded test checks scalar contention and distinguishes
 same-address capabilities with different permissions.
 
 WTF mutexes, condition variables, and thread-specific keys use the
-Exec pthread adapter on SASOS. Pointer hashing uses the address bits,
+Exec pthread adapter on SPICEOS. Pointer hashing uses the address bits,
 matching pointer equality on this target. The register header uses
 WTF's stack-pointer-only fallback. Capturing a suspended task's
-registers still requires a SASOS implementation.
+registers still requires a SpiceOS implementation.
 
-SASOS `ThreadSafeWeakPtr` keeps a typed control-block capability apart
+SpiceOS `ThreadSafeWeakPtr` keeps a typed control-block capability apart
 from its strong count and destruction flag. Exec-backed mutexes protect
 publication and weak-pointer storage. The loaded runtime test exercises
 concurrent publication of the state, including transfer of the live
@@ -630,17 +630,17 @@ Pointer hashing uses the address, so pointers that compare equal hash
 the same even when their capabilities have different permissions.
 
 WTF uses the existing newlib `timingsafe_bcmp` and `memmem` symbols
-in strict C++ builds. SASOS `ThreadSpecific` uses the Exec pthread
+in strict C++ builds. SpiceOS `ThreadSpecific` uses the Exec pthread
 key implementation. The loaded probe checks per-task isolation and
 access to the value from its destructor.
 
-On SASOS, `FileHandle::map(Private, Read)` returns an owned file
+On SpiceOS, `FileHandle::map(Private, Read)` returns an owned file
 snapshot and preserves the handle's offset. The snapshot stays valid
 after the handle closes. Shared and writable mappings return failure.
-The target libc++ profile disables `std::filesystem`, so the SASOS
+The target libc++ profile disables `std::filesystem`, so the SpiceOS
 build skips WTF's implementation based on that library.
 
-SASOS uses WTF's `PrintStream` for signed and unsigned 128-bit decimal
+SpiceOS uses WTF's `PrintStream` for signed and unsigned 128-bit decimal
 output. Memory dumps and hexadecimal formatting use the 64-bit address
 value of capability-sized integers.
 
@@ -665,15 +665,15 @@ WTF’s atomic optimizer barrier keeps pointers and capability-sized
 integers in capability registers, preserving their tags, bounds, and
 permissions.
 
-Purecap stack traces own a typed array of frame capabilities. SASOS
+Purecap stack traces own a typed array of frame capabilities. SpiceOS
 currently returns an empty trace because it has no backtrace provider.
 
 The purecap `StringImpl` size check includes the padding required by
-capability alignment. On SASOS, WTF gets its default language and text
+capability alignment. On SpiceOS, WTF gets its default language and text
 break locale from ICU. The preferred-language fallback for ICU's
 `en_US_POSIX` default is `en-US`.
 
-WTF page reservations use zeroed, aligned Exec-backed allocations on SASOS.
+WTF page reservations use zeroed, aligned Exec-backed allocations on SPICEOS.
 Exec backs the entire reservation immediately, and decommit clears the
 requested range in place. The allocator rejects guard pages, executable and
 read-only reservations, address hints, and protection changes to nonempty
@@ -685,7 +685,7 @@ WTF reads the current task's CPU clock through newlib's
 dispatched on the task's hart. Sleeping or ready-but-unscheduled time is
 excluded. The optional process-wide CPU usage query reports unavailable.
 
-WTF opens, sizes, and deletes regular files through the SASOS newlib DOS
+WTF opens, sizes, and deletes regular files through the SpiceOS newlib DOS
 adapter. DOS applies its native access rules, and WTF rejects requested
 file locks and paths with embedded NULs. Temporary file creation requires
 private creation permissions that the adapter cannot guarantee. Volume
@@ -696,7 +696,7 @@ WTF can attach a running Exec task using newlib's pthread key storage.
 Attachment reads stack bounds from the task itself and registers the thread
 with WTF. The existing two-pass TLS destructor keeps the thread available
 while client data is destroyed, then removes it from the registry.
-WTF configuration skips Unix signal-handler setup on SASOS.
+WTF configuration skips Unix signal-handler setup on SPICEOS.
 
 WTF creates, joins, and detaches workers through the Exec pthread adapter.
 The default worker stack is 512 KiB. Requested sizes round up to the Exec
@@ -705,13 +705,13 @@ nondefault native scheduling policies are rejected, and QoS remains a
 WTF hint. Purecap WordLock publishes each wait-queue head with that
 waiter's capability, preserving its tag and bounds.
 
-The SASOS machine-stack snapshot path validates the registered bounds,
+The SpiceOS machine-stack snapshot path validates the registered bounds,
 rounds the saved stack pointer down to a complete capability slot, and
 copies aligned slots through the capability-preserving newlib memmove.
 The loaded test covers tagged data and code capabilities, bounds and
 permission rejection, and overlapping copies.
 
-WTF's SASOS `PlatformRegisters` uses Exec's root snapshot layout. It
+WTF's SpiceOS `PlatformRegisters` uses Exec's root snapshot layout. It
 contains the saved stack pointer and 27 capability-sized general-purpose
 slots. Exec copies those slots from a stable trap context and excludes
 control registers and floating-point state. A QEMU trap test checks exact

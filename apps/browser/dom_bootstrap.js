@@ -414,7 +414,7 @@
  globalThis.performance={now:()=>Date.now()-performance.timeOrigin,timeOrigin:Date.now()};
  globalThis.requestAnimationFrame=fn=>setTimeout(()=>fn(performance.now()),16);
  globalThis.cancelAnimationFrame=clearTimeout;
- globalThis.__sasosTakeTimer=()=>{
+ globalThis.__spiceosTakeTimer=()=>{
   const now=Date.now();
   for(const [id,timer] of timers){
    if(timer.at>now)continue;

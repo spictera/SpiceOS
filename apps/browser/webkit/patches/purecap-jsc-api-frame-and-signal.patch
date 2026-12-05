@@ -36,7 +36,7 @@
 -#if !OS(DARWIN) && !OS(WINDOWS)
 +#if !OS(DARWIN) && !OS(WINDOWS) && USE(PTHREADS)
 +// WTF only owns thread-suspend signal configuration with POSIX pthreads;
-+// SASOS uses the Exec thread adapter and has no corresponding field.
++// SPICEOS uses the Exec thread adapter and has no corresponding field.
  bool JSConfigureSignalForGC(int signal)
  {
      if (g_wtfConfig.isThreadSuspendResumeSignalConfigured)

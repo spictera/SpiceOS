@@ -1,4 +1,4 @@
-/* SASOS interpreter value-representation experiment; not a serialized ABI. */
+/* SPICEOS interpreter value-representation experiment; not a serialized ABI. */
 #pragma once
 #include <bit>
 #include <cstddef>

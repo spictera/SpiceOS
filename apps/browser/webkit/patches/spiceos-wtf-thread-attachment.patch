@@ -5,9 +5,9 @@
  #include <wtf/Threading.h>
  
 -#if USE(PTHREADS)
-+#if USE(PTHREADS) || OS(SASOS)
++#if USE(PTHREADS) || OS(SPICEOS)
 +
-+#if !OS(SASOS)
++#if !OS(SPICEOS)
  
  #include <errno.h>
  #include <time.h>
@@ -40,7 +40,7 @@
  
 +} // namespace WTF
 +
-+#else // OS(SASOS)
++#else // OS(SPICEOS)
 +
 +#include <time.h>
 +
@@ -65,7 +65,7 @@
 +
 +} // namespace WTF
 +
-+#endif // OS(SASOS)
++#endif // OS(SPICEOS)
 +
 +namespace WTF {
 +
@@ -92,7 +92,7 @@
      SUPPRESS_UNCOUNTED_LOCAL auto& threadInTLS = thread.leakRef();
  #if !HAVE(FAST_TLS)
      ASSERT(s_key != InvalidThreadSpecificKey);
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +    RELEASE_ASSERT(!pthread_setspecific(s_key, &threadInTLS));
 +#else
      threadSpecificSet(s_key, &threadInTLS);
@@ -104,7 +104,7 @@
      // Re-setting the value for key causes another destructTLS() call after all other thread-specific destructors were called.
  #if !HAVE(FAST_TLS)
      ASSERT(s_key != InvalidThreadSpecificKey);
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +    RELEASE_ASSERT(!pthread_setspecific(s_key, thread));
 +#else
      threadSpecificSet(s_key, thread);
@@ -116,7 +116,7 @@
      thread->m_clientData = nullptr;
  }
  
-+#if !OS(SASOS)
++#if !OS(SPICEOS)
  Mutex::~Mutex()
  {
      int result = pthread_mutex_destroy(&m_mutex);
@@ -124,7 +124,7 @@
      ASSERT_UNUSED(result, !result);
  }
  
-+#endif // !OS(SASOS)
++#endif // !OS(SPICEOS)
 +
  void Thread::yield()
  {
@@ -134,14 +134,14 @@
  } // namespace WTF
  
 -#endif // USE(PTHREADS)
-+#endif // USE(PTHREADS) || OS(SASOS)
++#endif // USE(PTHREADS) || OS(SPICEOS)
 --- a/Source/WTF/wtf/WTFConfig.cpp
 +++ b/Source/WTF/wtf/WTFConfig.cpp
 @@ -178,7 +178,9 @@
          g_wtfConfig.lowestAccessibleAddress = roundDownToMultipleOf(onePage, std::max<uintptr_t>(onePage, address));
      }();
      g_wtfConfig.highestAccessibleAddress = static_cast<uintptr_t>((1ULL << OS_CONSTANT(EFFECTIVE_ADDRESS_WIDTH)) - 1);
-+#if !OS(SASOS)
++#if !OS(SPICEOS)
      SignalHandlers::initialize();
 +#endif
  
@@ -151,7 +151,7 @@
  {
      static std::once_flag once;
      std::call_once(once, [] {
-+#if !OS(SASOS)
++#if !OS(SPICEOS)
          SignalHandlers::finalize();
 +#endif
          if (!g_wtfConfig.disabledFreezingForTesting)
@@ -164,7 +164,7 @@
      //    Thread::initializeTLSKey() is initially called from initialize(), ensuring
      //    this is initially called in a std::call_once locked context.
 -#if !HAVE(FAST_TLS) && !OS(WINDOWS)
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +    WTF::initialize();
 +#elif !HAVE(FAST_TLS) && !OS(WINDOWS)
      if (Thread::s_key == InvalidThreadSpecificKey) [[unlikely]]
@@ -177,7 +177,7 @@
  #endif
  
 -#if !OS(WINDOWS) && !OS(QNX)
-+#if !OS(WINDOWS) && !OS(QNX) && !OS(SASOS)
++#if !OS(WINDOWS) && !OS(QNX) && !OS(SPICEOS)
  #define HAVE_STACK_BOUNDS_FOR_NEW_THREAD 1
  #endif
  

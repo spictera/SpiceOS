@@ -5,7 +5,7 @@
 
 namespace WTF {
 
-inline bool sasosCurrentStackBounds(void*& origin, void*& bound)
+inline bool spiceosCurrentStackBounds(void*& origin, void*& bound)
 {
 	void* stack;
 	__asm__ volatile("cmove %0, csp" : "=C"(stack));

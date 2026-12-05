@@ -4,7 +4,7 @@
  #include <fcntl.h>
  #include <stdio.h>
  #include <sys/stat.h>
-+#if !OS(SASOS)
++#if !OS(SPICEOS)
  #include <sys/statvfs.h>
 +#endif
  #include <unistd.h>
@@ -14,7 +14,7 @@
      if (fsRep.isNull())
          return { };
  
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +    if (lockMode || StringView(path).contains(char16_t { 0 }))
 +        return { };
 +    int platformFlag = 0;
@@ -28,7 +28,7 @@
      else if (permission == FileAccessPermission::All)
          permissionFlag |= (S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
  
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +    // Exec descriptors are task-local and opens use native DOS permissions.
 +    return FileHandle::adopt(open(UTF8CStringView(fsRep).utf8(), platformFlag, permissionFlag));
 +#else
@@ -41,7 +41,7 @@
  
  std::optional<uint32_t> volumeFileBlockSize(const String& path)
  {
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +    UNUSED_PARAM(path);
 +#else
      struct statvfs fileStat;
@@ -56,7 +56,7 @@
  #endif
  
 -#if !PLATFORM(COCOA)
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +std::pair<String, FileHandle> openTemporaryFile(StringView, StringView, const String&)
 +{
 +    // The DOS adapter cannot guarantee the private creation mode required here.
@@ -71,11 +71,11 @@
      return { String { path }, WTF::move(handle) };
  }
 -#endif // !PLATFORM(COCOA)
-+#endif // OS(SASOS) / !PLATFORM(COCOA)
++#endif // OS(SPICEOS) / !PLATFORM(COCOA)
  
  std::optional<int32_t> getFileDeviceId(const String& path)
  {
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +    UNUSED_PARAM(path);
 +    return std::nullopt;
 +#else
@@ -90,7 +90,7 @@
 +#endif
 +}
 +
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +bool deleteFile(const String& path)
 +{
 +    if (StringView(path).contains(char16_t { 0 }))

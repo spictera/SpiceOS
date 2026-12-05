@@ -284,7 +284,7 @@ static int narrator_main(int argc, char **argv)
 
 	if (argc > 1 && strcmp(argv[1], "--greet") == 0)
 	{
-		static const char greeting[] = "Welcome to SASOS on CHERI RISC-V.";
+		static const char greeting[] = "Welcome to SpiceOS on CHERI RISC-V.";
 		fprintf(stderr, "Narrator: starting boot greeting\r\n");
 		int result = NarratorSpeak(greeting, sizeof(greeting) - 1);
 		fprintf(stderr, "Narrator: boot greeting finished (%d)\r\n", result);
@@ -310,6 +310,6 @@ static int narrator_main(int argc, char **argv)
 
 int app_main(int argc, char **argv)
 {
-	return SasosNewlibRunMain(argc, argv, narrator_main);
+	return SpiceOSNewlibRunMain(argc, argv, narrator_main);
 }
 

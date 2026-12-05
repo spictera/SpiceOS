@@ -21,7 +21,7 @@ double difftime(time_t,time_t);
 }
 #endif
 
-#ifndef SASOS_LOCALE_T
-#define SASOS_LOCALE_T
+#ifndef SPICEOS_LOCALE_T
+#define SPICEOS_LOCALE_T
 typedef void *locale_t;
 #endif

@@ -5,7 +5,7 @@
  #include <wtf/Variant.h>
  #include <wtf/text/Latin1Character.h>
 +
-+#if OS(SASOS) && HAVE(MEMMEM) && !(__GNU_VISIBLE || __POSIX_VISIBLE >= 202405)
++#if OS(SPICEOS) && HAVE(MEMMEM) && !(__GNU_VISIBLE || __POSIX_VISIBLE >= 202405)
 +// Newlib provides memmem, but strict C++ hides its nonstandard declaration.
 +extern "C" void* memmem(const void*, size_t, const void*, size_t);
 +#endif
@@ -19,7 +19,7 @@
      void static destroy(void* ptr);
  
 -#if USE(PTHREADS)
-+#if USE(PTHREADS) || OS(SASOS)
++#if USE(PTHREADS) || OS(SPICEOS)
      pthread_key_t m_key { };
  #elif OS(WINDOWS)
      int m_key;
@@ -27,7 +27,7 @@
  };
  
 -#if USE(PTHREADS)
-+#if USE(PTHREADS) || OS(SASOS)
++#if USE(PTHREADS) || OS(SPICEOS)
  
  template<typename T, CanBeGCThread canBeGCThread>
  inline ThreadSpecific<T, canBeGCThread>::ThreadSpecific()
@@ -36,7 +36,7 @@
      Data* data = static_cast<Data*>(ptr);
  
 -#if USE(PTHREADS)
-+#if USE(PTHREADS) || OS(SASOS)
++#if USE(PTHREADS) || OS(SPICEOS)
      // We want get() to keep working while data destructor works, because it can be called indirectly by the destructor.
      // Some pthreads implementations zero out the pointer before calling destroy(), so we temporarily reset it.
      pthread_setspecific(data->owner->m_key, ptr);
@@ -48,7 +48,7 @@
  #include <wtf/text/CString.h>
  #include <wtf/text/MakeString.h>
 +
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +// Newlib hides these declarations in strict C++ mode.
 +#if !__GNU_VISIBLE && __POSIX_VISIBLE < 200112
 +extern "C" int strerror_r(int, char*, size_t) __asm__("__xpg_strerror_r");

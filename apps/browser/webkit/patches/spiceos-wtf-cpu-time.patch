@@ -4,8 +4,8 @@
  #include "config.h"
  #include <wtf/CPUTime.h>
  
-+#if OS(SASOS)
-+#include <sasos/exec_time.h>
++#if OS(SPICEOS)
++#include <spiceos/exec_time.h>
 +#else
  #include <sys/resource.h>
 +#endif
@@ -13,7 +13,7 @@
  
  namespace WTF {
  
-+#if !OS(SASOS)
++#if !OS(SPICEOS)
  NODELETE static Seconds timevalToSeconds(const struct timeval& value)
  {
      return Seconds(value.tv_sec) + Seconds::fromMicroseconds(value.tv_usec);
@@ -23,7 +23,7 @@
 +
  std::optional<CPUTime> CPUTime::get()
  {
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +    return std::nullopt;
 +#else
      struct rusage resource { };

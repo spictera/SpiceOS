@@ -1,11 +1,11 @@
-MP3 Player is a separate native SASOS application, installed as `MP3Player`.
+MP3 Player is a separate native SpiceOS application, installed as `MP3Player`.
 Run `make run`, then choose Workbench > MP3 Player. Open adds `.mp3` files to a
 playlist; select a song and use Play, Stop, Remove and the volume slider. Files
 also opens `.mp3` files in this player. Closing the window stops playback.
 
 The original sample `/Music/demo.mp3` is a 30-second 440 Hz tone, generated with:
 
-    ffmpeg -f lavfi -i sine=frequency=440:duration=30:sample_rate=44100 -ac 2 -c:a libmp3lame -b:a 64k -metadata title="SASOS MP3 Demo" demo.mp3
+    ffmpeg -f lavfi -i sine=frequency=440:duration=30:sample_rate=44100 -ac 2 -c:a libmp3lame -b:a 64k -metadata title="SpiceOS MP3 Demo" demo.mp3
 
 Playback uses the pinned dr_mp3 decoder, software gain, mono-to-stereo conversion
 and linear resampling to 44100 Hz signed 16-bit stereo. Encoded files up to 8 MiB
@@ -17,7 +17,7 @@ stops or finishes; a second player reports audio busy. Stop the first and press
 Play in the second. Both requests of a player's double buffer share ownership.
 
 There is no seeking, pause, streaming URL playback or saved playlist yet.
-SASOSFS supports 64 directory entries and 8 MiB per file; legacy 32-entry
+SpiceFS supports 64 directory entries and 8 MiB per file; legacy 32-entry
 images are upgraded by the host installer with a backup.
 
 Checks:

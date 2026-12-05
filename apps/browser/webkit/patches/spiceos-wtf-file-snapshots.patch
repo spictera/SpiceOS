@@ -4,7 +4,7 @@
  
  #if !OS(WINDOWS)
  #include <fcntl.h>
-+#if !OS(SASOS)
++#if !OS(SPICEOS)
  #include <sys/mman.h>
 +#endif
  #include <sys/param.h>
@@ -14,7 +14,7 @@
      return handle.map(mode);
  }
  
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +MappedFileData createMappedFileData(const String&, size_t, FileHandle*)
 +{
 +    return { };
@@ -48,7 +48,7 @@
  #include <wtf/Forward.h>
  #include <wtf/Platform.h>
  
-+#if HAVE(MMAP) || OS(SASOS)
++#if HAVE(MMAP) || OS(SPICEOS)
 +#include <wtf/MallocSpan.h>
 +#endif
  #if HAVE(MMAP)
@@ -60,7 +60,7 @@
      size_t size() const { return m_fileData.span().size(); }
      std::span<const uint8_t> span() const LIFETIME_BOUND { return m_fileData.span(); }
      std::span<uint8_t> mutableSpan() LIFETIME_BOUND { return m_fileData.mutableSpan(); }
-+#elif OS(SASOS)
++#elif OS(SPICEOS)
 +    using Snapshot = MallocSpan<uint8_t, SystemMallocBase<uint8_t>>;
 +    explicit MappedFileData(Snapshot&&);
 +
@@ -73,7 +73,7 @@
  private:
  #if HAVE(MMAP)
      MmapSpan<uint8_t> m_fileData;
-+#elif OS(SASOS)
++#elif OS(SPICEOS)
 +    Snapshot m_fileData;
  #elif OS(WINDOWS)
      std::span<uint8_t> m_fileData;
@@ -84,7 +84,7 @@
  { }
  
  MappedFileData::~MappedFileData() = default;
-+#elif OS(SASOS)
++#elif OS(SPICEOS)
 +MappedFileData::MappedFileData(Snapshot&& fileData)
 +    : m_fileData(WTF::move(fileData))
 +    , m_isValid(true)
@@ -100,7 +100,7 @@
      return { };
  }
  
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +bool FileHandle::truncate(int64_t)
 +{
 +    return false;
@@ -126,7 +126,7 @@
  
      return MappedFileData { WTF::move(fileData) };
  }
-+#elif OS(SASOS)
++#elif OS(SPICEOS)
 +std::optional<MappedFileData> FileHandle::map(MappedFileMode mapMode, FileOpenMode openMode)
 +{
 +    // A private read-only snapshot has no shared visibility or writeback.
@@ -173,7 +173,7 @@
  #define HAVE_TIMINGSAFE_BCMP 1
  #endif
  
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +// The target libc++ provides the header, but its filesystem implementation is disabled.
 +#define HAVE_STD_FILESYSTEM 0
 +#define HAVE_STD_EXPERIMENTAL_FILESYSTEM 0

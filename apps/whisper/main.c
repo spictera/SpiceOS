@@ -605,7 +605,7 @@ int app_main(int argc, char **argv)
 	{
 		char *empty[] = {NULL};
 		voice_host = (const VoiceHost *)argv;
-		return SasosNewlibRunMain(0, empty, VoiceService);
+		return SpiceOSNewlibRunMain(0, empty, VoiceService);
 	}
-	return SasosNewlibRunMain(argc, argv, Transcribe);
+	return SpiceOSNewlibRunMain(argc, argv, Transcribe);
 }

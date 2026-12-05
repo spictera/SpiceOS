@@ -1,11 +1,11 @@
 #pragma once
 
-#include <wtf/SasosStackSnapshot.h>
+#include <wtf/SpiceOSStackSnapshot.h>
 
 namespace WTF {
 
 template<class Block>
-struct SasosHeapBlockAddressKey 
+struct SpiceOSHeapBlockAddressKey 
 {
 	static unsigned hash(size_t blockAddress)
 	{
@@ -19,16 +19,16 @@ struct SasosHeapBlockAddressKey
 };
 
 template<class Block, class Registry>
-inline Block* sasosFindHeapBlock(const Registry& registry, size_t address)
+inline Block* spiceosFindHeapBlock(const Registry& registry, size_t address)
 {
-	auto match = registry.template find<SasosHeapBlockAddressKey<Block>>(address & ~(Block::blockSize - 1));
+	auto match = registry.template find<SpiceOSHeapBlockAddressKey<Block>>(address & ~(Block::blockSize - 1));
 	return match == registry.end() ? nullptr : *match;
 }
 
 template<class Block>
-inline char* sasosAddressInHeapBlock(Block* block, size_t address)
+inline char* spiceosAddressInHeapBlock(Block* block, size_t address)
 {
-	if (!block || !sasosSnapshotCanAccess(block, Block::blockSize, __CHERI_CAP_PERMISSION_PERMIT_LOAD__))
+	if (!block || !spiceosSnapshotCanAccess(block, Block::blockSize, __CHERI_CAP_PERMISSION_PERMIT_LOAD__))
 		return nullptr;
 	size_t base = __builtin_cheri_address_get(block);
 	if (address < base || address - base >= Block::blockSize)

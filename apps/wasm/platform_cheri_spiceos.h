@@ -1,5 +1,5 @@
-#ifndef PLATFORM_CHERI_SASOS_H
-#define PLATFORM_CHERI_SASOS_H
+#ifndef PLATFORM_CHERI_SPICEOS_H
+#define PLATFORM_CHERI_SPICEOS_H
 #include <assert.h>
 #include <ctype.h>
 #include <inttypes.h>

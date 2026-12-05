@@ -416,7 +416,7 @@ const char BrowserDOMBootstrap[]=
 " globalThis.performance={now:()=>Date.now()-performance.timeOrigin,timeOrigin:Date.now()};\n"
 " globalThis.requestAnimationFrame=fn=>setTimeout(()=>fn(performance.now()),16);\n"
 " globalThis.cancelAnimationFrame=clearTimeout;\n"
-" globalThis.__sasosTakeTimer=()=>{\n"
+" globalThis.__spiceosTakeTimer=()=>{\n"
 "  const now=Date.now();\n"
 "  for(const [id,timer] of timers){\n"
 "   if(timer.at>now)continue;\n"

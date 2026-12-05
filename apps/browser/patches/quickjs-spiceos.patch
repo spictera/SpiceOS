@@ -6,7 +6,7 @@ index d441bba..1bd8aad 100644
  #endif
  #if !defined(_WIN32) && !defined(EMSCRIPTEN) && !defined(__wasi__) && !defined(__DJGPP)
  #include <errno.h>
-+#if !defined(QJS_SASOS)
++#if !defined(QJS_SPICEOS)
  #include <pthread.h>
  #endif
 +#endif
@@ -18,7 +18,7 @@ index d441bba..1bd8aad 100644
  /* Cross-platform threading APIs. */
  
 -#if defined(EMSCRIPTEN) || defined(__wasi__) || defined(__DJGPP)
-+#if defined(QJS_SASOS) || defined(EMSCRIPTEN) || defined(__wasi__) || defined(__DJGPP)
++#if defined(QJS_SPICEOS) || defined(EMSCRIPTEN) || defined(__wasi__) || defined(__DJGPP)
  
  #define JS_HAVE_THREADS 0
  
@@ -46,7 +46,7 @@ index 8cbc85e..1f4d560 100644
  // somehow the compiler forgets to load |ptr| into %rdi when calling
  // the __atomic_*() helpers in its lib/stdatomic.c and lib/atomic.S
 -#if !defined(__TINYC__) && !defined(EMSCRIPTEN) && !defined(__wasi__) && !__STDC_NO_ATOMICS__ && !defined(__DJGPP)
-+#if !defined(QJS_SASOS) && !defined(__TINYC__) && !defined(EMSCRIPTEN) && !defined(__wasi__) && !__STDC_NO_ATOMICS__ && !defined(__DJGPP)
++#if !defined(QJS_SPICEOS) && !defined(__TINYC__) && !defined(EMSCRIPTEN) && !defined(__wasi__) && !__STDC_NO_ATOMICS__ && !defined(__DJGPP)
  #include "quickjs-c-atomics.h"
  #define CONFIG_ATOMICS
  #endif

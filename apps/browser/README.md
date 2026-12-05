@@ -55,7 +55,7 @@ use the existing verified HTTPS worker with JavaScript MIME validation.
 The DOM bridge provides document location, same-document script history,
 basic HTTP URL parsing, query-parameter reads, child-list observers, attribute
 selector operators, body-context HTML fragment insertion, and bounded in-memory
-storage for the active document. `crypto.getRandomValues()` reads the SASOS
+storage for the active document. `crypto.getRandomValues()` reads the SpiceOS
 entropy device into integer typed arrays. Same-window `postMessage()` supports
 JSON data with target-origin checks. Module entry scripts run
 after the first paint. External modules currently require the document origin
@@ -188,7 +188,7 @@ at 128 sheets, including imports. These are structural/memory safeguards rather
 than the old 32 KiB HTML decode limit. LVGL box allocation now uses Exec instead
 of its former 512 KiB static pool, with allocator regression coverage.
 
-SASOSFS and the installer accept files up to 8 MiB without changing the v2 disk
+SpiceFS and the installer accept files up to 8 MiB without changing the v2 disk
 encoding. Large file I/O is split into the block driver's existing 1 MiB requests.
 Whole-file scratch buffers are allocated lazily on the heap, outside boot slots.
 The filesystem slot is 0x410000 bytes, networking starts at 0x81410000, and the

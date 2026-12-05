@@ -1,4 +1,4 @@
-# Whisper for SASOS
+# Whisper for SpiceOS
 
 This CPU-only prototype targets the CHERI pure-capability toolchain and converts
 a prerecorded WAV to text on the serial console. It accepts mono PCM16 at
@@ -15,7 +15,7 @@ python3 tools/build_whisper.py v1.5.4.tar.gz
 
 The default 16 MiB image is too small for the
 [quantized tiny English model](https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin).
-With QEMU stopped, use a separate SASOSFS image with room for the model and
+With QEMU stopped, use a separate SpiceFS image with room for the model and
 Workbench. The example creates a new 80 MiB image.
 
 ```sh
@@ -33,7 +33,7 @@ python3 tools/install_whisper.py qemu-whisper.img --download-tiny
 ```
 
 Use a fresh image or an existing image already large enough for the model.
-The SASOS guest is pinned to whisper.cpp v1.5.4. For Large-v3-turbo, use a
+The SpiceOS guest is pinned to whisper.cpp v1.5.4. For Large-v3-turbo, use a
 newer whisper.cpp on the host. Its model file and inference memory are
 substantially larger than Tiny English, even when quantized.
 
@@ -104,8 +104,8 @@ Use a V4L2 capture device or a local video clip. A clip loops while the camera
 is active.
 
 ```sh
-python3 tools/qemu_camera.py /tmp/sasos-camera.shm /dev/video0
-make run DISK_IMAGE=qemu-whisper.img CAMERA_SHM=/tmp/sasos-camera.shm QEMU_AUDIO_BACKEND=pa,id=snd0
+python3 tools/qemu_camera.py /tmp/spiceos-camera.shm /dev/video0
+make run DISK_IMAGE=qemu-whisper.img CAMERA_SHM=/tmp/spiceos-camera.shm QEMU_AUDIO_BACKEND=pa,id=snd0
 ```
 
 ### Pretrained recognition on Ubuntu
@@ -124,7 +124,7 @@ Run the feeder with the model and an unused mailbox path:
 
 ```sh
 build/mediapipe-venv/bin/python tools/qemu_camera.py \
-  /tmp/sasos-camera-mediapipe.shm /dev/video0 \
+  /tmp/spiceos-camera-mediapipe.shm /dev/video0 \
   --gesture-model build/mediapipe-models/gesture_recognizer.task
 ```
 
@@ -169,8 +169,8 @@ means the first frame reached Workbench. Workbench shows the result of each gest
 | Hold up a flat hand with fingers spread | Pause or resume the active player, or start its selected track |
 | Swipe up or down | Start or stop mirroring to the configured external display |
 
-For visual mirroring, add `--cast-display :0.1 --qmp /tmp/sasos-camera.qmp`
-to the feeder command and `CAMERA_QMP=/tmp/sasos-camera.qmp` to `make run`.
+For visual mirroring, add `--cast-display :0.1 --qmp /tmp/spiceos-camera.qmp`
+to the feeder command and `CAMERA_QMP=/tmp/spiceos-camera.qmp` to `make run`.
 Replace `:0.1` with the X display serving the external screen.
 The host uses FFplay to display the guest desktop fullscreen. Audio continues
 through the configured QEMU audio backend. When done, stop the feeder and
@@ -185,5 +185,5 @@ existing private emulator with a shorter hart scheduling interval:
 make qemu-low-latency
 make run DISK_IMAGE=build/qemu-whisper-ready.img \
   QEMU_SYSTEM="$PWD/build/qemu-low-latency/qemu-system-riscv64xcheri" \
-  CAMERA_SHM=/tmp/sasos-camera-live.shm QEMU_AUDIO_BACKEND=pa,id=snd0
+  CAMERA_SHM=/tmp/spiceos-camera-live.shm QEMU_AUDIO_BACKEND=pa,id=snd0
 ```

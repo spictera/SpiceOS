@@ -3,7 +3,7 @@
 #include "PurecapBytecodeOperand.h"
 #include "PurecapStackVisitor.h"
 #include "ProtoCallFrame.h"
-#include <wtf/SasosStackSnapshot.h>
+#include <wtf/SpiceOSStackSnapshot.h>
 #include "Bytecodes.h"
 #include <algorithm>
 #include <array>
@@ -16,9 +16,9 @@ namespace JSC::LLInt {
 static_assert(NUMBER_OF_BYTECODE_IDS <= 256);
 
 enum class PurecapOpcode : uint8_t {
-#define SASOS_BYTECODE_ID(name, length) name,
-	FOR_EACH_BYTECODE_ID(SASOS_BYTECODE_ID)
-#undef SASOS_BYTECODE_ID
+#define SPICEOS_BYTECODE_ID(name, length) name,
+	FOR_EACH_BYTECODE_ID(SPICEOS_BYTECODE_ID)
+#undef SPICEOS_BYTECODE_ID
 };
 
 enum class PurecapExecutionStatus { 
@@ -152,9 +152,9 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 	using Width = Operand::Width;
 	using Opcode = PurecapOpcode;
 	constexpr std::array<unsigned, NUMBER_OF_BYTECODE_IDS> lengths = {
-#define SASOS_BYTECODE_LENGTH(name, length) length,
-		FOR_EACH_BYTECODE_ID(SASOS_BYTECODE_LENGTH)
-#undef SASOS_BYTECODE_LENGTH
+#define SPICEOS_BYTECODE_LENGTH(name, length) length,
+		FOR_EACH_BYTECODE_ID(SPICEOS_BYTECODE_LENGTH)
+#undef SPICEOS_BYTECODE_LENGTH
 	};
 	static_assert(lengths[static_cast<unsigned>(Opcode::op_enter)] == 0);
 	static_assert(lengths[static_cast<unsigned>(Opcode::op_nop)] == 0);
@@ -884,7 +884,7 @@ inline bool pushPurecapProtoFrame(PurecapFrameStack& stack, const ProtoCallFrame
 		constexpr size_t permissions = __CHERI_CAP_PERMISSION_PERMIT_LOAD__ | __CHERI_CAP_PERMISSION_PERMIT_LOAD_CAPABILITY__;
 		if (argumentCount > SIZE_MAX / sizeof(EncodedJSValue)
 			|| __builtin_cheri_address_get(proto.args) % alignof(EncodedJSValue)
-			|| !WTF::sasosSnapshotCanAccess(proto.args, argumentCount * sizeof(EncodedJSValue), permissions))
+			|| !WTF::spiceosSnapshotCanAccess(proto.args, argumentCount * sizeof(EncodedJSValue), permissions))
 			return false;
 		arguments = { proto.args, argumentCount };
 	}

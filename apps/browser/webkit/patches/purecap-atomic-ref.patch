@@ -4,15 +4,15 @@
  #include <wtf/StdIntExtras.h>
  #include <wtf/StdLibExtras.h>
  
-+#if CPU(CHERI_PURECAP) && OS(SASOS) && !defined(__cpp_lib_atomic_ref)
-+#include <wtf/SasosAtomicRef.h>
++#if CPU(CHERI_PURECAP) && OS(SPICEOS) && !defined(__cpp_lib_atomic_ref)
++#include <wtf/SpiceOSAtomicRef.h>
 +#endif
 +
  namespace WTF {
 +
 +template<typename T>
-+#if CPU(CHERI_PURECAP) && OS(SASOS) && !defined(__cpp_lib_atomic_ref)
-+using AtomicReference = SasosAtomicRef<T>;
++#if CPU(CHERI_PURECAP) && OS(SPICEOS) && !defined(__cpp_lib_atomic_ref)
++using AtomicReference = SpiceOSAtomicRef<T>;
 +#else
 +using AtomicReference = std::atomic_ref<T>;
 +#endif

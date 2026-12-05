@@ -33,7 +33,7 @@
  #include <wtf/MetaAllocator.h>
  
 +#if CPU(CHERI_PURECAP)
-+#include <wtf/SasosMetaAllocatorCapabilities.h>
++#include <wtf/SpiceOSMetaAllocatorCapabilities.h>
 +#endif
 +
  #include <wtf/NeverDestroyed.h>

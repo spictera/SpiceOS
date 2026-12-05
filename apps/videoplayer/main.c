@@ -21,7 +21,7 @@ static size_t song_capacity;
 static unsigned song_count,selected,last_finished;
 static lv_obj_t *position_label,*volume_slider;
 static unsigned unmuted_gain = 75;
-static SasosFSFileInfo_t *entries;
+static SpiceFSFileInfo_t *entries;
 static size_t entries_capacity;
 static char directory[64]="/Videos";
 static void RefreshPlaylist(void);
@@ -309,7 +309,7 @@ static int Join(char out[64],const char *name)
 static void ReadDirectory(void);
 static void File(lv_event_t *event)
 {
-	SasosFSFileInfo_t *entry = UI(lv_event_get_user_data)(event);
+	SpiceFSFileInfo_t *entry = UI(lv_event_get_user_data)(event);
 	char path[64];
 
 	if(!Join(path,entry->name))
@@ -353,7 +353,7 @@ static void ReadDirectory(void)
 				break;
 			}
 
-			SasosFSFileInfo_t *grown = AllocVec(n*sizeof(*grown),MEMF_ANY);
+			SpiceFSFileInfo_t *grown = AllocVec(n*sizeof(*grown),MEMF_ANY);
 
 			if(!grown)
 			{
@@ -372,7 +372,7 @@ static void ReadDirectory(void)
 	}
 	for(unsigned i=0;i<count;i++)
 	{
-		SasosFSFileInfo_t *entry = &entries[i];
+		SpiceFSFileInfo_t *entry = &entries[i];
 
 		if(entry->is_directory||IsVideo(entry->name))
 		{

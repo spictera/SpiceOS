@@ -5,9 +5,9 @@
  #include <wtf/StackBounds.h>
  
 -#if OS(DARWIN)
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +
-+#include <wtf/SasosStackBounds.h>
++#include <wtf/SpiceOSStackBounds.h>
 +
 +#elif OS(DARWIN)
  
@@ -18,13 +18,13 @@
  namespace WTF {
  
 -#if OS(DARWIN)
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +
 +StackBounds StackBounds::currentThreadStackBoundsInternal()
 +{
 +    void* origin;
 +    void* bound;
-+    RELEASE_ASSERT(sasosCurrentStackBounds(origin, bound));
++    RELEASE_ASSERT(spiceosCurrentStackBounds(origin, bound));
 +    return StackBounds { origin, bound };
 +}
 +

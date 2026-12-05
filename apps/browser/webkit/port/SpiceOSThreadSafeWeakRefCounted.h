@@ -1,6 +1,6 @@
 #pragma once
 
-#include <wtf/SasosWeakRefState.h>
+#include <wtf/SpiceOSWeakRefState.h>
 
 namespace WTF {
 
@@ -82,7 +82,7 @@ private:
 	template<typename> friend class ThreadSafeWeakRef;
 	template<typename> friend class ThreadSafeWeakHashSet;
 
-	mutable SasosWeakRefState<ThreadSafeWeakPtrControlBlock> m_state;
+	mutable SpiceOSWeakRefState<ThreadSafeWeakPtrControlBlock> m_state;
 } SWIFT_RETURNED_AS_UNRETAINED_BY_DEFAULT BASE_CLASS_SWIFT_SHARED_REFERENCE(.ref, .deref);
 
 } // namespace WTF

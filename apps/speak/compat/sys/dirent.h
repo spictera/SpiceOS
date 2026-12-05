@@ -1,5 +1,5 @@
-#ifndef _SASOS_COMPAT_SYS_DIRENT_H
-#define _SASOS_COMPAT_SYS_DIRENT_H
+#ifndef _SPICEOS_COMPAT_SYS_DIRENT_H
+#define _SPICEOS_COMPAT_SYS_DIRENT_H
 
 #include <stddef.h>
 #include <stdlib.h>
@@ -9,7 +9,7 @@
 #include <libraries/dos_library.h>
 
 struct dirent {
-	char d_name[SASOS_FS_MAX_NAME + 1];
+	char d_name[SPICE_FS_MAX_NAME + 1];
 };
 
 typedef struct {
@@ -52,14 +52,14 @@ static inline struct dirent *readdir(DIR *dirp)
 	if (!dirp || !dirp->dos || !dirp->dir)
 		return NULL;
 
-	SasosFSFileInfo_t info;
+	SpiceFSFileInfo_t info;
 	int rc = dirp->dos->ReadDir(dirp->dir, &info);
 	if (rc <= 0)
 		return NULL;
 
 	size_t len = strlen(info.name);
-	if (len > SASOS_FS_MAX_NAME)
-		len = SASOS_FS_MAX_NAME;
+	if (len > SPICE_FS_MAX_NAME)
+		len = SPICE_FS_MAX_NAME;
 	memcpy(dirp->entry.d_name, info.name, len);
 	dirp->entry.d_name[len] = '\0';
 	return &dirp->entry;

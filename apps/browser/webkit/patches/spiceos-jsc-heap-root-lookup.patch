@@ -3,16 +3,16 @@
 @@ -37,6 +37,7 @@
  #include "WasmCallee.h"
  #include <wtf/OSAllocator.h>
- #if OS(SASOS) && CPU(CHERI_PURECAP)
-+#include <wtf/SasosHeapBlockLookup.h>
- #include <wtf/SasosRootCandidates.h>
+ #if OS(SPICEOS) && CPU(CHERI_PURECAP)
++#include <wtf/SpiceOSHeapBlockLookup.h>
+ #include <wtf/SpiceOSRootCandidates.h>
  #endif
  
 @@ -116,8 +117,13 @@
              PreciseAllocation** result = approximateBinarySearch<PreciseAllocation*>(
                  m_heap.objectSpace().preciseAllocationsForThisCollectionBegin(),
                  m_heap.objectSpace().preciseAllocationsForThisCollectionSize(),
-+#if OS(SASOS) && CPU(CHERI_PURECAP)
++#if OS(SPICEOS) && CPU(CHERI_PURECAP)
 +                __builtin_cheri_address_get(pointer),
 +                [] (PreciseAllocation** ptr) { return __builtin_cheri_address_get((*ptr)->cell()); });
 +#else
@@ -26,25 +26,25 @@
          }
      }
  
-+#if OS(SASOS) && CPU(CHERI_PURECAP)
++#if OS(SPICEOS) && CPU(CHERI_PURECAP)
 +    size_t address = __builtin_cheri_address_get(pointer);
 +    // The block registry owns the capabilities used to read heap metadata.
 +    // The snapshot capability contributes only its address.
 +    constexpr size_t previousOffset = sizeof(IndexingHeader) + 1;
 +    if (address % MarkedBlock::blockSize < previousOffset && address >= previousOffset) {
 +        size_t previousAddress = address - previousOffset;
-+        auto* previous = WTF::sasosFindHeapBlock<MarkedBlock>(set, previousAddress);
-+        auto* previousPointer = WTF::sasosAddressInHeapBlock(previous, previousAddress);
++        auto* previous = WTF::spiceosFindHeapBlock<MarkedBlock>(set, previousAddress);
++        auto* previousPointer = WTF::spiceosAddressInHeapBlock(previous, previousAddress);
 +        if (previousPointer && mayHaveIndexingHeader(previous->handle().cellKind())) {
 +            auto* aligned = previous->handle().cellAlign(previousPointer);
-+            previousPointer = WTF::sasosAddressInHeapBlock(previous, __builtin_cheri_address_get(aligned));
++            previousPointer = WTF::spiceosAddressInHeapBlock(previous, __builtin_cheri_address_get(aligned));
 +            if (previousPointer && previous->handle().isLiveCell(markingVersion, newlyAllocatedVersion, isMarking, previousPointer))
 +                markFoundGCPointer(previousPointer, previous->handle().cellKind());
 +        }
 +    }
 +
-+    auto* candidate = WTF::sasosFindHeapBlock<MarkedBlock>(set, address);
-+    pointer = WTF::sasosAddressInHeapBlock(candidate, address);
++    auto* candidate = WTF::spiceosFindHeapBlock<MarkedBlock>(set, address);
++    pointer = WTF::spiceosAddressInHeapBlock(candidate, address);
 +    if (!pointer)
 +        return;
 +    UNUSED_PARAM(jsGCFilter);
@@ -64,8 +64,8 @@
  
      // We could point into the middle of an object.
      char* alignedPointer = static_cast<char*>(candidate->handle().cellAlign(pointer));
-+#if OS(SASOS) && CPU(CHERI_PURECAP)
-+    alignedPointer = WTF::sasosAddressInHeapBlock(candidate, __builtin_cheri_address_get(alignedPointer));
++#if OS(SPICEOS) && CPU(CHERI_PURECAP)
++    alignedPointer = WTF::spiceosAddressInHeapBlock(candidate, __builtin_cheri_address_get(alignedPointer));
 +    if (!alignedPointer)
 +        return;
 +#endif
@@ -78,7 +78,7 @@
  
  inline void* MarkedBlock::Handle::cellAlign(void* p)
  {
-+#if OS(SASOS) && CPU(CHERI_PURECAP)
++#if OS(SPICEOS) && CPU(CHERI_PURECAP)
 +    size_t base = __builtin_cheri_address_get(block().atoms() + m_startAtom);
 +    size_t bits = __builtin_cheri_address_get(p);
 +#else
@@ -88,7 +88,7 @@
      bits -= base;
      bits -= bits % cellSize();
      bits += base;
-+#if OS(SASOS) && CPU(CHERI_PURECAP)
++#if OS(SPICEOS) && CPU(CHERI_PURECAP)
 +    return __builtin_cheri_address_set(static_cast<void*>(&block()), bits);
 +#else
      return reinterpret_cast<void*>(bits);

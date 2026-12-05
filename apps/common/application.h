@@ -1,5 +1,5 @@
-#ifndef SASOS_APPLICATION_H
-#define SASOS_APPLICATION_H
+#ifndef SPICEOS_APPLICATION_H
+#define SPICEOS_APPLICATION_H
 #include "lvgl.h"
 #include <stdint.h>
 #define APPLICATION_ABI 1

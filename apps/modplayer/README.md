@@ -1,8 +1,8 @@
-MODPlayer is an independently loaded native SASOS application. Build with
+MODPlayer is an independently loaded native SpiceOS application. Build with
 `make kernel.elf workbench.bin modplayer.bin`, then use `make run` (or `make run-standalone`).
-These default to `qemu-sasosfs-standalone.img`, a separate persistent disk image
-that leaves the legacy `qemu-sasosfs-v2.img` untouched. An explicit
-`DISK_IMAGE=...` still selects another image. SASOSFS currently allows only 32
+These default to `qemu-spicefs-standalone.img`, a separate persistent disk image
+that leaves the legacy `qemu-spicefs-v2.img` untouched. An explicit
+`DISK_IMAGE=...` still selects another image. SpiceFS currently allows only 32
 entries, including folders, per image; a full legacy image cannot accept the
 player and demo tune.
 Open Workbench > MOD Player, add `.mod` files with Open, select a playlist entry,

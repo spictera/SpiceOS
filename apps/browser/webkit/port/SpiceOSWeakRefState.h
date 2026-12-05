@@ -7,7 +7,7 @@
 namespace WTF {
 
 template<typename ControlBlock>
-class SasosWeakRefState {
+class SpiceOSWeakRefState {
 public:
 	struct Snapshot {
 		ControlBlock* controlBlock;

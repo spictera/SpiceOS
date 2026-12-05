@@ -1,11 +1,11 @@
 #pragma once
 
-#include <wtf/SasosStackSnapshot.h>
+#include <wtf/SpiceOSStackSnapshot.h>
 
 namespace WTF {
 
 template<class Visitor>
-inline bool sasosVisitRootCandidates(const void* begin, const void* end, Visitor&& visit)
+inline bool spiceosVisitRootCandidates(const void* begin, const void* end, Visitor&& visit)
 {
 	constexpr size_t slotSize = sizeof(void*);
 	constexpr size_t readCaps = __CHERI_CAP_PERMISSION_PERMIT_LOAD__ | __CHERI_CAP_PERMISSION_PERMIT_LOAD_CAPABILITY__;
@@ -14,8 +14,8 @@ inline bool sasosVisitRootCandidates(const void* begin, const void* end, Visitor
 	if (start == limit)
 		return true;
 	if (limit < start || (start | limit) % slotSize
-		|| !sasosSnapshotCanAccess(begin, limit - start, readCaps)
-		|| !sasosSnapshotCanAccess(end, 0, readCaps))
+		|| !spiceosSnapshotCanAccess(begin, limit - start, readCaps)
+		|| !spiceosSnapshotCanAccess(end, 0, readCaps))
 		return false;
 
 	// Read complete slots, including scalar object representations.

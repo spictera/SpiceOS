@@ -1,5 +1,5 @@
-#ifndef SASOS_VIDEO_DECODER_H
-#define SASOS_VIDEO_DECODER_H
+#ifndef SPICEOS_VIDEO_DECODER_H
+#define SPICEOS_VIDEO_DECODER_H
 
 #include <stdint.h>
 #include <stddef.h>

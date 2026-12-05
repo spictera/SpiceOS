@@ -5,5 +5,5 @@ Source: https://github.com/phoboslab/pl_mpeg
 Upstream revision: c871f2be022ece7ef4f64230b4fb8e1fb9eb6023
 Header SHA-256: 3a8cb30c83c2a1147719c30fe0c8b93da2987aa43140077c575b39aaa75fc2c9
 
-SASOS allocator integration, format limits and RGB conversion live outside the
+SpiceOS allocator integration, format limits and RGB conversion live outside the
 vendor header in `../decoder.c`.

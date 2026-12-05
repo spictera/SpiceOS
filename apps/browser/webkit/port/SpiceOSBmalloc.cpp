@@ -41,7 +41,7 @@ void freeLargeVirtual(void* object, size_t, HeapKind kind)
 	free(object, kind);
 }
 
-// SASOS allocations have physical backing from allocation through free.
+// SPICEOS allocations have physical backing from allocation through free.
 void commitAlignedPhysical(void*, size_t, HeapKind) { }
 
 void decommitAlignedPhysical(void* object, size_t size, HeapKind)

@@ -4,7 +4,7 @@
  #include <wtf/Assertions.h>
  #include <wtf/Platform.h>
  
-+#if OS(SASOS) && HAVE(TIMINGSAFE_BCMP)
++#if OS(SPICEOS) && HAVE(TIMINGSAFE_BCMP)
 +#include <string.h>
 +#if !__BSD_VISIBLE
 +// Newlib exports this function even when strict C++ hides its BSD declarations.

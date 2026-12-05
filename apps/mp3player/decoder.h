@@ -1,5 +1,5 @@
-#ifndef SASOS_MP3_DECODER_H
-#define SASOS_MP3_DECODER_H
+#ifndef SPICEOS_MP3_DECODER_H
+#define SPICEOS_MP3_DECODER_H
 #include <stddef.h>
 #include <stdint.h>
 #define MP3_FILE_LIMIT SIZE_MAX

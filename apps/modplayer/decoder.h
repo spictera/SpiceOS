@@ -1,5 +1,5 @@
-#ifndef SASOS_MOD_DECODER_H
-#define SASOS_MOD_DECODER_H
+#ifndef SPICEOS_MOD_DECODER_H
+#define SPICEOS_MOD_DECODER_H
 
 #include <stdbool.h>
 #include <stddef.h>

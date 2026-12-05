@@ -28,7 +28,7 @@
 +#endif
 @@ -192,0 +205,5 @@
 +#if CPU(CHERI_PURECAP)
-+    // The SASOS profile uses stop-the-world collection. A typed value also
++    // The SPICEOS profile uses stop-the-world collection. A typed value also
 +    // lets the legacy slot API access the actual object rather than an alias.
 +    JSValue m_value;
 +#else

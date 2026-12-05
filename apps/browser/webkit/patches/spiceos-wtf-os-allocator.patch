@@ -4,7 +4,7 @@
  #include "config.h"
  #include <wtf/OSAllocator.h>
  
-+#if OS(SASOS)
++#if OS(SPICEOS)
 +
 +#include <cstring>
 +#include <malloc.h>
@@ -98,4 +98,4 @@
  
  } // namespace WTF
 +
-+#endif // OS(SASOS)
++#endif // OS(SPICEOS)

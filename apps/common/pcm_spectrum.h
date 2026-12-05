@@ -1,5 +1,5 @@
-#ifndef SASOS_PCM_SPECTRUM_H
-#define SASOS_PCM_SPECTRUM_H
+#ifndef SPICEOS_PCM_SPECTRUM_H
+#define SPICEOS_PCM_SPECTRUM_H
 
 #include <stdint.h>
 

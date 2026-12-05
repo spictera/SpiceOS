@@ -748,7 +748,7 @@ static JSValue RandomValues(JSContext *ctx,JSValueConst self,int argc,JSValueCon
 	else if(offset>capacity||length>capacity-offset||JS_IsImmutableArrayBuffer(buffer))
 		result=JS_ThrowTypeError(ctx,"Invalid writable typed array");
 	else if(length>65536)result=JS_ThrowRangeError(ctx,"Random array exceeds 65536 bytes");
-	else if(BrowserEntropy(bytes+offset,length))result=JS_ThrowInternalError(ctx,"SASOS entropy unavailable");
+	else if(BrowserEntropy(bytes+offset,length))result=JS_ThrowInternalError(ctx,"SpiceOS entropy unavailable");
 	else result=JS_DupValue(ctx,argv[0]);
 	JS_FreeValue(ctx,buffer);
 	return result;
@@ -842,7 +842,7 @@ static void EvalScript(BrowserScripts *s,const char *source,size_t length,const 
 	if(!terminated)return;
 	memcpy(terminated,source,length);
 	terminated[length]=0;
- Enter(s,!strcmp(name,"sasos:dom")||type==JS_EVAL_TYPE_MODULE?10000:BROWSER_JS_BUDGET_MS);
+ Enter(s,!strcmp(name,"spiceos:dom")||type==JS_EVAL_TYPE_MODULE?10000:BROWSER_JS_BUDGET_MS);
  JSValue result=JS_Eval(s->ctx,terminated,length,name,type|
   (type==JS_EVAL_TYPE_MODULE?JS_EVAL_FLAG_COMPILE_ONLY:0));
  free(terminated);
@@ -930,7 +930,7 @@ BrowserScripts *BrowserScriptsCreate(dom_document *document,const char *page_url
  JS_SetPropertyStr(s->ctx,global,"console",console);
 	JS_FreeValue(s->ctx,global);
  extern const char BrowserDOMBootstrap[];
-	Eval(s,BrowserDOMBootstrap,strlen(BrowserDOMBootstrap),"sasos:dom");
+	Eval(s,BrowserDOMBootstrap,strlen(BrowserDOMBootstrap),"spiceos:dom");
 	return s;
 }
 static int SameOrigin(const char *a,const char *b)
@@ -988,14 +988,14 @@ int BrowserScriptsNext(BrowserScripts *s,char url[HTTP_URL_SIZE])
  if(!s||s->finished)return 0;
  if(BrowserScriptsNextBlocking(s,url))return 1;
  if(!s->interactive){const char ready[]="document.readyState='interactive';";
-	Eval(s,ready,sizeof(ready)-1,"sasos:interactive");
+	Eval(s,ready,sizeof(ready)-1,"spiceos:interactive");
 	s->interactive=1;
 	}
  while(s->deferred_next<s->deferred_count)if(ExecuteScript(s,s->deferred[s->deferred_next++],url))return 1;
  const char done[]="document.dispatchEvent(new Event('DOMContentLoaded'));"
 	"document.readyState='complete';"
 	"window.dispatchEvent(new Event('load'));";
- Eval(s,done,sizeof(done)-1,"sasos:load");
+ Eval(s,done,sizeof(done)-1,"spiceos:load");
 	s->finished=1;
 	return 0;
 }
@@ -1071,7 +1071,7 @@ int BrowserScriptsPoll(BrowserScripts *s)
 	if(!s||!s->ctx)return 0;
 	Enter(s,100);
 	JSContext *ctx=s->ctx;
-	JSValue global=JS_GetGlobalObject(ctx),poll=JS_GetPropertyStr(ctx,global,"__sasosTakeTimer");
+	JSValue global=JS_GetGlobalObject(ctx),poll=JS_GetPropertyStr(ctx,global,"__spiceosTakeTimer");
 	if(JS_IsFunction(ctx,poll)){
 		JSValue callback=JS_Call(ctx,poll,global,0,NULL);
 		if(JS_IsException(callback))Error(s);

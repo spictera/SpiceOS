@@ -1,5 +1,5 @@
-#ifndef SASOS_VIDEO_PLAYER_H
-#define SASOS_VIDEO_PLAYER_H
+#ifndef SPICEOS_VIDEO_PLAYER_H
+#define SPICEOS_VIDEO_PLAYER_H
 
 #include <stdint.h>
 

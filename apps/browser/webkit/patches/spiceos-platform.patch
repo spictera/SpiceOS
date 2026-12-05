@@ -5,9 +5,9 @@
  /* ==== OS() - underlying operating system; only to be used for mandated low-level services like
     virtual memory, not to choose a GUI toolkit ==== */
 +
-+/* SASOS is a native Exec platform, not a Unix/POSIX compatibility target. */
-+#if defined(__SASOS__)
-+#define WTF_OS_SASOS 1
++/* SPICEOS is a native Exec platform, not a Unix/POSIX compatibility target. */
++#if defined(__SPICEOS__)
++#define WTF_OS_SPICEOS 1
 +#endif
  
  /* OS(AIX) - AIX */

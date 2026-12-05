@@ -1,5 +1,5 @@
-#ifndef SASOS_MP3_PLAYER_H
-#define SASOS_MP3_PLAYER_H
+#ifndef SPICEOS_MP3_PLAYER_H
+#define SPICEOS_MP3_PLAYER_H
 
 #include <stdint.h>
 
