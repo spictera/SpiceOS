@@ -1,3 +1,5 @@
+.DEFAULT_GOAL := all
+
 CHERI=/home/daleto/cheri/output/sdk/bin
 QEMU=/home/daleto/cheri/output/sdk/bin
 # Override explicitly to compare a private low-latency emulator build.
@@ -31,6 +33,7 @@ CFLAGS = -target riscv64-unknown-freebsd-purecap \
 	 -I .
 
 LWIP_DIR = third_party/lwip
+TLS_DIR = third_party/mbedtls-networking
 LWIP_BUILD = build/lwip
 LWIP_SOURCES = \
 	$(LWIP_DIR)/src/core/def.c \
@@ -256,7 +259,7 @@ build/libraries/network_library.o: libraries/network_library.c libraries/network
 WORKBENCH_BUILD = build/workbench
 LVGL_DIR = third_party/lvgl
 LVGL_BUILD = build/lvgl
-LVGL_SOURCES = $(shell find $(LVGL_DIR)/src -name '*.c')
+LVGL_SOURCES = $(shell find $(LVGL_DIR)/src -name '*.c' 2>/dev/null)
 LVGL_OBJECTS = $(patsubst $(LVGL_DIR)/src/%.c,$(LVGL_BUILD)/%.o,$(LVGL_SOURCES))
 WB_INCLUDES = -I workbench/include -I $(LVGL_DIR) -DLV_CONF_INCLUDE_SIMPLE
 WB_CFLAGS = $(CFLAGS) $(WB_INCLUDES) -Oz -ffunction-sections -fdata-sections -MMD -MP
@@ -299,12 +302,21 @@ $(WORKBENCH_BUILD)/module_header.o: workbench/module_header.S workbench/desiree_
 $(WORKBENCH_BUILD)/load.o: workbench/load.c workbench/load.h workbench/module.h libraries/dos_library.h $(EXEC_H) | $(WORKBENCH_BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-include apps/browser/netsurf.mk
 include apps/wasm/wamr.mk
+include third-party.mk
+include apps/browser/netsurf.mk
 
 WORKBENCH_OBJECTS += $(WORKBENCH_BUILD)/wb_wasm_host.o
+# Reparse after cloning so the LVGL and browser source lists are complete.
+WORKBENCH_CHECKOUTS := $(LVGL_DIR) $(BROWSER_BUILD_CHECKOUTS)
+WORKBENCH_MISSING := $(filter-out $(wildcard $(WORKBENCH_CHECKOUTS)),$(WORKBENCH_CHECKOUTS))
+ifneq ($(WORKBENCH_MISSING),)
+workbench.elf: $(WORKBENCH_MISSING)
+	if test -d "$(firstword $(WORKBENCH_MISSING))"; then $(MAKE) $@; fi
+else
 workbench.elf: $(WORKBENCH_OBJECTS) $(LVGL_OBJECTS) $(BROWSER_ENGINE_OBJECTS) $(BROWSER_OBJECTS) $(WAMR_LIB) workbench/user.ld
 	$(CC) $(CFLAGS) -fuse-ld=lld -T workbench/user.ld -Wl,--build-id=none -Wl,--gc-sections $(WORKBENCH_OBJECTS) $(LVGL_OBJECTS) $(BROWSER_ENGINE_OBJECTS) $(BROWSER_OBJECTS) $(WAMR_LIB) -o $@
+endif
 
 workbench.bin: workbench.elf
 	$(OBJCOPY) -O binary $< $@
@@ -518,7 +530,7 @@ $(EXEC_BUILD)/InitExecLibrary.o: libraries/display_library.h
 test-lvgl: kernel.elf workbench.bin
 	python3 tools/test_lvgl_qemu.py --qemu $(QEMU_SYSTEM) --disk $(DISK_IMAGE)
 
--include $(WORKBENCH_OBJECTS:.o=.d) $(LVGL_OBJECTS:.o=.d)
+-include $(wildcard $(WORKBENCH_OBJECTS:.o=.d) $(LVGL_OBJECTS:.o=.d))
 
 HOST_CC ?= cc
 .PHONY: test-lvgl-memory
@@ -561,13 +573,14 @@ test-exec-memory: test-exec-memory-host kernel-memory-test.elf workbench.bin
 
 
 NET_BUILD = build/networking
-TLS_DIR = third_party/mbedtls-networking
 TLS_BUILD = build/networking/tls
 NET_INCLUDES = -I networking -I networking/include -I $(LWIP_DIR)/src/include -I $(TLS_DIR)/include
 NET_CFLAGS = $(CFLAGS) $(NET_INCLUDES) -DMBEDTLS_CONFIG_FILE='"net_tls_config.h"' -Os -fno-builtin -ffunction-sections -fdata-sections -MMD -MP -include string.h
 TLS_SOURCES = $(wildcard $(TLS_DIR)/library/*.c)
 TLS_OBJECTS = $(patsubst $(TLS_DIR)/library/%.c,$(TLS_BUILD)/%.o,$(TLS_SOURCES))
 NET_OBJECTS = $(addprefix $(NET_BUILD)/,main.o tls.o libc.o string.o stdlib.o lwip_port.o uart.o module_header.o)
+
+$(NET_OBJECTS): | $(LWIP_DIR) $(TLS_DIR)
 
 $(NET_BUILD)/client.o: networking/client.c networking/service.h $(EXEC_H)
 	mkdir -p $(@D)
@@ -589,15 +602,21 @@ $(TLS_BUILD)/%.o: $(TLS_DIR)/library/%.c networking/include/net_tls_config.h
 	mkdir -p $(@D)
 	$(CC) $(NET_CFLAGS) -c $< -o $@
 
+# Mbed TLS objects are discovered from the checkout when Make parses this file.
+ifeq ($(wildcard $(TLS_DIR)),)
+networking_service.elf: $(TLS_DIR)
+	if test -d "$(TLS_DIR)"; then $(MAKE) $@; fi
+else
 networking_service.elf: $(NET_OBJECTS) $(LWIP_OBJECTS) $(TLS_OBJECTS) networking/user.ld
 	$(CC) $(CFLAGS) -fuse-ld=lld -T networking/user.ld -Wl,--build-id=none,--gc-sections $(NET_OBJECTS) $(LWIP_OBJECTS) $(TLS_OBJECTS) -o $@
+endif
 
 networking_service.bin: networking_service.elf
 	$(OBJCOPY) -O binary $< $@
 
 build/services/StartNetworkingService.o: services/networking_service.h networking/module.h
 $(EXEC_BUILD)/InitExecLibrary.o: devices/virtio.network/ethernet.h
--include $(NET_OBJECTS:.o=.d) $(TLS_OBJECTS:.o=.d) $(LWIP_OBJECTS:.o=.d)
+-include $(wildcard $(NET_OBJECTS:.o=.d) $(TLS_OBJECTS:.o=.d) $(LWIP_OBJECTS:.o=.d))
 
 $(LWIP_OBJECTS): networking/lwipopts.h networking/include/arch/cc.h networking/include/net_tls_config.h
 
@@ -645,7 +664,7 @@ $(NET_BUILD)/uart.o: devices/platform.serial/uart.c devices/platform.serial/uart
 $(EXEC_BUILD)/ExecOpenDevice.o: devices/driver.h
 $(FILESYSTEM_BUILD)/filesystem_service.o: devices/platform.serial/uart.h
 kernel.o: devices/platform.serial/uart.h
--include $(DEVICE_OBJECTS:.o=.d)
+-include $(wildcard $(DEVICE_OBJECTS:.o=.d))
 
 .PHONY: test-device-layout
 test-device-layout:
@@ -705,6 +724,11 @@ probe-newlib-runtime:
 
 NEWLIB_PURECAP = build/runtime/newlib-purecap
 NEWLIB_EXEC_ARCHIVE = $(NEWLIB_PURECAP)/exec-allocator/libc-exec.a
+
+$(addprefix $(NEWLIB_PURECAP)/,build/libc.a build/libm.a sysroot/usr/include/math.h sysroot/usr/include/machine/setjmp.h sysroot/usr/include/sys/config.h sysroot/usr/include/malloc.h sysroot/usr/include/sys/lock.h) &:
+	$(MAKE) probe-newlib-purecap
+	test -f "$@"
+
 .PHONY: probe-newlib-purecap test-newlib-runtime
 probe-newlib-purecap:
 	python3 tools/probe_newlib_runtime.py --patched --sdk "$(CHERI)/.." $(if $(NEWLIB_ARCHIVE),--archive "$(NEWLIB_ARCHIVE)")
@@ -789,7 +813,7 @@ build/tests/newlib-application.bin: build/tests/newlib-application.elf
 NEWLIB_BROTLI = $(NEWLIB_PURECAP)/brotli
 NEWLIB_BROTLI_SOURCES = $(wildcard third_party/brotli/c/common/*.c third_party/brotli/c/common/*.h third_party/brotli/c/dec/*.c third_party/brotli/c/dec/*.h third_party/brotli/c/include/brotli/*.h)
 .PHONY: newlib-brotli test-newlib-brotli
-$(NEWLIB_BROTLI)/report.json: tools/build_newlib_brotli.py tools/probe_newlib_runtime.py apps/browser/sources.lock.json $(NEWLIB_BROTLI_SOURCES) $(NEWLIB_EXEC_ARCHIVE)
+$(NEWLIB_BROTLI)/report.json: tools/build_newlib_brotli.py tools/probe_newlib_runtime.py apps/browser/sources.lock.json $(NEWLIB_BROTLI_SOURCES) $(NEWLIB_EXEC_ARCHIVE) | third_party/brotli
 	python3 tools/build_newlib_brotli.py --sdk "$(CHERI)/.." --candidate $(NEWLIB_PURECAP)
 newlib-brotli: $(NEWLIB_BROTLI)/report.json
 
@@ -824,12 +848,12 @@ test-newlib-cxx: kernel-newlib-test.elf workbench.bin build/tests/newlib-cxx-app
 	python3 tools/test_exec_memory_qemu.py --kernel kernel-newlib-test.elf --qemu $(QEMU_SYSTEM) --accel tcg,thread=single --fresh-disk --program build/tests/newlib-cxx-application.bin --require-marker 'newlib C++ containers, capability copies and aligned allocation passed' --require-marker 'newlib C++ global and local static destructors passed' --require-marker 'newlib loaded startup, constructors, exit callbacks and stream cleanup passed' --require-marker 'newlib task-local malloc, errno, strtok and task-exit cleanup passed' --require-marker 'newlib retargetable locks, recursive ownership and cross-task exclusion passed' --require-marker 'newlib capability-preserving qsort and qsort_r passed'
 
 .PHONY: probe-webkit-runtime
-probe-webkit-runtime: $(NEWLIB_CXX)/report.json
+probe-webkit-runtime: $(NEWLIB_CXX)/report.json | WebKit
 	python3 tools/probe_webkit_runtime.py --candidate $(NEWLIB_PURECAP)
 
 NEWLIB_WTF = $(NEWLIB_PURECAP)/webkit-runtime
 .PHONY: webkit-runtime test-webkit-runtime
-$(NEWLIB_WTF)/report.json: tools/build_webkit_runtime.py apps/browser/webkit/port/SpiceOSBmalloc.cpp apps/browser/webkit/port/SpiceOSAtomicRef.h apps/browser/webkit/port/SpiceOSMetaAllocatorCapabilities.h apps/browser/webkit/port/SpiceOSStackBounds.h apps/browser/webkit/port/SpiceOSStackSnapshot.h apps/browser/webkit/port/SpiceOSRootCandidates.h apps/browser/webkit/port/SpiceOSHeapBlockLookup.h apps/browser/webkit/port/SpiceOSThreadingPrimitivesInlines.h apps/browser/webkit/port/SpiceOSWeakRefState.h apps/browser/webkit/port/SpiceOSThreadSafeWeakRefCounted.h tools/test_webkit_memory.cpp tools/test_webkit_values.cpp tools/test_webkit_jsvalue.cpp tools/test_webkit_registers.cpp tools/test_webkit_frames.cpp apps/browser/webkit/port/PurecapBytecodeOperand.h apps/browser/webkit/port/PurecapCLoopSlice.h apps/browser/webkit/port/PurecapFrameStack.h apps/browser/webkit/port/PurecapStackVisitor.h apps/browser/webkit/port/PurecapRegister.h apps/browser/webkit/port/PurecapCallFrameStorage.h apps/browser/webkit/port/PurecapJSValue.h apps/browser/webkit/port/PurecapEncodedJSValue.h apps/browser/webkit/port/PurecapValueProfileBucket.h apps/browser/webkit/port/HeapBlockSize.h apps/browser/webkit/port/RopeStringFibers.h $(wildcard apps/browser/webkit/patches/*.patch) $(NEWLIB_CXX)/report.json
+$(NEWLIB_WTF)/report.json: tools/build_webkit_runtime.py apps/browser/webkit/port/SpiceOSBmalloc.cpp apps/browser/webkit/port/SpiceOSAtomicRef.h apps/browser/webkit/port/SpiceOSMetaAllocatorCapabilities.h apps/browser/webkit/port/SpiceOSStackBounds.h apps/browser/webkit/port/SpiceOSStackSnapshot.h apps/browser/webkit/port/SpiceOSRootCandidates.h apps/browser/webkit/port/SpiceOSHeapBlockLookup.h apps/browser/webkit/port/SpiceOSThreadingPrimitivesInlines.h apps/browser/webkit/port/SpiceOSWeakRefState.h apps/browser/webkit/port/SpiceOSThreadSafeWeakRefCounted.h tools/test_webkit_memory.cpp tools/test_webkit_values.cpp tools/test_webkit_jsvalue.cpp tools/test_webkit_registers.cpp tools/test_webkit_frames.cpp apps/browser/webkit/port/PurecapBytecodeOperand.h apps/browser/webkit/port/PurecapCLoopSlice.h apps/browser/webkit/port/PurecapFrameStack.h apps/browser/webkit/port/PurecapStackVisitor.h apps/browser/webkit/port/PurecapRegister.h apps/browser/webkit/port/PurecapCallFrameStorage.h apps/browser/webkit/port/PurecapJSValue.h apps/browser/webkit/port/PurecapEncodedJSValue.h apps/browser/webkit/port/PurecapValueProfileBucket.h apps/browser/webkit/port/HeapBlockSize.h apps/browser/webkit/port/RopeStringFibers.h $(wildcard apps/browser/webkit/patches/*.patch) $(NEWLIB_CXX)/report.json | WebKit
 	python3 tools/build_webkit_runtime.py --candidate $(NEWLIB_PURECAP)
 webkit-runtime: $(NEWLIB_WTF)/report.json
 build/tests/webkit-runtime-application.o: tools/test_newlib_application.c libc/newlib/exec_startup.h $(NEWLIB_WTF)/report.json
@@ -1015,7 +1039,7 @@ ESPEAK_HOST_BUILD = build/espeak-host
 .PHONY: host-espeak-data
 host-espeak-data: $(ESPEAK_HOST_BUILD)/espeak-ng-data/phontab
 
-$(ESPEAK_HOST_BUILD)/espeak-ng-data/phontab:
+$(ESPEAK_HOST_BUILD)/espeak-ng-data/phontab: | $(ESPEAK_DIR)
 	cmake -S $(ESPEAK_DIR) -B $(ESPEAK_HOST_BUILD) \
 		-DBUILD_SHARED_LIBS=OFF \
 		-DUSE_ASYNC=OFF \
