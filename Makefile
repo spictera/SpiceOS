@@ -603,9 +603,11 @@ $(TLS_BUILD)/%.o: $(TLS_DIR)/library/%.c networking/include/net_tls_config.h
 	$(CC) $(NET_CFLAGS) -c $< -o $@
 
 # Mbed TLS objects are discovered from the checkout when Make parses this file.
-ifeq ($(wildcard $(TLS_DIR)),)
-networking_service.elf: $(TLS_DIR)
-	if test -d "$(TLS_DIR)"; then $(MAKE) $@; fi
+NETWORK_CHECKOUTS := $(LWIP_DIR) $(TLS_DIR)
+NETWORK_MISSING := $(filter-out $(wildcard $(NETWORK_CHECKOUTS)),$(NETWORK_CHECKOUTS))
+ifneq ($(NETWORK_MISSING),)
+networking_service.elf: $(NETWORK_MISSING)
+	if test -d "$(firstword $(NETWORK_MISSING))"; then $(MAKE) $@; fi
 else
 networking_service.elf: $(NET_OBJECTS) $(LWIP_OBJECTS) $(TLS_OBJECTS) networking/user.ld
 	$(CC) $(CFLAGS) -fuse-ld=lld -T networking/user.ld -Wl,--build-id=none,--gc-sections $(NET_OBJECTS) $(LWIP_OBJECTS) $(TLS_OBJECTS) -o $@
