@@ -625,7 +625,7 @@ def main():
                 click(150,122);capture('modplayer-picker')
                 click(160,180);capture('modplayer-music')
                 click(160,214 if args.modplayer_browser or args.mp3player else 248)  # WOMAD sample or test tune
-                song='/Music/test.mp3' if args.mp3player else '/Music/open_womad2.mod' if args.modplayer_browser else '/Music/second.mod'
+                song='/Music/test.mp3' if args.mp3player else '/Music/spiceos_modern.mod' if args.modplayer_browser else '/Music/second.mod'
                 wait_for(lambda:player+': playlist added '+song in serial.read_text(),'add audio file to playlist',timeout=10)
                 click(527,128)
                 click(245,122)
