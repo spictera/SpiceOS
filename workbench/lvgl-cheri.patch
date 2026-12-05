@@ -1,0 +1,76 @@
+--- a/src/draw/lv_draw_buf.c
++++ b/src/draw/lv_draw_buf.c
+@@ -614,7 +614,7 @@
+ 
+     uint8_t * buf_u8 = buf;
+     if(buf_u8) {
+-        buf_u8 = (uint8_t *)LV_ROUND_UP((lv_uintptr_t)buf_u8, LV_DRAW_BUF_ALIGN);
++        buf_u8 += (LV_DRAW_BUF_ALIGN - ((lv_uintptr_t)buf_u8 % LV_DRAW_BUF_ALIGN)) % LV_DRAW_BUF_ALIGN; /* ExecSG: retain CHERI provenance */
+     }
+     return buf_u8;
+ }
+--- a/src/draw/sw/blend/lv_draw_sw_blend_to_rgb888.c
++++ b/src/draw/sw/blend/lv_draw_sw_blend_to_rgb888.c
+@@ -741,7 +741,22 @@
+             if(LV_RESULT_INVALID == LV_DRAW_SW_RGB888_BLEND_NORMAL_TO_RGB888(dsc, dest_px_size, src_px_size)) {
+                 if(src_px_size == dest_px_size) {
+                     for(y = 0; y < h; y++) {
+-                        lv_memcpy(dest_buf, src_buf, w);
++                        /* Opaque 32-bit pixels contain no capabilities.
++                         * Numeric loads avoid tagged-object copy overhead and
++                         * byte fallback for shifted window/canvas positions. */
++                        if(dest_px_size == 4 &&
++                           ((uintptr_t)dest_buf & 3) == 0 && ((uintptr_t)src_buf & 3) == 0) {
++                            typedef uint32_t pixel_t __attribute__((may_alias));
++                            pixel_t *out = (pixel_t *)dest_buf;
++                            const pixel_t *in = (const pixel_t *)src_buf;
++                            int32_t x = 0, count = w / 4;
++                            for(; x + 4 <= count; x += 4) {
++                                out[x] = in[x]; out[x + 1] = in[x + 1];
++                                out[x + 2] = in[x + 2]; out[x + 3] = in[x + 3];
++                            }
++                            for(; x < count; ++x) out[x] = in[x];
++                        }
++                        else lv_memcpy(dest_buf, src_buf, w);
+                         dest_buf += dest_stride;
+                         src_buf += src_stride;
+                     }
+--- a/src/misc/lv_ll.c
++++ b/src/misc/lv_ll.c
+@@ -43,7 +43,10 @@
+ {
+     ll_p->head = NULL;
+     ll_p->tail = NULL;
+-#ifdef LV_ARCH_64
++#ifdef __CHERI_PURE_CAPABILITY__
++    /* ExecSG: list links are 16-byte capabilities. */
++    node_size = (node_size + 15) & ~15u;
++#elif defined(LV_ARCH_64)
+     /*Round the size up to 8*/
+     node_size = (node_size + 7) & (~0x7);
+ #else
+--- a/src/stdlib/builtin/lv_string_builtin.c
++++ b/src/stdlib/builtin/lv_string_builtin.c
+@@ -55,6 +55,11 @@
+ 
+ void * LV_ATTRIBUTE_FAST_MEM lv_memcpy(void * dst, const void * src, size_t len)
+ {
++#ifdef __CHERI_PURE_CAPABILITY__
++    /* ExecSG: preserve tags when copying pointer-bearing LVGL objects. */
++    extern void *memcpy(void *, const void *, size_t);
++    return memcpy(dst, src, len);
++#endif
+     uint8_t * d8 = dst;
+     const uint8_t * s8 = src;
+ 
+@@ -147,6 +152,10 @@
+ 
+ void * LV_ATTRIBUTE_FAST_MEM lv_memmove(void * dst, const void * src, size_t len)
+ {
++#ifdef __CHERI_PURE_CAPABILITY__
++    extern void *memmove(void *, const void *, size_t);
++    return memmove(dst, src, len);
++#endif
+     if(dst < src || (char *)dst > ((char *)src + len)) {
+         return lv_memcpy(dst, src, len);
+     }
