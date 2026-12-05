@@ -1,0 +1,6 @@
+#ifndef EXEC_MEMORY_PAGE_H
+#define EXEC_MEMORY_PAGE_H
+
+#define EXEC_MEMORY_PAGE_SIZE 4096u
+
+#endif

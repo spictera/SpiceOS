@@ -1,0 +1,24 @@
+#include "memory_internal.h"
+#include <exec/internal.h>
+#include <exec/execbase.h>
+static volatile uint32_t memory_lock;
+extern char _heap_start[], _heap_end[];
+uint64_t ExecMemoryEnter(void)
+{
+	uint64_t state = DisableTimerInterrupts();
+	Lock(&memory_lock);
+	return state;
+}
+void ExecMemoryLeave(uint64_t state)
+{
+	Unlock(&memory_lock);
+	RestoreTimerInterrupts(state);
+}
+int InitExecMemory(void)
+{
+	uint64_t start = MemAddress(_heap_start), end = MemAddress(_heap_end);
+	if (end <= start) return 0;
+	void *root = __builtin_cheri_address_set(__builtin_cheri_global_data_get(), start);
+	root = __builtin_cheri_bounds_set_exact(root, end - start);
+	return ExecMemoryInit(root, end - start);
+}

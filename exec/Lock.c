@@ -1,0 +1,116 @@
+#include <exec/types.h>
+#include <exec/latency.h>
+#include <exec/ticket_lock.h>
+
+/* FIFO ticket lock in the existing 32-bit lock-word ABI: owner in low
+ * 16 bits, next ticket in high 16 bits. Fewer than 65536 waiters per lock. */
+extern volatile uint32_t SmpReady;
+ExecHartLatency ExecLatencyHarts[MAX_HARTS];
+uint64_t ExecLatencyLockKeys[EXEC_LOCK_PROFILES];
+ExecLockLatency ExecLatencyLocks[MAX_HARTS][EXEC_LOCK_PROFILES];
+
+static uint64_t Ticks(void)
+{
+	uint64_t t;
+	__asm__ volatile("rdtime %0":"=r"(t));
+	return t;
+}
+
+static unsigned Hart(void)
+{
+	unsigned h;__asm__ volatile("csrr %0,mhartid":"=r"(h));
+	return h;
+}
+
+static unsigned Profile(const volatile uint32_t *lock)
+{
+	uint64_t key = __builtin_cheri_address_get(lock);
+	unsigned start = (key>>2)%EXEC_LOCK_PROFILES;
+
+	for(unsigned n = 0;n < EXEC_LOCK_PROFILES;n++)
+	{
+		unsigned slot = (start + n)%EXEC_LOCK_PROFILES;
+		uint64_t seen = __atomic_load_n(&ExecLatencyLockKeys[slot],__ATOMIC_RELAXED);
+		if(seen == key) return slot;
+		if(!seen && __atomic_compare_exchange_n(&ExecLatencyLockKeys[slot],&seen,key,0,__ATOMIC_RELAXED,__ATOMIC_RELAXED))
+			return slot;
+		if(seen == key) return slot;
+	}
+	return EXEC_LOCK_PROFILES;
+}
+void Lock(volatile uint32_t *lock)
+{
+	uint64_t began = Ticks();
+    ExecTicketAcquire(lock);
+	if(!SmpReady)return;
+
+	unsigned h = Hart(),slot = Profile(lock);
+	if(h < MAX_HARTS && slot < EXEC_LOCK_PROFILES)
+	{
+		ExecLockLatency *p = &ExecLatencyLocks[h][slot];
+		uint64_t now = Ticks(),wait = now - began;
+
+		if(wait > p->wait_max) p->wait_max = wait;
+
+		p->acquired = now;
+		p->acquisitions++;
+	}
+}
+
+void ExecLatencyLockReleased(volatile uint32_t *lock)
+{
+	if(!SmpReady)return;
+	unsigned h = Hart(),slot = Profile(lock);
+	if(h < MAX_HARTS && slot< EXEC_LOCK_PROFILES){
+		ExecLockLatency *p = &ExecLatencyLocks[h][slot];
+		uint64_t elapsed = p->acquired ? Ticks() - p->acquired : 0;
+		if(elapsed > p->hold_max) p->hold_max = elapsed;
+	}
+}
+
+void ExecLatencyDisable(uint64_t previous)
+{
+    unsigned h=Hart();if(h>=MAX_HARTS||!previous||!SmpReady)return;
+    ExecHartLatency *p=&ExecLatencyHarts[h];p->preempt_start=Ticks();p->preempt_active=1;
+}
+void ExecLatencyRestore(uint64_t previous)
+{
+    unsigned h=Hart();if(h>=MAX_HARTS||!previous||!SmpReady)return;
+    ExecHartLatency *p=&ExecLatencyHarts[h];
+    if(p->preempt_active){uint64_t dt=Ticks()-p->preempt_start;if(dt>p->preempt_max)p->preempt_max=dt;p->preempt_active=0;}
+}
+extern Task_t *CurrentTask(void);
+void ExecLatencyTrapEnter(void)
+{
+    unsigned h=Hart();if(h>=MAX_HARTS)return;
+    uint64_t enables;__asm__ volatile("csrr %0,mie":"=r"(enables));
+    Task_t *task=CurrentTask();
+    volatile uint32_t *threshold=__builtin_cheri_address_set(__builtin_cheri_global_data_get(),UINT64_C(0x0c200000)+(uint64_t)h*0x2000);
+    if(task){task->tc_PreemptMask=enables&0x88;task->tc_PlicThreshold=*threshold;}
+    ExecHartLatency *p=&ExecLatencyHarts[h];p->trap_start=Ticks();
+    if(!p->irq_active){p->irq_start=p->trap_start;p->irq_active=1;}
+}
+void ExecLatencyTrapReturn(uint64_t status)
+{
+    unsigned h=Hart();if(h>=MAX_HARTS)return;
+    ExecHartLatency *p=&ExecLatencyHarts[h];uint64_t now=Ticks(),dt=now-p->trap_start;
+    if(dt>p->trap_max)p->trap_max=dt;
+    if((status&128)&&p->irq_active){
+        dt=now-p->irq_start;if(dt>p->irq_max)p->irq_max=dt;p->irq_count++;p->irq_active=0;
+    }
+    Task_t *task=CurrentTask();
+    if(task){
+        volatile uint32_t *threshold=__builtin_cheri_address_set(__builtin_cheri_global_data_get(),UINT64_C(0x0c200000)+(uint64_t)h*0x2000);
+        *threshold=task->tc_PlicThreshold;
+        __asm__ volatile("fence iorw,iorw":::"memory");
+    }
+    if(task&&!(task->tc_PreemptMask&0x88)){
+        __asm__ volatile("csrc mie,%0"::"r"(0x88):"memory");
+        if(!p->preempt_active){p->preempt_start=now;p->preempt_active=1;}
+    }else{
+        ExecLatencyRestore(0x88);
+        /* The scheduler owns MTIE/deadline programming; normal tasks must
+         * not inherit a parked task's masked software-IPI enable. */
+        __asm__ volatile("csrs mie,%0"::"r"(8):"memory");
+    }
+}

@@ -1,0 +1,129 @@
+#include "memory_internal.h"
+
+const uint16_t ExecMemoryClasses[MEM_CLASS_COUNT] = {
+    16,32,48,64,80,96,112,128,160,192,224,256,
+    320,384,448,512,640,768,896,1024,1280,1536,1792,2048
+};
+/* Permanently outside allocatable RAM. A freed data page may change size class,
+ * but an old capability to that page can NEVER become a metadata capability. */
+#define MAX_SLABS 4096u
+#define MAX_SLOTS 256u
+struct MemorySlab {
+    MemorySlab *next, *previous;
+    uint32_t page;
+    uint16_t class_index, capacity, used, allocated;
+    uint64_t vectors[MAX_SLOTS / 64];
+    uint16_t requested[MAX_SLOTS]; /* Zero means a free slot. */
+};
+static MemorySlab slabs[MAX_SLABS];
+static uint32_t slab_hint;
+static void Unlink(ExecMemList_t *r, MemorySlab *s)
+{
+    if (s->previous) s->previous->next = s->next;
+    else r->classes[s->class_index] = s->next;
+    if (s->next) s->next->previous = s->previous;
+}
+static MemorySlab *NewSlab(ExecMemList_t *r, uint32_t class_index)
+{
+    uint32_t index = MEM_INVALID_PAGE;
+    for (uint32_t i = 0; i < MAX_SLABS; i++) {
+        uint32_t candidate = (slab_hint + i) % MAX_SLABS;
+        if (!slabs[candidate].allocated) { index = candidate; break; }
+    }
+    if (index == MEM_INVALID_PAGE) return NULL;
+    uint32_t pages = ExecMemoryClasses[class_index] >= 512 ? 4 : 1;
+    uint32_t page = ExecMemoryClaimPages(r, pages, SIZE_MAX, MEM_INVALID_PAGE);
+    if (page == MEM_INVALID_PAGE) return NULL;
+    size_t span = (size_t)pages * EXEC_MEMORY_PAGE_SIZE;
+    void *data = ExecMemoryMapPhysical(r, page, pages, span);
+    if (!data) { ExecMemoryReleasePages(page); return NULL; }
+    /* Each slot is cleared immediately before delegation below. Clearing the
+     * whole span here as well duplicates that work for short-lived slabs. */
+    MemorySlab *s = &slabs[index];
+    *s = (MemorySlab){ .page = page, .class_index = class_index, .allocated = 1,
+        .capacity = span / ExecMemoryClasses[class_index], .next = r->classes[class_index] };
+    if (s->next) s->next->previous = s;
+    r->classes[class_index] = s;
+    ExecMemoryPages[page].state = MEM_PAGE_SLAB;
+    ExecMemoryPages[page].requested = index;
+    slab_hint = (index + 1) % MAX_SLABS;
+    return s;
+}
+void *ExecSlabAllocate(ExecMemList_t *r, size_t requested, size_t bounded, uint8_t kind)
+{
+    uint32_t c = 0;
+    while (c < MEM_CLASS_COUNT && ExecMemoryClasses[c] < bounded) c++;
+    if (c == MEM_CLASS_COUNT) return NULL;
+    MemorySlab *s = r->classes[c];
+    if (!s) s = NewSlab(r, c);
+    if (!s) return NULL;
+    size_t mask = MemAlignmentMask(bounded), block = ExecMemoryClasses[c];
+    MemoryPage *meta = &ExecMemoryPages[s->page];
+    void *root = ExecMemoryMapPhysical(r, s->page, meta->count,
+        (size_t)meta->count * EXEC_MEMORY_PAGE_SIZE);
+    for (uint32_t i = 0; root && i < s->capacity; i++) {
+        uint64_t address = MemAddress(root) + i * block;
+        if (s->requested[i] || (address & ~mask)) continue;
+        void *p = MemDerive(root, address, bounded);
+        if (!p) continue;
+        ExecMemoryZero(p, bounded);
+        s->requested[i] = requested;
+        if (kind == MEM_KIND_VEC) s->vectors[i / 64] |= UINT64_C(1) << (i % 64);
+        s->used++;
+        /* Only partial slabs belong to the allocation search list. Full
+         * slabs remain reachable through their protected page metadata. */
+        if (s->used == s->capacity) {
+            Unlink(r, s); s->next = s->previous = NULL;
+        }
+        return p;
+    }
+    if (!s->used) {
+        uint32_t page = s->page;
+        Unlink(r, s); ExecMemoryZero(s, sizeof(*s)); ExecMemoryReleasePages(page);
+    }
+    return NULL;
+}
+int ExecSlabFree(ExecMemList_t *r, uint32_t page, void *p, size_t bytes, uint8_t kind)
+{
+    MemoryPage *meta = &ExecMemoryPages[page];
+    if (meta->requested >= MAX_SLABS) return 0;
+    MemorySlab *s = &slabs[meta->requested];
+    if (!s->allocated || s->page != page) return 0;
+    uint64_t data = ExecMemoryBase + (uint64_t)page * EXEC_MEMORY_PAGE_SIZE, address = MemAddress(p);
+    size_t block = ExecMemoryClasses[s->class_index];
+    if (address < data || (address - data) % block) return 0;
+    size_t slot = (address - data) / block;
+    if (slot >= s->capacity) return 0;
+    size_t requested = s->requested[slot];
+    uint8_t actual_kind = (s->vectors[slot / 64] & (UINT64_C(1) << (slot % 64))) ? MEM_KIND_VEC : MEM_KIND_MEM;
+    if (!requested || kind != actual_kind || (kind == MEM_KIND_MEM && requested != bytes) ||
+        !MemAllocationCap(p, MemRepresentable(requested))) return 0;
+    void *root = ExecMemoryMapPhysical(r, page, meta->count, (size_t)meta->count * EXEC_MEMORY_PAGE_SIZE);
+    void *whole = root ? MemDerive(root, address, block) : NULL;
+    if (!whole) return 0;
+    ExecMemoryZero(whole, block);
+    s->requested[slot] = 0;
+    s->vectors[slot / 64] &= ~(UINT64_C(1) << (slot % 64));
+    if (s->used == s->capacity) {
+        s->previous = NULL; s->next = r->classes[s->class_index];
+        if (s->next) s->next->previous = s;
+        r->classes[s->class_index] = s;
+    }
+    if (--s->used == 0) {
+        Unlink(r, s); ExecMemoryZero(s, sizeof(*s)); ExecMemoryReleasePages(page);
+    }
+    return 1;
+}
+size_t ExecSlabAvailable(const ExecMemList_t *r, int largest)
+{
+    size_t available = 0;
+    for (uint32_t c = 0; c < MEM_CLASS_COUNT; c++) {
+        for (const MemorySlab *s = r->classes[c]; s; s = s->next) {
+            size_t free_slots = s->capacity - s->used;
+            if (largest) {
+                if (free_slots && ExecMemoryClasses[c] > available) available = ExecMemoryClasses[c];
+            } else available += free_slots * ExecMemoryClasses[c];
+        }
+    }
+    return available;
+}

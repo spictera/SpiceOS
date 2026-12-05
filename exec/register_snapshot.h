@@ -1,0 +1,10 @@
+#ifndef EXEC_REGISTER_SNAPSHOT_H
+#define EXEC_REGISTER_SNAPSHOT_H
+
+/* Root candidates in saved capability slots, in a0–a7, s0–s11, t0–t6 order. */
+typedef struct ExecRegisterSnapshot {
+	void *stackPointer;
+	void *general[27];
+} ExecRegisterSnapshot_t;
+
+#endif

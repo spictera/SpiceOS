@@ -1,0 +1,12 @@
+#ifndef SMP_CONFIG_H
+#define SMP_CONFIG_H
+
+#define MAX_HARTS        2
+#define HART_STACK_SIZE  16384
+#define CLINT_MSIP       0x2000000
+#define PLIC_MCLAIM_BASE 0x0C200004ULL 
+#define MAX_IO_REQ       16
+
+#define SENTRY(func) __builtin_cheri_seal_entry((void*)func)
+
+#endif
