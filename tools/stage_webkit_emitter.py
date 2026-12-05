@@ -29,7 +29,9 @@ APPENDED_AFTER_MAIN = '''
 
 namespace JSC {
 
-namespace PurecapInterpreterLayout {
+// Namespace-scope struct: PurecapEncodedJSValue befriends exactly this type,
+// so the typed value record's private members are readable here.
+struct PurecapInterpreterLayout {
 
 struct Entry {
     char name[40];
@@ -41,7 +43,7 @@ static_assert(sizeof(Entry) == 48 && offsetof(Entry, value) == 40);
 #define VALUE_KIND(name, kind) LAYOUT(name, static_cast<uint64_t>(EncodedJSValue::Kind::kind))
 
 __attribute__((used, section(".sasos_frame_layout")))
-const Entry entries[] = {
+static inline const Entry entries[] = {
     LAYOUT(REGISTER_BYTES, sizeof(Register)),
     LAYOUT(REGISTER_ALIGNMENT, alignof(Register)),
     LAYOUT(FRAME_HEADER_BYTES, sizeof(PurecapCallFrameHeader)),
@@ -72,7 +74,7 @@ const Entry entries[] = {
 #undef VALUE_KIND
 #undef LAYOUT
 
-} // namespace PurecapInterpreterLayout
+}; // struct PurecapInterpreterLayout
 
 } // namespace JSC
 #endif
@@ -93,6 +95,19 @@ static const int64_t sasosOffsetTable[] __attribute__((used, retain, section(".s
 '''
 
 MAIN_END = '    return 0;\n}\n'
+INCLUDE_TABLE = '#include "LLIntDesiredOffsets.h"\n'
+DUMMY_TAIL = ('// compiler to kindly step aside and yield to our best intentions.\n'
+              + INCLUDE_TABLE
+              + '    return offsetExtractorTable;\n')
+PURECAP_DUMMY_TAIL = ('// compiler to kindly step aside and yield to our best intentions.\n'
+                      '#if defined(__CHERI_PURE_CAPABILITY__)\n'
+                      '    // Purecap replays the folded table appended after main(); the\n'
+                      '    // symbolic table names members and tags this profile removes.\n'
+                      '    return nullptr;\n'
+                      '#else\n'
+                      + INCLUDE_TABLE
+                      + '    return offsetExtractorTable;\n'
+                      '#endif\n')
 
 HERE = Path(__file__).resolve().parent.parent
 
@@ -100,6 +115,9 @@ HERE = Path(__file__).resolve().parent.parent
 def emit(text: str) -> str:
     if text.count(MAIN_END) != 1:
         raise SystemExit('LLIntOffsetsExtractor.cpp no longer ends main() as expected')
+    if text.count(DUMMY_TAIL) != 1:
+        raise SystemExit('LLIntOffsetsExtractor.cpp no longer has the expected symbolic table')
+    text = text.replace(DUMMY_TAIL, PURECAP_DUMMY_TAIL)
     return text.replace(MAIN_END, MAIN_END + APPENDED_AFTER_MAIN)
 
 
