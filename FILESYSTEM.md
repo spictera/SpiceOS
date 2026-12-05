@@ -99,7 +99,7 @@ and persistence on its second boot.
 
 ## Test commands
 
-`tools/test_sasosfs_capacity.py` exercises installer catalog growth and corruption
+`tools/test_spicefs_capacity.py` exercises installer catalog growth and corruption
 handling. `make test-filesystem-scale` exercises native growth, 220 directory
 entries, 48 concurrent file handles, 12 concurrent directory handles, sparse I/O
 beyond 9 MiB, replacement, and persistence across two boots on disposable images.
