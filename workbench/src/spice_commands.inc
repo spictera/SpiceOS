@@ -58,6 +58,11 @@ static bool ShellUint(const char *text, uint64_t *number)
 static void ShellError(int result)
 {
 	if (!result) return;
+	if (result == DOS_ECONSENT)
+	{
+		ShellWrite("Access decision pending. Respond in Workbench, then retry.\n");
+		return;
+	}
 	char line[72];
 	lv_snprintf(line, sizeof(line), "Operation failed (DOS error %d).\n", result);
 	ShellWrite(line);
