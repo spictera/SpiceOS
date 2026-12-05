@@ -1,0 +1,80 @@
+# History
+The Soul in the Silicon: The Story of SpiceOS
+
+In 1985, a group of renegade engineers changed computing forever. 
+
+While the rest of the industry was building beige, soulless business machines, they built the Amiga—a computer powered by a custom chipset with a beating heart. They didn't give their chips cold serial numbers; they named them Agnus, Denise, and Paula, after the women who inspired them.
+
+Decades later, computing grew heavy, bloated, and insecure. Operating systems became monolithic fortresses patched together with duct tape. It was time to return to the spirit of efficiency, speed, and personality—built on the open freedom of RISC-V and the unbreakable capability-based security of CHERI.
+
+It was time to add a little Spice.
+
+At the core of SpiceOS beats a modern microkernel trinity, carrying forward the Amiga tradition by honoring the family that made it possible:
+
+• CHARLITA (The Executive & Arbiter): Named after the steady heart of the home, Charlita is where the crucial decisions are made. Serving as the microkernel's scheduler, capability manager, and system arbiter, she ensures that every process plays by the rules, keeping the system balanced, secure, and effortlessly responsive.
+
+• DESIREE (The Artist & Compositor): Inspired by a daughter who always strives to make the world as beautiful as possible—and echoing the legendary Denise chip—Desiree rules the pixels. She is the hardware-accelerated graphics compositor and display engine, rendering crisp typography, fluid animations, and a desktop environment that is a joy to behold.
+
+• ANNICA (The Scholar & Sensory Engine): Named after the sharp, brilliant mind that always knows how to make sense of complex information—and paying homage to Paula—Annica handles data streams, audio, I/O, and system telemetry. Whether routing crystal-clear sound or inspecting deep system diagnostics, Annica sees and understands everything flowing through the machine.
+
+Powered by SpiceFS and commanded through SpiceShell, SpiceOS proves that an operating system doesn't have to choose between bleeding-edge memory safety and joyful, lightweight speed.
+Fast. Secure. Full of flavor.
+
+# SpiceOS
+The name is something that comes from the owners company: Spictera.
+
+As the operating system aim to use AmigaOS like API and design, it also have some names for the core functionalities.
+- DESIREE : a reminder of DENISE who was the graphical representation layer.
+- ANNICA  : a reminder of AGNUS for all data interfaces, eg filesystem, storage etc.
+- CHARLITA: the security layer which controls consents, revokes and permissions, a reminder of CHERI
+
+## SpiceShell
+The shell that where users can perform DOS commands
+
+## Toolbar
+A small quick toolbar in the bottom of the screen can be used to launch programs
+
+## Info / Icon
+The Window manager is similar to classic Amiga, where one can add an .info file with the graphical representation of the file object.
+This file also is used to remember the icons position inside the window / folder.
+
+## Drag and drop
+One can drag, and drop files and folders to new position, or to new path / location on the filesystem.
+Holding down left mouse button on an icon selects the icon, moving the mouse while holding down the left mouse button moves the icon.
+Holding down left mouse button outside any icon will start an animated box, so that one can select multiple objects.
+
+## Menus
+Right menu opens menu
+
+## Double click
+Double click on left mouse button executes/starts a program or enters a directory, or loads the selected file into the associated program (mimetype mpg launches videoplayer for example)
+
+## ANNICA
+ANNICA is the operating system device layer.
+- input.device : handling keyboard, mouse
+- audio.device : handling speakers, microphone
+- virtio.block : handling virtual block device
+- narative.device :  handling of text to voice
+
+### ANNICAFS
+The filesystem AnnicaFS is a capability based filesystem. In a classic POSIX based filesystem, a program that is started by a user inherits same permission rights as the user. This is a bad design, so we enriched this so that a program that is started by a user instead has "no rights; as a start". The program has to ask the user for permissions to read / write files and folders, or execute other programs. This permission will be stored on the filesystem or directories so that it remember the consents for next usage.
+It also remember the revocations as well as the grants.
+If one wants to investigate this later, to change these grants/revokes, than that is ofcourse possible too.
+The persmissions, rights, grants and revokes is hart of this operating system. We call this CHARLITA, the one who decides.
+
+## CHARLITA
+This is the hart of the operating system. Everything is a capability. The capability can be shared, granted, revoked, or reassigned.
+This includes also the filesystem ANNICAFS, as well as the MEMORY inside the system.
+A program that is trying to access outside the capability memory protected area will fire a trap exception.
+A program that is trying to access a file will fire a `NOTIFICATION` to the user for a grant/revoke consenting decision.
+
+## LIBRARIES
+SpiceOS uses Amiga libraries with a name server in the kernel.
+- exec.library : handles core OS functionalities, such as AddTask, AllocMem, PutMsg, OpenLibrary etc
+- dos.library  : handles disk oriented operations, such OpenFile, ReadFile, WriteFile etc
+
+These libraries gets loaded into memory when the first program has a need for it.
+A program that wants to open a library gets a capability entry pointer to where it is located in memory, and can only access the entry points of the functions described in the library.
+A counter inside the library will represents how many programs that are currently using it.
+When the counter is 0 the library is offloaded from memory.
+
