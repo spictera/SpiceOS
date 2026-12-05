@@ -1,5 +1,5 @@
-#ifndef SASOS_KEYMAP_H
-#define SASOS_KEYMAP_H
+#ifndef SPICEOS_KEYMAP_H
+#define SPICEOS_KEYMAP_H
 #include <stdint.h>
 
 typedef enum KeymapLayout {

@@ -16,16 +16,16 @@ typedef struct DOSFile {
 	uint32_t mode;
 	uint64_t position;
 	uint64_t size;
-	char path[SASOS_FS_MAX_PATH + 1];
+	char path[SPICE_FS_MAX_PATH + 1];
 } DOSFile_t_impl;
 
 typedef struct DOSDirectory {
 	uint32_t active;
 	uint32_t index;
 	uint32_t count;
-	SasosFSFileInfo_t entries[16];
+	SpiceFSFileInfo_t entries[16];
 	uint64_t cursor;
-	char path[SASOS_FS_MAX_PATH+1];
+	char path[SPICE_FS_MAX_PATH+1];
 } DOSDirectory_t_impl;
 
 typedef struct DOSCommand {
@@ -127,7 +127,7 @@ static int DOSDeleteDir(const char *path);
 static int DOSChangeDir(const char *path);
 static int DOSGetCurrentDir(char *buffer, size_t capacity);
 static DOSDirectory_t *DOSOpenDir(const char *path);
-static int DOSReadDir(DOSDirectory_t *directory, SasosFSFileInfo_t *entry);
+static int DOSReadDir(DOSDirectory_t *directory, SpiceFSFileInfo_t *entry);
 static int DOSCloseDir(DOSDirectory_t *directory);
 static int DOSRegisterCommand(const char *name, DOSCommandEntry_t entry);
 static int DOSRunCommand(const char *command_line);
@@ -135,11 +135,11 @@ static int DOSRunCommand(const char *command_line);
 static DOSFile_t *DOSOpenFileFlags(const char *,uint32_t,int *);
 static int DOSFileSize(DOSFile_t *,uint64_t *);
 static int DOSReplaceFile(const char *,const void *,uint64_t);
-static int DOSMovePaths(const SasosFSMove_t *,size_t);
+static int DOSMovePaths(const SpiceFSMove_t *,size_t);
 
-static int DOSInspect(const char *, SasosFSMetadata_t *, uint64_t *, bool *);
-static int DOSGetSpace(SasosFSSpace_t *);
-static int DOSChangeAccess(const char *, SasosFSAccessChange_t, uint64_t, uint8_t);
+static int DOSInspect(const char *, SpiceFSMetadata_t *, uint64_t *, bool *);
+static int DOSGetSpace(SpiceFSSpace_t *);
+static int DOSChangeAccess(const char *, SpiceFSAccessChange_t, uint64_t, uint8_t);
 
 DOSLibrary_t DOSLibrary = {
 	.library = {
@@ -257,8 +257,8 @@ static int ResolvePath(const char *path, char *resolved)
 	if (path[0] != '/') 
 	{
 		output_length = StringLength(task->tc_CurrentDirectory,
-			SASOS_FS_MAX_PATH);
-		if (output_length > SASOS_FS_MAX_PATH) 
+			SPICE_FS_MAX_PATH);
+		if (output_length > SPICE_FS_MAX_PATH)
 		{
 			return DOS_EIO;
 		}
@@ -306,12 +306,12 @@ static int ResolvePath(const char *path, char *resolved)
 			}
 			continue;
 		}
-		if (component_length > SASOS_FS_MAX_NAME) 
+		if (component_length > SPICE_FS_MAX_NAME)
 		{
 			return DOS_EINVAL;
 		}
 		size_t needed = component_length + (output_length ? 1 : 0);
-		if (output_length + needed > SASOS_FS_MAX_PATH) 
+		if (output_length + needed > SPICE_FS_MAX_PATH)
 		{
 			return DOS_E2BIG;
 		}
@@ -331,37 +331,37 @@ static int MapFilesystemResult(int result)
 {
 	switch (result) 
 	{
-		case SASOS_FS_OK:      return DOS_OK;
-		case SASOS_FS_ENOENT:  return DOS_ENOENT;
-		case SASOS_FS_ENOSPC:  return DOS_ENOSPC;
-		case SASOS_FS_EEXIST:  return DOS_EEXIST;
-		case SASOS_FS_E2BIG:   return DOS_E2BIG;
-		case SASOS_FS_EINVAL:  return DOS_EINVAL;
-		case SASOS_FS_ENOTSUP: return DOS_ENOTSUP;
-		case SASOS_FS_EACCES:  return DOS_EACCES;
+		case SPICE_FS_OK:      return DOS_OK;
+		case SPICE_FS_ENOENT:  return DOS_ENOENT;
+		case SPICE_FS_ENOSPC:  return DOS_ENOSPC;
+		case SPICE_FS_EEXIST:  return DOS_EEXIST;
+		case SPICE_FS_E2BIG:   return DOS_E2BIG;
+		case SPICE_FS_EINVAL:  return DOS_EINVAL;
+		case SPICE_FS_ENOTSUP: return DOS_ENOTSUP;
+		case SPICE_FS_EACCES:  return DOS_EACCES;
 		default:               return DOS_EIO;
 	}
 }
 
-static int FilesystemRequest(SasosFSRequest_t *request)
+static int FilesystemRequest(SpiceFSRequest_t *request)
 {
-	Service_t *service = FindService(SASOS_FS_SERVICE_NAME);
+	Service_t *service = FindService(SPICE_FS_SERVICE_NAME);
 	if (!service) 
 	{
 		return DOS_EIO;
 	}
-	return MapFilesystemResult(SasosFSCall(service, request));
+	return MapFilesystemResult(SpiceFSCall(service, request));
 }
 
-static int MakeFSRequest(SasosFSRequest_t *request, SasosFSOperation_t operation, const char *path)
+static int MakeFSRequest(SpiceFSRequest_t *request, SpiceFSOperation_t operation, const char *path)
 {
 	request->message.next       = 0;
 	request->message.reply_port = 0;
 	request->message.payload    = request;
 	request->message.queued     = 0;
 	request->operation          = operation;
-	size_t length = StringLength(path, SASOS_FS_MAX_PATH);
-	if (length > SASOS_FS_MAX_PATH) 
+	size_t length = StringLength(path, SPICE_FS_MAX_PATH);
+	if (length > SPICE_FS_MAX_PATH)
 	{
 		return DOS_E2BIG;
 	}
@@ -369,14 +369,14 @@ static int MakeFSRequest(SasosFSRequest_t *request, SasosFSOperation_t operation
 	request->buffer = 0;
 	request->length = 0;
 	request->actual = 0;
-	request->result = SASOS_FS_EIO;
+	request->result = SPICE_FS_EIO;
 	return DOS_OK;
 }
 
 static int ReadWholeFile(const char *path, uint64_t *size)
 {
-	SasosFSRequest_t request = { 0 };
-	int result = MakeFSRequest(&request, SASOS_FS_STAT, path);
+	SpiceFSRequest_t request = { 0 };
+	int result = MakeFSRequest(&request, SPICE_FS_STAT, path);
 	if (result != DOS_OK) 
 	{
 		return result;
@@ -393,8 +393,8 @@ static int ReadWholeFile(const char *path, uint64_t *size)
 
 static int WriteWholeFile(const char *path, uint64_t size)
 {
-	SasosFSRequest_t request = { 0 };
-	int result = MakeFSRequest(&request, SASOS_FS_WRITE, path);
+	SpiceFSRequest_t request = { 0 };
+	int result = MakeFSRequest(&request, SPICE_FS_WRITE, path);
 	if (result != DOS_OK) 
 	{
 		return result;
@@ -487,7 +487,7 @@ static DOSFile_t *DOSOpenFileFlags(const char *path,uint32_t flags,int *error)
 		goto done;
 	}
 
-	char resolved[SASOS_FS_MAX_PATH+1]={0};
+	char resolved[SPICE_FS_MAX_PATH+1]={0};
 	result = ResolvePath(path,resolved);
 
 	if(result != DOS_OK||!resolved[0])
@@ -573,8 +573,8 @@ static int64_t DOSReadFile(DOSFile_t *file,void *buffer,uint64_t length)
 	}
 
 	DOSFile_t_impl *handle = file_handles[index];
-	SasosFSRequest_t request = {0};
-	int result = MakeFSRequest(&request,SASOS_FS_READ_RANGE,handle->path);
+	SpiceFSRequest_t request = {0};
+	int result = MakeFSRequest(&request,SPICE_FS_READ_RANGE,handle->path);
 
 	if(result == DOS_OK)
 	{
@@ -649,9 +649,9 @@ static int64_t DOSWriteFile(DOSFile_t *file,const void *buffer,uint64_t length)
 
 	if(!result && (length > INT64_MAX||handle->position > INT64_MAX - length)) result = DOS_E2BIG;
 
-	SasosFSRequest_t request = {0};
+	SpiceFSRequest_t request = {0};
 
-	if(!result)result = MakeFSRequest(&request,SASOS_FS_WRITE_RANGE,handle->path);
+	if(!result)result = MakeFSRequest(&request,SPICE_FS_WRITE_RANGE,handle->path);
 	if(!result)
 	{
 		request.offset = handle->position;
@@ -744,14 +744,14 @@ static int DOSCloseFile(DOSFile_t *file)
 
 static int DOSDeleteFile(const char *path)
 {
-	char resolved[SASOS_FS_MAX_PATH + 1] = { 0 };
+	char resolved[SPICE_FS_MAX_PATH + 1] = { 0 };
 	int result = ResolvePath(path, resolved);
 	if (result != DOS_OK || !resolved[0]) 
 	{
 		return result == DOS_OK ? DOS_EINVAL : result;
 	}
-	SasosFSRequest_t request = { 0 };
-	result = MakeFSRequest(&request, SASOS_FS_DELETE, resolved);
+	SpiceFSRequest_t request = { 0 };
+	result = MakeFSRequest(&request, SPICE_FS_DELETE, resolved);
 	result = result == DOS_OK ? FilesystemRequest(&request) : result;
 	if (result == DOS_OK) 
 	{
@@ -762,14 +762,14 @@ static int DOSDeleteFile(const char *path)
 
 static int DOSCreateDir(const char *path)
 {
-	char resolved[SASOS_FS_MAX_PATH + 1] = { 0 };
+	char resolved[SPICE_FS_MAX_PATH + 1] = { 0 };
 	int result = ResolvePath(path, resolved);
 	if (result != DOS_OK || !resolved[0]) 
 	{
 		return result == DOS_OK ? DOS_EINVAL : result;
 	}
-	SasosFSRequest_t request = { 0 };
-	result = MakeFSRequest(&request, SASOS_FS_MKDIR, resolved);
+	SpiceFSRequest_t request = { 0 };
+	result = MakeFSRequest(&request, SPICE_FS_MKDIR, resolved);
 	result = result == DOS_OK ? FilesystemRequest(&request) : result;
 	if (result == DOS_OK) 
 	{
@@ -780,14 +780,14 @@ static int DOSCreateDir(const char *path)
 
 static int DOSDeleteDir(const char *path)
 {
-	char resolved[SASOS_FS_MAX_PATH + 1] = { 0 };
+	char resolved[SPICE_FS_MAX_PATH + 1] = { 0 };
 	int result = ResolvePath(path, resolved);
 	if (result != DOS_OK || !resolved[0]) 
 	{
 		return result == DOS_OK ? DOS_EINVAL : result;
 	}
-	SasosFSRequest_t request = { 0 };
-	result = MakeFSRequest(&request, SASOS_FS_RMDIR, resolved);
+	SpiceFSRequest_t request = { 0 };
+	result = MakeFSRequest(&request, SPICE_FS_RMDIR, resolved);
 	result = result == DOS_OK ? FilesystemRequest(&request) : result;
 	if (result == DOS_OK) 
 	{
@@ -802,7 +802,7 @@ static int DOSChangeDir(const char *path)
 	{
 		return DOS_EINVAL;
 	}
-	char resolved[SASOS_FS_MAX_PATH + 1] = { 0 };
+	char resolved[SPICE_FS_MAX_PATH + 1] = { 0 };
 	int result = ResolvePath(path, resolved);
 	if (result != DOS_OK) 
 	{
@@ -812,9 +812,9 @@ static int DOSChangeDir(const char *path)
 	/* Only validate the directory; do not put a full listing on the
 	 * caller's potentially small task stack. */
 
-	SasosFSFileInfo_t entry;
-	SasosFSRequest_t request = { 0 };
-	result = MakeFSRequest(&request, SASOS_FS_LIST, resolved);
+	SpiceFSFileInfo_t entry;
+	SpiceFSRequest_t request = { 0 };
+	result = MakeFSRequest(&request, SPICE_FS_LIST, resolved);
 	if (result != DOS_OK) 
 	{
 		return result;
@@ -831,7 +831,7 @@ static int DOSChangeDir(const char *path)
 	{
 		return DOS_EIO;
 	}
-	size_t length = StringLength(resolved, SASOS_FS_MAX_PATH);
+	size_t length = StringLength(resolved, SPICE_FS_MAX_PATH);
 	if (length >= sizeof(task->tc_CurrentDirectory)) return DOS_E2BIG;
 	CopyString(task->tc_CurrentDirectory, resolved, length + 1);
 	return DOS_OK;
@@ -844,7 +844,7 @@ static int DOSGetCurrentDir(char *buffer, size_t capacity)
 	{
 		return DOS_EINVAL;
 	}
-	size_t length = StringLength(task->tc_CurrentDirectory, SASOS_FS_MAX_PATH);
+	size_t length = StringLength(task->tc_CurrentDirectory, SPICE_FS_MAX_PATH);
 	if (length >= capacity) 
 	{
 		return DOS_E2BIG;
@@ -859,8 +859,8 @@ static int DOSGetCurrentDir(char *buffer, size_t capacity)
 
 static int DirectoryPage(DOSDirectory_t_impl *handle)
 {
-	SasosFSRequest_t request = {0};
-	int result = MakeFSRequest(&request,SASOS_FS_LIST_PAGE,handle->path);
+	SpiceFSRequest_t request = {0};
+	int result = MakeFSRequest(&request,SPICE_FS_LIST_PAGE,handle->path);
 
 	if(result)return result;
 
@@ -880,7 +880,7 @@ static int DirectoryPage(DOSDirectory_t_impl *handle)
 
 static DOSDirectory_t *DOSOpenDir(const char *path)
 {
-	char resolved[SASOS_FS_MAX_PATH + 1] = {0};
+	char resolved[SPICE_FS_MAX_PATH + 1] = {0};
 
 	if(ResolvePath(path ? path : "/",resolved) != DOS_OK)return NULL;
 
@@ -911,7 +911,7 @@ static DOSDirectory_t *DOSOpenDir(const char *path)
 	return (DOSDirectory_t *)handle;
 }
 
-static int DOSReadDir(DOSDirectory_t *directory, SasosFSFileInfo_t *entry)
+static int DOSReadDir(DOSDirectory_t *directory, SpiceFSFileInfo_t *entry)
 {
 	if (!BufferHasCapacity(entry, sizeof(*entry))) 
 	{
@@ -1068,14 +1068,14 @@ static int DOSReplaceFile(const char *path,const void *buffer,uint64_t length)
 {
 	if(length && (!BufferHasCapacity(buffer,length)||!(__builtin_cheri_perms_get(buffer)&__CHERI_CAP_PERMISSION_PERMIT_LOAD__)))return DOS_EINVAL;
 
-	char resolved[SASOS_FS_MAX_PATH + 1] = {0};
+	char resolved[SPICE_FS_MAX_PATH + 1] = {0};
 	int result = ResolvePath(path,resolved);
 
 	if(result)return result;
 
 	LockDOS();
-	SasosFSRequest_t request = {0};
-	result = MakeFSRequest(&request,SASOS_FS_WRITE,resolved);
+	SpiceFSRequest_t request = {0};
+	result = MakeFSRequest(&request,SPICE_FS_WRITE,resolved);
 
 	if(!result)
 	{
@@ -1088,7 +1088,7 @@ static int DOSReplaceFile(const char *path,const void *buffer,uint64_t length)
 	return result;
 }
 
-static void RebaseOpenPath(char path[64],const SasosFSMove_t *moves,size_t count)
+static void RebaseOpenPath(char path[64],const SpiceFSMove_t *moves,size_t count)
 {
 	for(size_t i = 0;i < count;i++)
 	{
@@ -1111,13 +1111,13 @@ static void RebaseOpenPath(char path[64],const SasosFSMove_t *moves,size_t count
 	}
 }
 
-static int DOSMovePaths(const SasosFSMove_t *moves,size_t count)
+static int DOSMovePaths(const SpiceFSMove_t *moves,size_t count)
 {
 	if(!count||count>SIZE_MAX/sizeof(*moves)||!BufferHasCapacity(moves,count*sizeof(*moves))||
 		!(__builtin_cheri_perms_get(moves)&__CHERI_CAP_PERMISSION_PERMIT_LOAD__))
 		return DOS_EINVAL;
 
-	SasosFSMove_t *resolved = AllocVec(count*sizeof(*resolved),MEMF_CLEAR);
+	SpiceFSMove_t *resolved = AllocVec(count*sizeof(*resolved),MEMF_CLEAR);
 
 	if(!resolved)return DOS_ENOSPC;
 
@@ -1127,7 +1127,7 @@ static int DOSMovePaths(const SasosFSMove_t *moves,size_t count)
 	{
 		/* Reject unterminated strings before the path resolver sees them. */
 
-		SasosFSMove_t input = moves[i];
+		SpiceFSMove_t input = moves[i];
 
 		if(!memchr(input.source,0,sizeof(input.source))||!memchr(input.destination,0,sizeof(input.destination)))
 		{
@@ -1150,8 +1150,8 @@ static int DOSMovePaths(const SasosFSMove_t *moves,size_t count)
 	}
 	if(!result)
 	{
-		SasosFSRequest_t request = {0};
-		result = MakeFSRequest(&request,SASOS_FS_MOVE_BATCH,"");
+		SpiceFSRequest_t request = {0};
+		result = MakeFSRequest(&request,SPICE_FS_MOVE_BATCH,"");
 		request.buffer = resolved;
 		request.length = count * sizeof(*resolved);
 
@@ -1175,14 +1175,14 @@ static int DOSMovePaths(const SasosFSMove_t *moves,size_t count)
 }
 
 
-static int DOSPathRequest(SasosFSRequest_t *request, SasosFSOperation_t operation, const char *path)
+static int DOSPathRequest(SpiceFSRequest_t *request, SpiceFSOperation_t operation, const char *path)
 {
-	char resolved[SASOS_FS_MAX_PATH + 1] = {0};
+	char resolved[SPICE_FS_MAX_PATH + 1] = {0};
 	int result = ResolvePath(path, resolved);
 	return result == DOS_OK ? MakeFSRequest(request, operation, resolved) : result;
 }
 
-static int DOSInspect(const char *path, SasosFSMetadata_t *metadata, uint64_t *size, bool *directory)
+static int DOSInspect(const char *path, SpiceFSMetadata_t *metadata, uint64_t *size, bool *directory)
 {
 	if (!BufferHasCapacity(metadata, sizeof(*metadata)) ||
 		!BufferHasCapacity(size, sizeof(*size)) || !BufferHasCapacity(directory, sizeof(*directory)) ||
@@ -1190,8 +1190,8 @@ static int DOSInspect(const char *path, SasosFSMetadata_t *metadata, uint64_t *s
 		!(__builtin_cheri_perms_get(size) & __CHERI_CAP_PERMISSION_PERMIT_STORE__) ||
 		!(__builtin_cheri_perms_get(directory) & __CHERI_CAP_PERMISSION_PERMIT_STORE__))
 		return DOS_EINVAL;
-	SasosFSRequest_t request = {0};
-	int result = DOSPathRequest(&request, SASOS_FS_GET_METADATA, path);
+	SpiceFSRequest_t request = {0};
+	int result = DOSPathRequest(&request, SPICE_FS_GET_METADATA, path);
 	if (!result) result = FilesystemRequest(&request);
 	if (!result)
 	{
@@ -1202,12 +1202,12 @@ static int DOSInspect(const char *path, SasosFSMetadata_t *metadata, uint64_t *s
 	return result;
 }
 
-static int DOSGetSpace(SasosFSSpace_t *space)
+static int DOSGetSpace(SpiceFSSpace_t *space)
 {
 	if (!BufferHasCapacity(space, sizeof(*space)) ||
 		!(__builtin_cheri_perms_get(space) & __CHERI_CAP_PERMISSION_PERMIT_STORE__))
 		return DOS_EINVAL;
-	SasosFSRequest_t request = { .operation = SASOS_FS_SPACE };
+	SpiceFSRequest_t request = { .operation = SPICE_FS_SPACE };
 	int result = FilesystemRequest(&request);
 	if (!result)
 	{
@@ -1217,11 +1217,11 @@ static int DOSGetSpace(SasosFSSpace_t *space)
 	return result;
 }
 
-static int DOSChangeAccess(const char *path, SasosFSAccessChange_t change,
+static int DOSChangeAccess(const char *path, SpiceFSAccessChange_t change,
 	uint64_t user, uint8_t permissions)
 {
-	SasosFSRequest_t request = {0};
-	int result = DOSPathRequest(&request, SASOS_FS_CHANGE_ACCESS, path);
+	SpiceFSRequest_t request = {0};
+	int result = DOSPathRequest(&request, SPICE_FS_CHANGE_ACCESS, path);
 	if (result) return result;
 	request.offset = change;
 	request.requested_application_id = user;

@@ -1,5 +1,5 @@
-#ifndef SASOS_PROGRAM_IMAGE_H
-#define SASOS_PROGRAM_IMAGE_H
+#ifndef SPICEOS_PROGRAM_IMAGE_H
+#define SPICEOS_PROGRAM_IMAGE_H
 
 #include <stddef.h>
 #include <stdint.h>

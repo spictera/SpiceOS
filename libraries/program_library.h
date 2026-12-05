@@ -1,5 +1,5 @@
-#ifndef SASOS_PROGRAM_LIBRARY_H
-#define SASOS_PROGRAM_LIBRARY_H
+#ifndef SPICEOS_PROGRAM_LIBRARY_H
+#define SPICEOS_PROGRAM_LIBRARY_H
 
 #include <exec/types.h>
 

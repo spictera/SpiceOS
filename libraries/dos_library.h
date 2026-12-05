@@ -1,7 +1,7 @@
 #ifndef DOS_LIBRARY_H
 #define DOS_LIBRARY_H
 
-#include "sasos_fs.h"
+#include "filesystem/spice_fs.h"
 #include <stdbool.h>
 
 #define DOS_LIBRARY_NAME     "dos.library"
@@ -54,17 +54,17 @@ typedef struct DOSLibrary {
 	int             (*ChangeDir)      (const char *path);
 	int             (*GetCurrentDir)  (char *buffer, size_t capacity);
 	DOSDirectory_t *(*OpenDir)        (const char *path);
-	int             (*ReadDir)        (DOSDirectory_t *directory, SasosFSFileInfo_t *entry);
+	int             (*ReadDir)        (DOSDirectory_t *directory, SpiceFSFileInfo_t *entry);
 	int             (*CloseDir)       (DOSDirectory_t *directory);
 	int             (*RegisterCommand)(const char *name, DOSCommandEntry_t entry);
 	int             (*RunCommand)     (const char *command_line);
 	DOSFile_t      *(*OpenFileFlags)  (const char *path, uint32_t flags, int *error);
 	int             (*FileSize)       (DOSFile_t *file, uint64_t *size);
 	int             (*ReplaceFile)    (const char *path,const void *buffer,uint64_t length);
-	int		(*MovePaths)      (const SasosFSMove_t *moves,size_t count);
-	int		(*Inspect)        (const char *path, SasosFSMetadata_t *metadata, uint64_t *size, bool *directory);
-	int		(*GetSpace)       (SasosFSSpace_t *space);
-	int		(*ChangeAccess)   (const char *path, SasosFSAccessChange_t change, uint64_t user, uint8_t permissions);
+	int		(*MovePaths)      (const SpiceFSMove_t *moves,size_t count);
+	int		(*Inspect)        (const char *path, SpiceFSMetadata_t *metadata, uint64_t *size, bool *directory);
+	int		(*GetSpace)       (SpiceFSSpace_t *space);
+	int		(*ChangeAccess)   (const char *path, SpiceFSAccessChange_t change, uint64_t user, uint8_t permissions);
 } DOSLibrary_t;
 
 _Static_assert(offsetof(DOSLibrary_t, library) == 0, "library header must be the first member");
