@@ -27,7 +27,10 @@ The name is something that comes from the invitors company: Spictera.
 
 ![SpiceOS Workbench with the Desirée file browser open on SYS:, desktop icons on the left, and the launcher dock along the bottom](assets/screenshots/spiceos-workbench.png)
 
-The shell that where users can perform DOS commands
+## SpiceShell
+
+Open [SpiceShell](libraries/dos_library.md) from Workbench to browse files,
+run programs and scripts, manage permissions, and install packages.
 
 ## Toolbar
 A small quick toolbar in the bottom of the screen can be used to launch programs
