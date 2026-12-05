@@ -3,6 +3,7 @@
 #include "libraries/device_library.h"
 #include "devices/virtio.block/block.h"
 #include "services/service.h"
+#include "services/notification.h"
 #include "services/filesystem_service.h"
 #include "services/networking_service.h"
 #include "filesystem/spice_fs.h"
@@ -133,6 +134,8 @@ static MessagePort_t *request_port;
 static MessagePort_t *reply_port;
 static Message_t messages[3];
 static IORequest_t *io_request;
+static Service_t notification_service;
+static _Alignas(16) uint8_t notification_stack[16384];
 static Service_t networking_service;
 static _Alignas(16) uint8_t networking_stack[65536];
 #ifdef EXEC_DESKTOP_SETTINGS_SELF_TEST
@@ -356,6 +359,11 @@ void kmain(void)
 
 	if (!InstallerPackageSize())
 	{
+		if (!ExecSetTaskCredentials(&notification_service.task, WORKBENCH_USER_ID, WORKBENCH_GROUP_ID,
+		                            NOTIFICATION_SERVICE_ID) ||
+		    ServiceStart(&notification_service, NOTIFICATION_SERVICE_NAME, NotificationService,
+		                 notification_stack, sizeof(notification_stack), 5) != SERVICE_OK)
+			uart_puts("Failed to start notification.service\r\n");
 		StartBootNarrator();
 		if (StartNetworkingService(&networking_service, networking_stack, sizeof(networking_stack), 3) != SERVICE_OK)
 		{
