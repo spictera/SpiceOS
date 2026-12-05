@@ -197,6 +197,7 @@ SERVICE_SOURCES = \
 	services/ServiceStart.c \
 	services/StartFilesystemService.c \
 	services/StartNetworkingService.c \
+	services/notification.c \
 	services/service_registry.c
 SERVICE_OBJECTS = $(patsubst services/%.c,build/services/%.o,$(SERVICE_SOURCES))
 
@@ -234,7 +235,7 @@ boot.o: boot.S exec/smp_config.h filesystem_service.bin networking_service.bin
 $(FILESYSTEM_BUILD):
 	mkdir -p $@
 
-$(FILESYSTEM_BUILD)/spice_fs.o: filesystem/spice_fs.c filesystem/spice_fs.h devices/virtio.block/block.h proto/exec.h exec/execbase.h exec/ports.h | $(FILESYSTEM_BUILD)
+$(FILESYSTEM_BUILD)/spice_fs.o: filesystem/spice_fs.c filesystem/spice_fs.h filesystem/consent.inc services/notification.h workbench/identity.h devices/virtio.block/block.h proto/exec.h exec/execbase.h exec/ports.h | $(FILESYSTEM_BUILD)
 	$(CC) $(CFLAGS) -fno-builtin -c $< -o $@
 
 $(FILESYSTEM_BUILD)/filesystem_service.o: filesystem/filesystem_service.c filesystem/spice_fs.h | $(FILESYSTEM_BUILD)
@@ -1076,3 +1077,6 @@ newlib-espeak: $(NEWLIB_EXEC_ARCHIVE) host-espeak-data
 $(WORKBENCH_BUILD)/gesture.o: services/gesture.c services/gesture.h devices/platform.camera/camera.h
 	mkdir -p $(@D)
 	$(CC) $(WB_CFLAGS) -O2 -c $< -o $@
+
+exec.o build/services/notification.o build/libraries/dos_library.o $(WORKBENCH_BUILD)/lvgl_desktop.o: services/notification.h
+$(WORKBENCH_BUILD)/lvgl_desktop.o: workbench/src/consent_prompt.inc
