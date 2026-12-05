@@ -1,5 +1,5 @@
-#ifndef SASOS_NETWORK_SETTINGS_H
-#define SASOS_NETWORK_SETTINGS_H
+#ifndef SPICEOS_NETWORK_SETTINGS_H
+#define SPICEOS_NETWORK_SETTINGS_H
 
 #include "networking/service.h"
 
