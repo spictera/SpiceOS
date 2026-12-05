@@ -12,7 +12,10 @@ make run DISPLAY_BACKEND=gtk
 `make run` installs Workbench on `DISK_IMAGE` before booting. `CHERI`, `QEMU`
 and `DISK_IMAGE` can be overridden on the make command line. The default display
 is still `curses`; choose an available graphical QEMU backend for the desktop.
-No network or additional dependencies are needed to build the vendored sources.
+Make fetches missing pinned Git dependencies on the first build. Use
+`make fetch-third-party` to fetch the normal build's source dependencies
+ahead of time. Later builds reuse the existing checkouts. Git pins live
+in [third-party.mk](../third-party.mk) and the [browser source lock](../apps/browser/sources.lock.json).
 
 The desktop includes an Ambient-style menu bar, dock and artwork, a directory
 browser backed by `dos.library`, an editable Notes/file preview window, and
@@ -37,7 +40,7 @@ the keyboard also edits Notes.
   and compiler-generated structure copies.
 - `workbench/include/lv_conf.h`: freestanding 32-bit software-renderer settings;
   no OS integration, floating point, external font engine or host C library.
-- `third_party/lvgl/UPSTREAM.md`: pinned upstream revision and CHERI patches.
+- [`lvgl-cheri.patch`](lvgl-cheri.patch) contains the adaptations applied to a fresh LVGL checkout.
 
 The retired Aura/Workbench
 implementations are archived under `legacy/aura/`.
