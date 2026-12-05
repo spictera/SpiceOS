@@ -4,27 +4,27 @@
 #include <proto/exec.h>
 
 #include "exec_io.h"
-void *SasosNewlibLockTask(void){return __getreent();}
-void *SasosNewlibLockAllocate(size_t size){return AllocVec(size,MEMF_ANY);}
-void SasosNewlibLockFree(void *lock)
+void *SpiceOSNewlibLockTask(void){return __getreent();}
+void *SpiceOSNewlibLockAllocate(size_t size){return AllocVec(size,MEMF_ANY);}
+void SpiceOSNewlibLockFree(void *lock)
 { 
-	if(!FreeVec(lock)) SasosNewlibLockFailure(); 
+	if(!FreeVec(lock)) SpiceOSNewlibLockFailure();
 }
 
-_Noreturn void SasosNewlibLockFailure(void)
+_Noreturn void SpiceOSNewlibLockFailure(void)
 {
-	SasosNewlibDiagnostic("newlib check failed: retargetable lock contract\r\n");
+	SpiceOSNewlibDiagnostic("newlib check failed: retargetable lock contract\r\n");
 	for(;;)__asm__ volatile("wfi");
 }
 
-void SasosNewlibLockWait(volatile uint32_t *word,uint32_t expected)
+void SpiceOSNewlibLockWait(volatile uint32_t *word,uint32_t expected)
 {
     if(GetSysBase()->library.version<EXEC_WAIT_WORD_LIBRARY_VERSION ||
-       WaitWord(word,expected)<0) SasosNewlibLockFailure();
+       WaitWord(word,expected)<0) SpiceOSNewlibLockFailure();
 }
-void SasosNewlibLockWake(volatile uint32_t *word)
+void SpiceOSNewlibLockWake(volatile uint32_t *word)
 {
     if(GetSysBase()->library.version<EXEC_WAIT_WORD_LIBRARY_VERSION)
-        SasosNewlibLockFailure();
+        SpiceOSNewlibLockFailure();
     WakeWord(word,~0u);
 }

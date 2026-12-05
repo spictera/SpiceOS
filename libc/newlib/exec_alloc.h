@@ -1,5 +1,5 @@
-#ifndef SASOS_NEWLIB_EXEC_ALLOC_H
-#define SASOS_NEWLIB_EXEC_ALLOC_H
+#ifndef SPICEOS_NEWLIB_EXEC_ALLOC_H
+#define SPICEOS_NEWLIB_EXEC_ALLOC_H
 #include <stddef.h>
 struct _reent;
 /* One allocator family. Each returned capability must be passed back unchanged;
@@ -15,6 +15,6 @@ size_t _malloc_usable_size_r(struct _reent *, void *);
 int _malloc_trim_r(struct _reent *, size_t);
 /* Native backend uses the current task's Exec interface. Tests can substitute
  * this boundary without modifying the allocator or introducing a second heap. */
-void *SasosNewlibAllocVec(size_t);
-void SasosNewlibFreeVec(void *);
+void *SpiceOSNewlibAllocVec(size_t);
+void SpiceOSNewlibFreeVec(void *);
 #endif

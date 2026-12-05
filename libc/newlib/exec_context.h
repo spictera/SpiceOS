@@ -1,5 +1,5 @@
-#ifndef SASOS_NEWLIB_EXEC_CONTEXT_H
-#define SASOS_NEWLIB_EXEC_CONTEXT_H
+#ifndef SPICEOS_NEWLIB_EXEC_CONTEXT_H
+#define SPICEOS_NEWLIB_EXEC_CONTEXT_H
 #include <stdint.h>
 /* Context creation is lazy through __getreent, or explicit for recoverable
  * initialization failure. No shared emergency errno context is used. */
@@ -7,10 +7,10 @@
 extern "C" {
 #endif
 
-int SasosNewlibTaskInit(void);
-int SasosNewlibTaskFini(void);
+int SpiceOSNewlibTaskInit(void);
+int SpiceOSNewlibTaskFini(void);
 /* Adapter-private identity, reclaimed with the existing per-task context. */
-uint32_t *SasosNewlibThreadIdentitySlot(void);
+uint32_t *SpiceOSNewlibThreadIdentitySlot(void);
 #ifdef __cplusplus
 }
 #endif

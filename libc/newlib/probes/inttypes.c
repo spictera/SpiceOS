@@ -7,5 +7,5 @@
 #ifdef SCNdPTR
 #error Experimental foundation must not advertise unsupported capability scanning
 #endif
-const char *sasos_runtime_fixed_width_formats = PRId64 PRIu32;
+const char *spiceos_runtime_fixed_width_formats = PRId64 PRIu32;
 _Static_assert(sizeof(intptr_t) == 16, "do not narrow capability integers");

@@ -22,14 +22,14 @@ static void Cleanup(void *value)
 	/* Exec keeps this value discoverable during cleanup, so callback code
 	 * using ordinary libc still resolves to the same context. */
 
-	SasosNewlibOnceAbandon();
-	SasosNewlibThreadValuesCleanup(&((struct RuntimeContext *)context)->thread_values);
+	SpiceOSNewlibOnceAbandon();
+	SpiceOSNewlibThreadValuesCleanup(&((struct RuntimeContext *)context)->thread_values);
 	_reclaim_reent(context);
-	SasosNewlibIOCleanup(((struct RuntimeContext *)context)->resources);
+	SpiceOSNewlibIOCleanup(((struct RuntimeContext *)context)->resources);
 
 	if (!FreeVec(context)) 
 	{
-		SasosNewlibDiagnostic("newlib check failed: context ownership rejection\r\n");
+		SpiceOSNewlibDiagnostic("newlib check failed: context ownership rejection\r\n");
 		for (;;) __asm__ volatile("wfi");
 	}
 }
@@ -39,7 +39,7 @@ static int Available(void)
 	return GetSysBase()->library.version >= EXEC_TASK_JOIN_LIBRARY_VERSION;
 }
 
-int SasosNewlibTaskInit(void)
+int SpiceOSNewlibTaskInit(void)
 {
 	if (!Available()) return 0;
 	if (GetTaskStorage(&runtime_key)) return 1;
@@ -64,32 +64,32 @@ struct _reent *__getreent(void)
 	{
 		struct _reent *context = GetTaskStorage(&runtime_key);
 		if (context) return context;
-		if (SasosNewlibTaskInit()) return GetTaskStorage(&runtime_key);
+		if (SpiceOSNewlibTaskInit()) return GetTaskStorage(&runtime_key);
 	}
 
 	/* Ordinary libc cannot report errno if errno storage could not be created.
 	 * Fail explicitly instead of leaking state through a global fallback. */
 
-	SasosNewlibDiagnostic("newlib check failed: task context initialization failed\r\n");
+	SpiceOSNewlibDiagnostic("newlib check failed: task context initialization failed\r\n");
 	for (;;) __asm__ volatile("wfi");
 }
 
-int SasosNewlibTaskFini(void)
+int SpiceOSNewlibTaskFini(void)
 { 
 	return Available() ? ReleaseTaskStorage(&runtime_key) : 0; 
 }
 
-void **SasosNewlibResourceSlot(void)
+void **SpiceOSNewlibResourceSlot(void)
 { 
 	return &((struct RuntimeContext *)__getreent())->resources; 
 }
 
-uint32_t *SasosNewlibThreadIdentitySlot(void)
+uint32_t *SpiceOSNewlibThreadIdentitySlot(void)
 {
 	return &((struct RuntimeContext *)__getreent())->thread_id;
 }
 
-void **SasosNewlibThreadValuesSlot(void)
+void **SpiceOSNewlibThreadValuesSlot(void)
 {
     return &((struct RuntimeContext *)__getreent())->thread_values;
 }

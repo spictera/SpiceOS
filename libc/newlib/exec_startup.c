@@ -20,10 +20,10 @@ extern void (*__init_array_end[])(void) __attribute__((weak));
 extern void (*__fini_array_start[])(void) __attribute__((weak));
 extern void (*__fini_array_end[])(void) __attribute__((weak));
 
-int SasosNewlibRunMain(int argc,char **argv,SasosNewlibMain entry)
+int SpiceOSNewlibRunMain(int argc,char **argv,SpiceOSNewlibMain entry)
 {
 	if(!entry || argc < 0 || !argv || __atomic_exchange_n(&state,1,__ATOMIC_ACQ_REL)) return -1;
-	if(!SasosNewlibTaskInit()) return -1;
+	if(!SpiceOSNewlibTaskInit()) return -1;
 
 	owner = __getreent();
 
@@ -49,7 +49,7 @@ int SasosNewlibRunMain(int argc,char **argv,SasosNewlibMain entry)
 		fcloseall();
 	}
 
-	SasosNewlibTaskFini();
+	SpiceOSNewlibTaskFini();
 	owner = NULL;
 	__atomic_store_n(&state,2,__ATOMIC_RELEASE);
 
@@ -65,7 +65,7 @@ static _Noreturn void Finish(int status,int immediate)
 		longjmp(return_point,1);
 	}
 
-	SasosNewlibDiagnostic("newlib: exit outside application main task\r\n");
+	SpiceOSNewlibDiagnostic("newlib: exit outside application main task\r\n");
 	for(;;)__asm__ volatile("wfi");
 }
 

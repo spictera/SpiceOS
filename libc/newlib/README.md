@@ -1,6 +1,6 @@
 # Newlib purecap feasibility gate
 
-This is an experiment for the SASOS **application** runtime. A reproducible
+This is an experiment for the SpiceOS **application** runtime. A reproducible
 purecap foundation patch and native QEMU tests are now available. It does not change
 the kernel's runtime, install a system SDK, or select newlib for production.
 The candidate is upstream newlib 4.6.0.20260123, downloaded from Sourceware and
@@ -33,7 +33,7 @@ evidence. A zero result still does not establish native runtime correctness;
   Compile the upstream setjmp assembly separately; assembler acceptance alone
   does not establish capability preservation.
 - Check 64-bit file offsets, compiler TLS generation and lock-free integer atomics.
-- Compile SASOS's shared capability-preserving strings independently.
+- Compile SpiceOS's shared capability-preserving strings independently.
 - Attempt the full stock newlib build with retargetable locks and no supplied
   syscalls. No platform hooks or placeholder successful syscalls are added.
 
@@ -48,7 +48,7 @@ Upstream RISC-V `sys/asm.h` defines register stores as `sd` and loads as `ld`;
 `setjmp.S` uses those to save ra, sp and the saved registers. Its jmp_buf uses
 8-byte-aligned long long elements. Both its layout and save/restore implementation
 need a purecap port. Its memcpy/memmove implementations also need replacing or
-porting to preserve capability tags; the SASOS shared source is a starting point.
+porting to preserve capability tags; the SpiceOS shared source is a starting point.
 
 The initial audit found no public current-task or task-local storage interface;
 `FindTask(NULL)` returns null. Exec version 3 now appends task-storage operations
@@ -61,7 +61,7 @@ for loaded applications remains a separate requirement.
 The stock release configured successfully with the installed CHERI Clang 17.
 The candidate's measured sizes are: capability 16 bytes, address/size_t/time_t/
 off_t 8 bytes each, _reent 464 bytes, FILE 320 bytes and va_list 16 bytes.
-Layout measurement, 64-bit offsets, compiler TLS generation and shared SASOS
+Layout measurement, 64-bit offsets, compiler TLS generation and shared SpiceOS
 strings compiled. These are compilation results, not execution results.
 
 The full header probe and library build failed in `sys/_intsup.h` on __intcap.
@@ -83,13 +83,13 @@ The patched experiment uses `build/runtime/newlib-purecap/`, separate from the
 stock baseline. The versioned patch recognizes __intcap without narrowing it,
 makes stdatomic.h include its required integer types, and supplies a 336-byte,
 16-byte-aligned jmp_buf. The architecture strings are generated from the shared
-SASOS implementation, with portable upstream stpcpy/memrchr. Generation hashes
+SpiceOS implementation, with portable upstream stpcpy/memrchr. Generation hashes
 are recorded in the report. Sources under this build directory are generated;
 put changes in the repository patch/shared source rather than editing them there.
 
 The shared assembly in `libc/riscv/setjmp.S` saves/restores ra, sp, s0-s11 as
 capabilities and preserves fs0-fs11/FCSR when floating point is enabled. It reads
-mstatus and is specific to the current SASOS machine-mode execution model.
+mstatus and is specific to the current SpiceOS machine-mode execution model.
 FreeType's browser aliases now use this same implementation.
 
 Capability integer printf/scanf PTR macros are intentionally absent in the
@@ -185,14 +185,14 @@ Exec v3 task storage. Ordinary malloc and errno obtain it automatically. A
 runtime image's private key distinguishes it from another image linked into the
 same task. No scheduler changes to ctp or a global _impure_ptr switch are needed.
 
-An application startup can call `SasosNewlibTaskInit()` explicitly and check its
+An application startup can call `SpiceOSNewlibTaskInit()` explicitly and check its
 boolean result before using libc. This is the recoverable initialization path;
 if implicit __getreent initialization fails or Exec is too old, ordinary libc
 fails explicitly rather than sharing a global fallback or dereferencing null.
 Initialize the runtime before registering other task resources whose cleanup
 uses libc: storage destructors run in reverse registration order.
 
-`SasosNewlibTaskFini()` releases the calling task/image context explicitly. It
+`SpiceOSNewlibTaskFini()` releases the calling task/image context explicitly. It
 runs upstream _reclaim_reent (including tracked temporary buffers and the cleanup
 callback), then returns the context's original raw capability to Exec. Repeated
 fini is harmless, and a later ordinary call initializes a fresh context. User
@@ -317,12 +317,12 @@ the realtime or monotonic clock.
 Exec v6 provides `nanosleep` and `clock_nanosleep`. Relative sleeps use
 monotonic ticks. Absolute sleeps accept realtime and monotonic deadlines.
 Both calls are deferred cancellation points for adapter workers, with direct
-wakeups on Exec v9. SASOS has no POSIX signal interruption for these sleeps,
+wakeups on Exec v9. SpiceOS has no POSIX signal interruption for these sleeps,
 so the remaining-time argument is left untouched. Include
-`<sasos/exec_time.h>` before other time headers to expose this subset.
+`<spiceos/exec_time.h>` before other time headers to expose this subset.
 
-The archive builder stages public runtime headers under `sysroot/usr/include/sasos`.
-`<sasos/exec_startup.h>` supplies `SasosNewlibRunMain(argc, argv, Main)` for a
+The archive builder stages public runtime headers under `sysroot/usr/include/spiceos`.
+`<spiceos/exec_startup.h>` supplies `SpiceOSNewlibRunMain(argc, argv, Main)` for a
 resident program's `app_main` entry. It initializes task-local libc, runs retained
 init-array constructors, invokes Main and handles either its return or exit().
 Shutdown runs atexit handlers, reverse-order fini-array destructors, closes the
@@ -417,7 +417,7 @@ upstream license into `cxx/`. C++23 is selected to match the pinned WebKit
 OptionsCommon.cmake requirement. Testing selected C++23 features does not establish
 support for all of WebKit's compiler or standard-library requirements.
 
-`libcxx-exec.a` contains the SASOS new/delete bridge and upstream libc++'s
+`libcxx-exec.a` contains the SpiceOS new/delete bridge and upstream libc++'s
 verbose abort, synchronization, and clock implementations. Scalar/array,
 ordinary/aligned, sized and nothrow forms all
 use the existing malloc/_memalign_r/free family. Allocation failure returns null
@@ -475,7 +475,7 @@ will not establish capability-safe engine behavior.
 `make webkit-runtime` builds a pinned-header overlay; `make test-webkit-runtime`
 runs its real WTF small-memory helper in loaded applications. The initial port
 classifies 64-bit addresses and 128-bit capabilities independently, identifies
-SASOS without Unix/pthread macros, disables JIT/Wasm execution paths, and uses
+SpiceOS without Unix/pthread macros, disables JIT/Wasm execution paths, and uses
 the shared capability-preserving memmove for small object copies. Native tests
 cover exact data/function/integer capabilities, overlap and byte-copy boundaries.
 The original helper's tag loss was reproduced before applying the copy patch.
@@ -526,7 +526,7 @@ CMake Threads must continue to fail until actual pthread entry points exist.
 
 ### Joinable thread compatibility over Exec
 
-`<sasos/exec_pthread.h>` explicitly exposes a partial adapter using upstream
+`<spiceos/exec_pthread.h>` explicitly exposes a partial adapter using upstream
 newlib pthread types. Include it before other newlib headers in strict feature
 profiles. Supported calls are pthread_create, pthread_join, pthread_exit,
 pthread_self, pthread_equal, and attribute init/destroy/getstacksize/setstacksize.
@@ -545,7 +545,7 @@ existing newlib context rather than separate deferred cleanup callbacks.
 Default stacks are 64 KiB. The adapter accepts inherited scheduling
 with stack sizes from 64 KiB to 16 MiB in 4 KiB steps. Other attributes return
 ENOTSUP. pthread_exit is supported inside adapter-created workers; initial
-application shutdown continues through SasosNewlibRunMain. Join returns
+application shutdown continues through SpiceOSNewlibRunMain. Join returns
 EDEADLK for self, ESRCH for unknown/already-joined IDs, and EINVAL for competing
 joiners. Exec v7 adds the opt-in `pthread_timedjoin_np` extension with an
 absolute `CLOCK_REALTIME` deadline. It returns `ETIMEDOUT` when the deadline
@@ -569,7 +569,7 @@ acceptance checks. This adapter does not establish a complete WTF threading port
 
 ### Private pthread synchronization over Exec waits
 
-The explicit `<sasos/exec_pthread.h>` adapter now supplies mutex init/destroy,
+The explicit `<spiceos/exec_pthread.h>` adapter now supplies mutex init/destroy,
 lock/trylock/unlock, mutex attribute init/destroy/gettype/settype and private
 sharing attributes. Normal/default, recursive and error-checking mutexes are
 supported. Ownership is a typed native Task_t capability; the held/unheld word

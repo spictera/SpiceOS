@@ -1,8 +1,8 @@
-#ifndef SASOS_NEWLIB_EXEC_IO_H
-#define SASOS_NEWLIB_EXEC_IO_H
+#ifndef SPICEOS_NEWLIB_EXEC_IO_H
+#define SPICEOS_NEWLIB_EXEC_IO_H
 
-void **SasosNewlibResourceSlot(void);
-void SasosNewlibIOCleanup(void *);
-void SasosNewlibDiagnostic(const char *);
+void **SpiceOSNewlibResourceSlot(void);
+void SpiceOSNewlibIOCleanup(void *);
+void SpiceOSNewlibDiagnostic(const char *);
 
 #endif

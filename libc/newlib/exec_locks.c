@@ -3,7 +3,7 @@
  * allocation, task lookup, or I/O. This is not an interrupt-handler API. */
 #include "exec_locks.h"
 
-#ifdef SASOS_NEWLIB_LOCK_HOST_TEST
+#ifdef SPICEOS_NEWLIB_LOCK_HOST_TEST
 	#include "../../tools/newlib_lock_host_abi.h"
 #else
 	#include <sys/lock.h>
@@ -36,11 +36,11 @@ static void Ungate(_LOCK_T lock)
 
 static void Init(_LOCK_T *out,unsigned recursive)
 {
-	if(!out) SasosNewlibLockFailure();
+	if(!out) SpiceOSNewlibLockFailure();
 
-	_LOCK_T lock=SasosNewlibLockAllocate(sizeof(*lock));
+	_LOCK_T lock=SpiceOSNewlibLockAllocate(sizeof(*lock));
 
-	if(!lock) SasosNewlibLockFailure();
+	if(!lock) SpiceOSNewlibLockFailure();
 
 	lock->gate      = 0;
 	lock->held      = 0;
@@ -63,11 +63,11 @@ void __retarget_lock_init_recursive(_LOCK_T *out)
 
 static int Try(_LOCK_T lock,unsigned recursive)
 {
-	if(!lock||lock->recursive != recursive) SasosNewlibLockFailure();
+	if(!lock||lock->recursive != recursive) SpiceOSNewlibLockFailure();
 
-	void *task = SasosNewlibLockTask();
+	void *task = SpiceOSNewlibLockTask();
 
-	if(!task) SasosNewlibLockFailure();
+	if(!task) SpiceOSNewlibLockFailure();
 
 	int result = 0;
 	Gate(lock);
@@ -81,7 +81,7 @@ static int Try(_LOCK_T lock,unsigned recursive)
 	}
 	else if(recursive && lock->owner == task)
 	{
-		if(lock->depth == SIZE_MAX) SasosNewlibLockFailure();
+		if(lock->depth == SIZE_MAX) SpiceOSNewlibLockFailure();
 		lock->depth++;
 		result = 1;
 	}
@@ -103,10 +103,10 @@ int __retarget_lock_try_acquire_recursive(_LOCK_T lock)
 
 static void Acquire(_LOCK_T lock,unsigned recursive)
 {
-    if(!lock || lock->recursive != recursive) SasosNewlibLockFailure();
+    if(!lock || lock->recursive != recursive) SpiceOSNewlibLockFailure();
     for(;;) {
         if(Try(lock,recursive)) return;
-        SasosNewlibLockWait(&lock->held,1);
+        SpiceOSNewlibLockWait(&lock->held,1);
     }
 }
 
@@ -122,19 +122,19 @@ void __retarget_lock_acquire_recursive(_LOCK_T lock)
 
 static void Release(_LOCK_T lock,unsigned recursive)
 {
-	if(!lock||lock->recursive != recursive) SasosNewlibLockFailure();
+	if(!lock||lock->recursive != recursive) SpiceOSNewlibLockFailure();
 
-	void *task = SasosNewlibLockTask();
+	void *task = SpiceOSNewlibLockTask();
 	Gate(lock);
 
-	if(!task||lock->owner != task||!lock->depth) SasosNewlibLockFailure();
+	if(!task||lock->owner != task||!lock->depth) SpiceOSNewlibLockFailure();
 	unsigned released = !--lock->depth;
     if(released) {
         lock->owner = NULL;
         __atomic_store_n(&lock->held,0,__ATOMIC_RELEASE);
     }
     Ungate(lock);
-    if(released) SasosNewlibLockWake(&lock->held);
+    if(released) SpiceOSNewlibLockWake(&lock->held);
 }
 
 void __retarget_lock_release(_LOCK_T lock)
@@ -151,14 +151,14 @@ static void Close(_LOCK_T lock,unsigned recursive)
 {
 	/* The caller must stop all users before destroying a lock. */
 
-	if(!lock||lock->recursive != recursive) SasosNewlibLockFailure();
+	if(!lock||lock->recursive != recursive) SpiceOSNewlibLockFailure();
 
 	Gate(lock);
 
-	if(lock->owner||lock->depth||!lock->dynamic) SasosNewlibLockFailure();
+	if(lock->owner||lock->depth||!lock->dynamic) SpiceOSNewlibLockFailure();
 
 	Ungate(lock);
-	SasosNewlibLockFree(lock);
+	SpiceOSNewlibLockFree(lock);
 }
 
 void __retarget_lock_close(_LOCK_T lock)

@@ -65,7 +65,7 @@ static int Error(int error)
 
 static struct Descriptors *Table(struct _reent *r)
 {
-	void **slot = SasosNewlibResourceSlot();
+	void **slot = SpiceOSNewlibResourceSlot();
 
 	if(!*slot)
 	{
@@ -85,7 +85,7 @@ static int Valid(struct _reent *r,struct Descriptors *t,int fd)
 	return 1;
 }
 
-void SasosNewlibIOCleanup(void *value)
+void SpiceOSNewlibIOCleanup(void *value)
 {
 	struct Descriptors *t = value;
 

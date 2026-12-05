@@ -1,5 +1,5 @@
-#ifndef SASOS_NEWLIB_EXEC_PTHREAD_H
-#define SASOS_NEWLIB_EXEC_PTHREAD_H
+#ifndef SPICEOS_NEWLIB_EXEC_PTHREAD_H
+#define SPICEOS_NEWLIB_EXEC_PTHREAD_H
 
 /* Explicit opt-in to a partial adapter. This exposes upstream newlib pthread
  * declarations without advertising general POSIX thread support to the sysroot.
@@ -14,7 +14,7 @@
  * Other pthread services are not supplied and must not be inferred. */
 
 #ifndef _POSIX_THREADS
-	#define SASOS_PTHREAD_TEMP_FEATURE
+	#define SPICEOS_PTHREAD_TEMP_FEATURE
 	#define _POSIX_THREADS 1
 #endif
 
@@ -22,7 +22,7 @@
 #include <pthread.h>
 
 /* Newlib gates these declarations behind a broader Unix feature macro. The
- * explicit SASOS adapter implements them without changing its attribute ABI. */
+ * explicit SPICEOS adapter implements them without changing its attribute ABI. */
 #ifndef PTHREAD_MUTEX_NORMAL
 #define PTHREAD_MUTEX_NORMAL 0
 #define PTHREAD_MUTEX_RECURSIVE 1
@@ -48,7 +48,7 @@ int pthread_mutex_timedlock(pthread_mutex_t *,const struct timespec *);
 #endif
 #endif
 
-/* SASOS exposes the GNU timed join extension through this opt-in header. */
+/* SPICEOS exposes the GNU timed join extension through this opt-in header. */
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -67,8 +67,8 @@ int pthread_timedjoin_np(pthread_t,void **,const struct timespec *);
 #define PTHREAD_PROCESS_SHARED 1
 #endif
 
-#ifdef SASOS_PTHREAD_TEMP_FEATURE
+#ifdef SPICEOS_PTHREAD_TEMP_FEATURE
 	#undef _POSIX_THREADS
-	#undef SASOS_PTHREAD_TEMP_FEATURE
+	#undef SPICEOS_PTHREAD_TEMP_FEATURE
 #endif
 #endif

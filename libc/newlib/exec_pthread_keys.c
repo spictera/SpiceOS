@@ -116,7 +116,7 @@ int pthread_setspecific(pthread_key_t id,const void *value)
 
 	if(!valid)return EINVAL;
 
-	void **slot = SasosNewlibThreadValuesSlot();
+	void **slot = SpiceOSNewlibThreadValuesSlot();
 	struct Value *candidate = NULL;
 	for(;;)
 	{
@@ -180,7 +180,7 @@ void *pthread_getspecific(pthread_key_t id)
 
 	if(!valid)return NULL;
 
-	void **slot = SasosNewlibThreadValuesSlot();
+	void **slot = SpiceOSNewlibThreadValuesSlot();
 
 	Gate();
 
@@ -196,7 +196,7 @@ void *pthread_getspecific(pthread_key_t id)
  * newly created keys without registering new Exec task storage during exit.
  * Deletion unlinks a key immediately; selected callbacks pin its typed record.
  * Value nodes stay stable during all passes and are reclaimed with the context. */
-void SasosNewlibThreadValuesCleanup(void **slot)
+void SpiceOSNewlibThreadValuesCleanup(void **slot)
 {
 	for(unsigned pass = 0;pass < PTHREAD_DESTRUCTOR_ITERATIONS;pass++)
 	{
@@ -336,7 +336,7 @@ int pthread_once(pthread_once_t *control,void (*initialize)(void))
 
 /* Called before pthread_exit's longjmp and at context cleanup. Ownership lives
  * in Exec-allocated metadata, not in abandoned initializer stack frames. */
-void SasosNewlibOnceAbandon(void)
+void SpiceOSNewlibOnceAbandon(void)
 {
 	Task_t *task = GetCurrentTask();
 	for(;;)

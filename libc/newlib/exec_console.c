@@ -5,7 +5,7 @@
 
 /* Diagnostics must work without allocating a libc context or descriptor. */
 
-void SasosNewlibDiagnostic(const char *text)
+void SpiceOSNewlibDiagnostic(const char *text)
 {
 	size_t n = 0;
 	while(text[n]) n++;

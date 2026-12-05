@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <errno.h>
 #include <string.h>
-#ifdef SASOS_NEWLIB_ALLOC_HOST_TEST
+#ifdef SPICEOS_NEWLIB_ALLOC_HOST_TEST
 #include "../../tools/newlib_alloc_host_context.h"
 #else
 #include <reent.h>
@@ -34,7 +34,7 @@ static void *Allocate(struct _reent *context, size_t bytes, size_t alignment)
 	if (alignment - 1 > SIZE_MAX - sizeof(Allocation) ||
 		capacity > SIZE_MAX - sizeof(Allocation) - (alignment - 1))
 		return Failure(context, ENOMEM);
-	void *base = SasosNewlibAllocVec(capacity + sizeof(Allocation) + alignment - 1);
+	void *base = SpiceOSNewlibAllocVec(capacity + sizeof(Allocation) + alignment - 1);
 	if (!base) return Failure(context, ENOMEM);
 #ifdef __CHERI_PURE_CAPABILITY__
 	size_t address = __builtin_cheri_address_get(base);
@@ -61,7 +61,7 @@ void *_malloc_r(struct _reent *context, size_t bytes)
 void _free_r(struct _reent *context, void *pointer)
 {
 	(void)context;
-	if (pointer) SasosNewlibFreeVec(((Allocation *)pointer - 1)->base);
+	if (pointer) SpiceOSNewlibFreeVec(((Allocation *)pointer - 1)->base);
 }
 
 void *_calloc_r(struct _reent *context, size_t count, size_t bytes)

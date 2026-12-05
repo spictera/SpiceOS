@@ -69,10 +69,10 @@ pthread_t pthread_self(void)
 
 	if(worker) return worker->id;
 
-	uint32_t *identity = SasosNewlibThreadIdentitySlot();
+	uint32_t *identity = SpiceOSNewlibThreadIdentitySlot();
 
 	if(!*identity) *identity = NewID();
-	if(!*identity) SasosNewlibLockFailure();
+	if(!*identity) SpiceOSNewlibLockFailure();
 	return *identity;
 }
 
@@ -146,7 +146,7 @@ int pthread_attr_getdetachstate(const pthread_attr_t *attr,int *state)
 
 static void DetachWorker(struct Worker *worker)
 {
-	if(!DetachTask(&worker->task,worker->stack,worker))SasosNewlibLockFailure();
+	if(!DetachTask(&worker->task,worker->stack,worker))SpiceOSNewlibLockFailure();
 }
 
 static void Run(void)
@@ -159,9 +159,9 @@ static void Run(void)
 
 	Ungate();
 
-	if(!worker || !SasosNewlibTaskInit() || !SetTaskStorage(&worker_key,worker,NULL))
-		SasosNewlibLockFailure();
-	*SasosNewlibThreadIdentitySlot()=worker->id;
+	if(!worker || !SpiceOSNewlibTaskInit() || !SetTaskStorage(&worker_key,worker,NULL))
+		SpiceOSNewlibLockFailure();
+	*SpiceOSNewlibThreadIdentitySlot()=worker->id;
 	if(!setjmp(worker->exit_point))
 		worker->result = worker->entry(worker->argument);
 
@@ -179,7 +179,7 @@ _Noreturn void pthread_exit(void *result)
 {
 	struct Worker *worker = GetTaskStorage(&worker_key);
 
-	if(!worker)SasosNewlibLockFailure(); /* Initial application task uses RunMain. */
+	if(!worker)SpiceOSNewlibLockFailure(); /* Initial application task uses RunMain. */
 
 	worker->result = result;
 	worker->cancel_state = PTHREAD_CANCEL_DISABLE;
@@ -189,7 +189,7 @@ _Noreturn void pthread_exit(void *result)
 		worker->cleanup = handler->_previous;
 		handler->_routine(handler->_arg);
 	}
-	SasosNewlibOnceAbandon();
+	SpiceOSNewlibOnceAbandon();
 	longjmp(worker->exit_point,1);
 }
 
@@ -229,27 +229,27 @@ int pthread_setcanceltype(int type,int *oldtype)
 	return 0;
 }
 
-int SasosNewlibCancellationEnabled(void)
+int SpiceOSNewlibCancellationEnabled(void)
 {
 	struct Worker *worker = GetTaskStorage(&worker_key);
 	return worker && worker->cancel_state == PTHREAD_CANCEL_ENABLE;
 }
 
-int SasosNewlibCancellationPending(void)
+int SpiceOSNewlibCancellationPending(void)
 {
 	struct Worker *worker = GetTaskStorage(&worker_key);
 	return worker && worker->cancel_state == PTHREAD_CANCEL_ENABLE &&
 	       __atomic_load_n(&worker->cancel_pending,__ATOMIC_ACQUIRE);
 }
 
-volatile uint32_t *SasosNewlibCancellationWord(void)
+volatile uint32_t *SpiceOSNewlibCancellationWord(void)
 {
 	if(GetSysBase()->library.version < EXEC_INTERRUPTIBLE_WAIT_LIBRARY_VERSION)return NULL;
 	struct Worker *worker = GetTaskStorage(&worker_key);
 	return worker && worker->cancel_state == PTHREAD_CANCEL_ENABLE ? &worker->cancel_pending : NULL;
 }
 
-uint64_t SasosNewlibCancellationDeadline(uint64_t deadline)
+uint64_t SpiceOSNewlibCancellationDeadline(uint64_t deadline)
 {
 	/* Exec waits can only track one address. Bound a cancellable sleep
 	 * to 20 ms of the QEMU virt timebase so pending requests get checked. */
@@ -261,7 +261,7 @@ uint64_t SasosNewlibCancellationDeadline(uint64_t deadline)
 
 void pthread_testcancel(void)
 {
-	if(SasosNewlibCancellationPending())pthread_exit(PTHREAD_CANCELED);
+	if(SpiceOSNewlibCancellationPending())pthread_exit(PTHREAD_CANCELED);
 }
 
 void _pthread_cleanup_push(struct _pthread_cleanup_context *handler,
@@ -334,7 +334,7 @@ int pthread_create(pthread_t *id,const pthread_attr_t *attributes,void *(*entry)
 		Ungate();
 
 		if(!CancelTaskJoin(&worker->task))
-			SasosNewlibLockFailure();
+			SpiceOSNewlibLockFailure();
 
 		FreeVec(worker->stack);
 		FreeVec(worker);
@@ -348,23 +348,23 @@ int pthread_create(pthread_t *id,const pthread_attr_t *attributes,void *(*entry)
 static int JoinWorker(struct Worker *worker,const struct timespec *absolute)
 {
 	int cancellable = GetSysBase()->library.version >= EXEC_TIMED_JOIN_LIBRARY_VERSION &&
-	                  SasosNewlibCancellationEnabled();
+	                  SpiceOSNewlibCancellationEnabled();
 	if(!absolute && !cancellable)return JoinTask(&worker->task) ? 0 : EINVAL;
-	volatile uint32_t *interrupt = cancellable ? SasosNewlibCancellationWord() : NULL;
+	volatile uint32_t *interrupt = cancellable ? SpiceOSNewlibCancellationWord() : NULL;
 
 	int first = 1;
 	for(;;)
 	{
-		if(cancellable && SasosNewlibCancellationPending())return ECANCELED;
+		if(cancellable && SpiceOSNewlibCancellationPending())return ECANCELED;
 		uint64_t deadline = UINT64_MAX;
 		int error = 0;
 		if(absolute)
 		{
 			deadline = 0;
-			error = SasosNewlibDeadlineTicks(CLOCK_REALTIME,absolute,&deadline);
+			error = SpiceOSNewlibDeadlineTicks(CLOCK_REALTIME,absolute,&deadline);
 			if(error && (error != ETIMEDOUT || !first))return error;
 		}
-		if(cancellable && !interrupt)deadline = SasosNewlibCancellationDeadline(deadline);
+		if(cancellable && !interrupt)deadline = SpiceOSNewlibCancellationDeadline(deadline);
 		int joined = interrupt ? JoinTaskInterruptible(&worker->task,interrupt,deadline)
 		                       : JoinTaskUntil(&worker->task,deadline);
 		if(joined == EXEC_JOIN_RETIRED)return 0;
@@ -418,7 +418,7 @@ static int JoinThread(pthread_t id,void **result,const struct timespec *absolute
 	Ungate();
 
 	if(!FreeVec(worker->stack) || !FreeVec(worker))
-		SasosNewlibLockFailure();
+		SpiceOSNewlibLockFailure();
 
 	return 0;
 }

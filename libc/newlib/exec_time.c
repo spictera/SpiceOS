@@ -150,7 +150,7 @@ static uint64_t AddDuration(uint64_t ticks,uint64_t seconds,long nanoseconds)
 
 /* Translate an absolute clock deadline to QEMU virt's 10 MHz timer.
  * Round up fractional ticks and saturate deadlines beyond the counter range. */
-int SasosNewlibDeadlineTicks(clockid_t clock,const struct timespec *absolute,uint64_t *deadline)
+int SpiceOSNewlibDeadlineTicks(clockid_t clock,const struct timespec *absolute,uint64_t *deadline)
 {
 	uint64_t ticks = ReadTicks();
 	struct timespec now = {0};
@@ -184,7 +184,7 @@ int SasosNewlibDeadlineTicks(clockid_t clock,const struct timespec *absolute,uin
 int clock_nanosleep(clockid_t clock,int flags,const struct timespec *request,
                     struct timespec *remaining)
 {
-	/* SASOS does not interrupt sleeps with POSIX signals. */
+	/* SPICEOS does not interrupt sleeps with POSIX signals. */
 	(void)remaining;
 	if(!request)return EFAULT;
 	if((clock != CLOCK_REALTIME && clock != CLOCK_MONOTONIC) ||
@@ -194,8 +194,8 @@ int clock_nanosleep(clockid_t clock,int flags,const struct timespec *request,
 	if(GetSysBase()->library.version < EXEC_TIMED_WAIT_LIBRARY_VERSION)return ENOSYS;
 
 	pthread_testcancel();
-	int cancellable = SasosNewlibCancellationEnabled();
-	volatile uint32_t *interrupt = cancellable ? SasosNewlibCancellationWord() : NULL;
+	int cancellable = SpiceOSNewlibCancellationEnabled();
+	volatile uint32_t *interrupt = cancellable ? SpiceOSNewlibCancellationWord() : NULL;
 	uint32_t word = 0;
 	uint64_t deadline = 0;
 	if(!flags)deadline = AddDuration(ReadTicks(),request->tv_sec,request->tv_nsec);
@@ -204,10 +204,10 @@ int clock_nanosleep(clockid_t clock,int flags,const struct timespec *request,
 	{
 		if(flags)
 		{
-			int error = SasosNewlibDeadlineTicks(clock,request,&deadline);
+			int error = SpiceOSNewlibDeadlineTicks(clock,request,&deadline);
 			if(error)return error == ETIMEDOUT ? 0 : error;
 		}
-		uint64_t until = cancellable && !interrupt ? SasosNewlibCancellationDeadline(deadline) : deadline;
+		uint64_t until = cancellable && !interrupt ? SpiceOSNewlibCancellationDeadline(deadline) : deadline;
 		int waited = interrupt ? WaitWordInterruptible(&word,0,interrupt,until)
 		                        : WaitWordUntil(&word,0,until);
 		if(cancellable)pthread_testcancel();

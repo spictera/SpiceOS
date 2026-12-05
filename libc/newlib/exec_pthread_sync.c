@@ -330,12 +330,12 @@ static int Acquire(struct Mutex *mutex,int attempt,const struct timespec *absolu
 		{
 			if(absolute->tv_nsec < 0 || absolute->tv_nsec >= 1000000000)return EINVAL;
 			uint64_t deadline;
-			int error = SasosNewlibDeadlineTicks(CLOCK_REALTIME,absolute,&deadline);
+			int error = SpiceOSNewlibDeadlineTicks(CLOCK_REALTIME,absolute,&deadline);
 			if(error)return error;
 			result = WaitWordUntil(&mutex->held,1,deadline);
 			if(result == EXEC_WAIT_TIMEOUT)
 			{
-				error = SasosNewlibDeadlineTicks(CLOCK_REALTIME,absolute,&deadline);
+				error = SpiceOSNewlibDeadlineTicks(CLOCK_REALTIME,absolute,&deadline);
 				if(error)return error;
 			}
 		}
@@ -538,8 +538,8 @@ static int ConditionWait(pthread_cond_t *condition_handle,pthread_mutex_t *mutex
 {
 	pthread_testcancel();
 	int cancellable = GetSysBase()->library.version >= EXEC_TIMED_WAIT_LIBRARY_VERSION &&
-	                  SasosNewlibCancellationEnabled();
-	volatile uint32_t *interrupt = cancellable ? SasosNewlibCancellationWord() : NULL;
+	                  SpiceOSNewlibCancellationEnabled();
+	volatile uint32_t *interrupt = cancellable ? SpiceOSNewlibCancellationWord() : NULL;
 	struct Mutex *mutex;
 	int error = ResolveMutex(mutex_handle,&mutex);
 
@@ -588,17 +588,17 @@ static int ConditionWait(pthread_cond_t *condition_handle,pthread_mutex_t *mutex
 
 	while(!__atomic_load_n(&waiter.notified,__ATOMIC_ACQUIRE))
 	{
-		if(cancellable && SasosNewlibCancellationPending())break;
+		if(cancellable && SpiceOSNewlibCancellationPending())break;
 		int result;
 		if(absolute || cancellable)
 		{
 			uint64_t deadline = UINT64_MAX;
 			if(absolute)
 			{
-				error = SasosNewlibDeadlineTicks(condition->clock,absolute,&deadline);
+				error = SpiceOSNewlibDeadlineTicks(condition->clock,absolute,&deadline);
 				if(error)break;
 			}
-			if(cancellable && !interrupt)deadline = SasosNewlibCancellationDeadline(deadline);
+			if(cancellable && !interrupt)deadline = SpiceOSNewlibCancellationDeadline(deadline);
 			result = interrupt ? WaitWordInterruptible(&waiter.notified,0,interrupt,deadline)
 			                   : WaitWordUntil(&waiter.notified,0,deadline);
 			if(result == EXEC_WAIT_INTERRUPTED)break;
@@ -611,7 +611,7 @@ static int ConditionWait(pthread_cond_t *condition_handle,pthread_mutex_t *mutex
 		}
 	}
 	Gate();
-	int canceled = cancellable && SasosNewlibCancellationPending();
+	int canceled = cancellable && SpiceOSNewlibCancellationPending();
 	if(error || canceled)
 	{
 

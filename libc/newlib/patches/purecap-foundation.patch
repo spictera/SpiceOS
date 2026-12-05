@@ -51,7 +51,7 @@
 -#ifdef __riscv
 +#if defined(__riscv) && defined(__CHERI_PURE_CAPABILITY__)
 +/* ra, sp, s0-s11 capabilities; FP-enable/FCSR words; fs0-fs11.
-+   Keep in sync with the SASOS purecap setjmp implementation (336 bytes). */
++   Keep in sync with the SPICEOS purecap setjmp implementation (336 bytes). */
 +#define _JBTYPE void *
 +#define _JBLEN 21
 +#elif defined(__riscv)

@@ -5,7 +5,7 @@
  #define __SYS_CONFIG_H__
 +
 +#if defined(__riscv) && defined(__CHERI_PURE_CAPABILITY__)
-+/* SASOS resolves each ordinary wrapper through its calling task. */
++/* SPICEOS resolves each ordinary wrapper through its calling task. */
 +#define __DYNAMIC_REENT__
 +#endif
  

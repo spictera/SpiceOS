@@ -1,7 +1,7 @@
-#ifndef SASOS_NEWLIB_EXEC_TIME_H
-#define SASOS_NEWLIB_EXEC_TIME_H
+#ifndef SPICEOS_NEWLIB_EXEC_TIME_H
+#define SPICEOS_NEWLIB_EXEC_TIME_H
 
-/* SASOS exposes selected POSIX clocks through its runtime adapter. */
+/* SPICEOS exposes selected POSIX clocks through its runtime adapter. */
 
 #ifndef _POSIX_TIMERS
 	#define _POSIX_TIMERS 1
@@ -27,7 +27,7 @@ int clock_nanosleep(clockid_t clock,int flags,const struct timespec *request, st
 #endif
 
 /* Runtime adapter helper. Callers validate the absolute timespec. */
-int SasosNewlibDeadlineTicks(clockid_t clock,const struct timespec *absolute,uint64_t *deadline);
+int SpiceOSNewlibDeadlineTicks(clockid_t clock,const struct timespec *absolute,uint64_t *deadline);
 
 #ifdef __cplusplus
 }

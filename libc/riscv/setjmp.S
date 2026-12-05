@@ -1,19 +1,19 @@
-/* SASOS machine-mode purecap nonlocal jumps.
+/* SPICEOS machine-mode purecap nonlocal jumps.
  * Callee-saved capability registers occupy 14 x 16 bytes. The FP-enabled
  * word and FCSR occupy 16 bytes, followed by 12 x 8-byte FP registers.
- * This implementation reads mstatus: it is for current SASOS M-mode tasks,
+ * This implementation reads mstatus: it is for current SPICEOS M-mode tasks,
  * not a user-mode RISC-V ABI. The compiler must know setjmp returns twice. */
-#ifndef SASOS_SETJMP
-#define SASOS_SETJMP setjmp
+#ifndef SPICEOS_SETJMP
+#define SPICEOS_SETJMP setjmp
 #endif
-#ifndef SASOS_LONGJMP
-#define SASOS_LONGJMP longjmp
+#ifndef SPICEOS_LONGJMP
+#define SPICEOS_LONGJMP longjmp
 #endif
 .text
 .balign 16
-.global SASOS_SETJMP
-.type SASOS_SETJMP,@function
-SASOS_SETJMP:
+.global SPICEOS_SETJMP
+.type SPICEOS_SETJMP,@function
+SPICEOS_SETJMP:
  csc cra, 0(ca0)
  csc csp, 16(ca0)
  csc cs0, 32(ca0)
@@ -28,7 +28,7 @@ SASOS_SETJMP:
  csc cs9, 176(ca0)
  csc cs10, 192(ca0)
  csc cs11, 208(ca0)
- # SASOS tasks can have the floating-point unit disabled. Only save FP
+ # SPICEOS tasks can have the floating-point unit disabled. Only save FP
  # state when the current task actually has it enabled.
  csrr t0,mstatus
  li t1,0x6000
@@ -52,10 +52,10 @@ SASOS_SETJMP:
 2:
  li a0,0
  cret
-.size SASOS_SETJMP, .-SASOS_SETJMP
-.global SASOS_LONGJMP
-.type SASOS_LONGJMP,@function
-SASOS_LONGJMP:
+.size SPICEOS_SETJMP, .-SPICEOS_SETJMP
+.global SPICEOS_LONGJMP
+.type SPICEOS_LONGJMP,@function
+SPICEOS_LONGJMP:
  clc cra, 0(ca0)
  clc csp, 16(ca0)
  clc cs0, 32(ca0)
@@ -93,5 +93,5 @@ SASOS_LONGJMP:
 1:
  cret
 
-.size SASOS_LONGJMP, .-SASOS_LONGJMP
+.size SPICEOS_LONGJMP, .-SPICEOS_LONGJMP
 .section .note.GNU-stack,"",@progbits
