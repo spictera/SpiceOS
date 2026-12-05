@@ -23,7 +23,10 @@ Fast. Secure. Full of flavor.
 # SpiceOS
 The name is something that comes from the invitors company: Spictera.
 
-## SpiceShell
+## Workbench desktop
+
+![SpiceOS Workbench with the Desirée file browser open on SYS:, desktop icons on the left, and the launcher dock along the bottom](assets/screenshots/spiceos-workbench.png)
+
 The shell that where users can perform DOS commands
 
 ## Toolbar
