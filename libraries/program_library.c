@@ -30,6 +30,18 @@ static void *Load(const char *path,int *error)
 
 	if(!length || length >= remaining || length >= 64) return NULL;
 
+	DOSLibrary_t *policy = (DOSLibrary_t *)OpenLibrary(DOS_LIBRARY_NAME, DOS_CONSENT_LIBRARY_VERSION);
+	if (policy)
+	{
+		int result = policy->CheckExecute(path);
+		CloseLibrary(&policy->library);
+		if (result)
+		{
+			if (error) *error = result;
+			return NULL;
+		}
+	}
+
 	LoadedProgram *slot = NULL;
 	Lock(&program_lock);
 
