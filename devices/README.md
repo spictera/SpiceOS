@@ -2,17 +2,20 @@
 
 Hardware drivers and their Exec I/O adapters live together under `devices/`.
 
-| Directory        | Virtio hardware ID | Purpose                                    |
-| ---              | ---                | ---                                        |
-| `virtio.network` | 1                  | Ethernet and the networking service bridge |
-| `virtio.block`   | 2                  | Block storage                              |
-| `virtio.entropy` | 4                  | Random bytes                               |
-| `virtio.gpu`     | 16                 | Framebuffer presentation                   |
-| `virtio.input`   | 18                 | Keyboard and mouse events                  |
-
-`platform.serial` contains the QEMU UART driver, `platform.rtc` the Goldfish clock,
-and `ramfb` the optional firmware framebuffer. `legacy` holds an unbuilt earlier
-PCI/NVMe prototype.
+| Driver | VirtIO ID | Purpose |
+| --- | --- | --- |
+| [virtio.network](virtio.network/README.md) | 1 | Ethernet and the networking service bridge |
+| [virtio.block](virtio.block/README.md) | 2 | Block storage |
+| [virtio.entropy](virtio.entropy/README.md) | 4 | Random bytes |
+| [virtio.gpu](virtio.gpu/README.md) | 16 | Framebuffer presentation |
+| [virtio.input](virtio.input/README.md) | 18 | Keyboard, mouse, and tablet events |
+| [platform.audio](platform.audio/README.md) | | AC97 playback, mixer, and capture |
+| [platform.camera](platform.camera/README.md) | | QEMU camera and optional host input |
+| [platform.rtc](platform.rtc/README.md) | | QEMU Goldfish real-time clock |
+| [platform.serial](platform.serial/README.md) | | QEMU serial console |
+| [ramfb](ramfb/README.md) | | Optional QEMU firmware framebuffer |
+| [Narrator](../services/narrator/README.md) | | Software speech device registered by the narrator task |
+| [legacy](legacy/README.md) | | Historical PCI/NVMe prototype |
 
 ## Discovery and names
 
@@ -36,10 +39,3 @@ sources. Hardware initialization stays in the corresponding driver directory.
 
 Run `make test-device-layout` to exercise discovery with reordered QEMU devices,
 canonical/legacy/physical block I/O, the desktop, networking and TLS.
-
-`camera.device` exposes the QEMU grayscale camera independently of gesture
-recognition. Open unit 0 to request capture and close the handle to stop it.
-Use `IO_CMD_READ` with a writable buffer of at least `CAMERA_FRAME_BYTES`
-bytes. A successful read reports either one packed 80 × 60 GRAY8 frame or
-zero bytes if there is no newer frame. The handle is exclusive.
-See [QEMU camera setup](../apps/whisper/README.md#camera-gestures-in-qemu).
