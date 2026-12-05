@@ -2,9 +2,11 @@
 /* U-Boot command for loading the kernel from a SpiceFS v3 QEMU hard disk. */
 #include <blk.h>
 #include <command.h>
+#include <cpu_func.h>
 #include <elf.h>
 #include <malloc.h>
 #include <part.h>
+#include <time.h>
 #include <vsprintf.h>
 #include <asm/cache.h>
 #include <asm/smp.h>
@@ -125,9 +127,26 @@ static int do_spiceosload(struct cmd_tbl *cmdtp, int flag, int argc, char *const
 U_BOOT_CMD(spiceosload, 2, 0, do_spiceosload,
 	   "load Boot/kernel.elf from SpiceFS on VirtIO disk 0", "address");
 
+static struct {
+	unsigned long entry;
+	unsigned int ready;
+} handoff;
+
+static void wait_for_spiceos(ulong hart, ulong arg0, ulong arg1)
+{
+	unsigned long entry;
+
+	__atomic_store_n(&handoff.ready, 1, __ATOMIC_RELEASE);
+	do {
+		entry = __atomic_load_n(&handoff.entry, __ATOMIC_ACQUIRE);
+	} while (!entry);
+	invalidate_icache_all();
+	((void (*)(void))entry)();
+}
+
 static int do_spiceosgo(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
 {
-	unsigned long address, entry;
+	unsigned long address, entry, start;
 
 	if (argc != 2)
 		return CMD_RET_USAGE;
@@ -137,15 +156,23 @@ static int do_spiceosgo(struct cmd_tbl *cmdtp, int flag, int argc, char *const a
 	if (!valid_elf_image(address))
 		return CMD_RET_FAILURE;
 
+	/* Move the second QEMU hart out of the original firmware image before
+	 * loading the kernel over it. Clearing the IPI alone does not do that. */
+	if (smp_call_function((ulong)wait_for_spiceos, 0, 0, 0))
+		return CMD_RET_FAILURE;
+	start = get_timer(0);
+	while (!__atomic_load_n(&handoff.ready, __ATOMIC_ACQUIRE)) {
+		if (get_timer(start) > 2000) {
+			puts("SpiceOS: second hart did not reach firmware handoff\n");
+			return CMD_RET_FAILURE;
+		}
+	}
+
 	entry = load_elf_image_phdr(address);
 	cleanup_before_linux();
-	/* SPICEOS currently assigns tasks across both harts at startup. */
-
-	if (smp_call_function(entry, 0, 0, 1))
-		return CMD_RET_FAILURE;
-
+	__atomic_store_n(&handoff.entry, entry, __ATOMIC_RELEASE);
 	((void (*)(void))entry)();
 	return CMD_RET_FAILURE;
 }
 
-U_BOOT_CMD(spiceosgo, 2, 0, do_spiceosgo, "load a SPICEOS ELF and enter it on all QEMU harts", "address");
+U_BOOT_CMD(spiceosgo, 2, 0, do_spiceosgo, "load a SpiceOS ELF and enter it on both QEMU harts", "address");
