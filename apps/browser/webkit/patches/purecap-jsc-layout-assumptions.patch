@@ -1,0 +1,116 @@
+--- a/Source/JavaScriptCore/runtime/MicrotaskQueue.h
++++ b/Source/JavaScriptCore/runtime/MicrotaskQueue.h
+@@ -145,7 +145,12 @@
+     CompactPointerTuple<JSCell*, uint16_t> m_dispatcher;
+     JSValue m_arguments[maxArguments] { };
+ };
++#if CPU(CHERI_PURECAP)
++// A capability pointer tuple plus one typed argument slot.
++static_assert(sizeof(QueuedTask) <= 64, "Size of QueuedTask is critical for performance");
++#else
+ static_assert(sizeof(QueuedTask) <= 32, "Size of QueuedTask is critical for performance");
++#endif
+ static_assert(std::is_trivially_destructible_v<QueuedTask>);
+ 
+ class MarkedMicrotaskDeque {
+--- a/Source/JavaScriptCore/runtime/Microtask.h
++++ b/Source/JavaScriptCore/runtime/Microtask.h
+@@ -98,7 +98,15 @@
+ };
+ static_assert(!static_cast<uint8_t>(InternalMicrotask::None));
+ 
++#if CPU(CHERI_PURECAP)
++// Typed JSValues (32 bytes) make the queued task one cache-line-like record;
++// the inline argument payload drops to the single slot the debugger and the
++// promise reaction jobs actually need. Overflow still goes through the
++// heap-backed PromiseReaction argument storage.
++constexpr unsigned maxMicrotaskArguments = 1;
++#else
+ constexpr unsigned maxMicrotaskArguments = 3;
++#endif
+ 
+ // True for Promise.all/allSettled/any element jobs, whose reaction packs
+ // (globalContext cell, element index) instead of a single context cell.
+--- a/Source/JavaScriptCore/runtime/JSONCache.h
++++ b/Source/JavaScriptCore/runtime/JSONCache.h
+@@ -66,7 +66,12 @@
+         char16_t m_length { 0 };
+         RefPtr<AtomStringImpl> m_impl;
+     };
++#if CPU(CHERI_PURECAP)
++    // RefPtr<AtomStringImpl> is a 16-byte capability on this ABI.
++    static_assert(sizeof(AtomStringSlot) <= 80);
++#else
+     static_assert(sizeof(AtomStringSlot) <= 64);
++#endif
+ 
+     static constexpr unsigned maxLongStringLength = 256;
+ 
+--- a/Source/JavaScriptCore/runtime/WeakMapImpl.h
++++ b/Source/JavaScriptCore/runtime/WeakMapImpl.h
+@@ -57,7 +57,12 @@
+ #endif
+     WriteBarrier<Unknown> value;
+ };
++#if CPU(CHERI_PURECAP)
++// Key, value and the 16-byte in-place write barrier of a single typed
++// EncodedJSValue record.
++static_assert(sizeof(WeakMapBucketDataKeyValue) == 48);
+#else
+ static_assert(sizeof(WeakMapBucketDataKeyValue) == 16);
++#endif
+ 
+ template<typename T>
+ concept WeakMapBucketSameAsDataKeyValue = std::same_as<T, WeakMapBucketDataKeyValue>;
+@@ -202,7 +207,12 @@
+     }
+ };
+ 
++#if CPU(CHERI_PURECAP)
++// The empty buffer stands in for one zeroed bucket pair (48 bytes).
++JS_EXPORT_PRIVATE extern const uint64_t emptyWeakMapBuffer[6];
++#else
+ JS_EXPORT_PRIVATE extern const uint64_t emptyWeakMapBuffer[2];
++#endif
+ static_assert(sizeof(emptyWeakMapBuffer) == sizeof(WeakMapBucketDataKeyValue));
+ 
+ template <typename WeakMapBucketType>
+--- a/Source/JavaScriptCore/runtime/WeakMapImpl.cpp
++++ b/Source/JavaScriptCore/runtime/WeakMapImpl.cpp
+@@ -36,7 +36,11 @@
+ 
+ namespace JSC {
+ 
++#if CPU(CHERI_PURECAP)
++const uint64_t emptyWeakMapBuffer[6] = { };
++#else
+ const uint64_t emptyWeakMapBuffer[2] = { 0, 0 };
++#endif
+ 
+ template <typename WeakMapBucket>
+ void WeakMapImpl<WeakMapBucket>::destroy(JSCell* cell)
+--- a/Source/JavaScriptCore/runtime/WeakMapImplInlines.h
++++ b/Source/JavaScriptCore/runtime/WeakMapImplInlines.h
+@@ -37,7 +37,12 @@
+ 
+ ALWAYS_INLINE uint32_t jsWeakMapHash(JSCell* key)
+ {
++#if CPU(CHERI_PURECAP)
++    // EncodedJSValue is a typed 32-byte record; hash its recorded address.
++    return EncodedJSValueHash::hash(JSValue::encode(key));
++#else
+     return rapidHashMix64(JSValue::encode(key));
++#endif
+ }
+ 
+ ALWAYS_INLINE uint32_t nextCapacityAfterBatchRemoval(uint32_t capacity, uint32_t keyCount)
+--- a/Source/JavaScriptCore/heap/Heap.cpp
++++ b/Source/JavaScriptCore/heap/Heap.cpp
+@@ -59,6 +59,7 @@
+ #include "JSFunctionWithFields.h"
+ #include "JSIterator.h"
+ #include "JSMicrotaskDispatcher.h"
++#include "MarkedVector.h"
+ #include "JSModuleLoader.h"
+ #include "JSONCache.h"
+ #include "JSPromiseCombinatorsContext.h"

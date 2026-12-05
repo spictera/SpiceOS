@@ -1,0 +1,113 @@
+--- a/Source/WTF/wtf/StackTrace.h
++++ b/Source/WTF/wtf/StackTrace.h
+@@ -26,6 +26,7 @@
+ 
+ #pragma once
+ 
++#include <memory>
+ #include <optional>
+ #include <span>
+ #include <wtf/FastMalloc.h>
+@@ -67,7 +68,11 @@
+ 
+     std::span<void* const> stack() const
+     {
+-        return std::span<void* const> { m_stack + m_initialFrame, m_size };
++#if CPU(CHERI_PURECAP)
++        return { m_stack.get() + m_initialFrame, m_size };
++#else
++        return { m_stack + m_initialFrame, m_size };
++#endif
+     }
+ 
+     void dump(PrintStream&) const;
+@@ -75,15 +80,29 @@
+     WTF_EXPORT_PRIVATE String toString() const;
+ 
+ private:
++#if CPU(CHERI_PURECAP)
++    StackTrace(size_t size, size_t initialFrame, std::unique_ptr<void*[]>&& frames)
++        : m_size(size)
++        , m_initialFrame(initialFrame)
++        , m_stack(std::move(frames))
++    {
++    }
++#else
+     StackTrace(size_t size, size_t initialFrame)
+         : m_size(size)
+         , m_initialFrame(initialFrame)
+     {
+     }
+ 
++#endif
++
+     size_t m_size;
+     size_t m_initialFrame;
++#if CPU(CHERI_PURECAP)
++    std::unique_ptr<void*[]> m_stack;
++#else
+     void* m_stack[1];
++#endif
+ };
+ 
+ class StackTraceSymbolResolver {
+--- a/Source/WTF/wtf/StackTrace.cpp
++++ b/Source/WTF/wtf/StackTrace.cpp
+@@ -27,6 +27,8 @@
+ #include "config.h"
+ #include <wtf/StackTrace.h>
+ 
++#include <limits>
++
+ #include <wtf/Assertions.h>
+ #include <wtf/PrintStream.h>
+ #include <wtf/StringPrintStream.h>
+@@ -121,24 +123,44 @@
+ 
+ std::unique_ptr<StackTrace> StackTrace::captureStackTrace(size_t maxFrames, size_t framesToSkip)
+ {
++    constexpr size_t internalFrames = 2;
++#if CPU(CHERI_PURECAP)
++    constexpr size_t maxCaptureFrames = std::numeric_limits<int>::max();
++    RELEASE_ASSERT(framesToSkip <= maxCaptureFrames - internalFrames);
++    RELEASE_ASSERT(std::max<size_t>(1, maxFrames) <= maxCaptureFrames - internalFrames - framesToSkip);
++#else
+     static_assert(sizeof(StackTrace) == sizeof(void*) * 3);
+     // We overwrite the memory of the two first skipped frames, m_stack[0] will hold the third one.
+-    static_assert(offsetof(StackTrace, m_stack) == sizeof(void*) * 2);
++    static_assert(offsetof(StackTrace, m_stack) == sizeof(void*) * internalFrames);
++#endif
+ 
+     maxFrames = std::max<size_t>(1, maxFrames);
+     // Skip 2 additional frames i.e. StackTrace::captureStackTrace and WTFGetBacktrace.
+-    framesToSkip += 2;
++    framesToSkip += internalFrames;
+     size_t capacity = maxFrames + framesToSkip;
++#if CPU(CHERI_PURECAP)
++    auto frames = std::make_unique_for_overwrite<void*[]>(capacity);
++    void** storage = frames.get();
++#else
+     void** storage = static_cast<void**>(fastMalloc(capacity * sizeof(void*)));
++#endif
+     size_t size = 0;
+     size_t initialFrame = 0;
+     int capturedFrames = static_cast<int>(capacity);
+     WTFGetBacktrace(storage, &capturedFrames);
+     if (static_cast<size_t>(capturedFrames) > framesToSkip) {
+         size = static_cast<size_t>(capturedFrames) - framesToSkip;
+-        initialFrame = framesToSkip - 2; 
+-    }
++#if CPU(CHERI_PURECAP)
++        initialFrame = framesToSkip;
++#else
++        initialFrame = framesToSkip - internalFrames;
++#endif
++    }
++#if CPU(CHERI_PURECAP)
++    return std::unique_ptr<StackTrace> { new StackTrace(size, initialFrame, std::move(frames)) };
++#else
+     return std::unique_ptr<StackTrace> { new (NotNull, storage) StackTrace(size, initialFrame) };
++#endif
+ }
+ 
+ String StackTrace::toString() const

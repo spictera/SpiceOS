@@ -1,0 +1,37 @@
+--- a/Source/WTF/wtf/WordLock.cpp
++++ b/Source/WTF/wtf/WordLock.cpp
+@@ -127,10 +127,16 @@
+             ASSERT(~(currentWordValue & ~queueHeadMask));
+             ASSERT(currentWordValue & isQueueLockedBit);
+             ASSERT(currentWordValue & isLockedBit);
++#if CPU(CHERI_PURECAP)
++            // Use the new head as the authority for the stored capability.
++            auto address = __builtin_cheri_address_get(queueHead) | isLockedBit;
++            m_word.store(reinterpret_cast<uintptr_t>(__builtin_cheri_address_set(queueHead, address)));
++#else
+             uintptr_t newWordValue = currentWordValue;
+             newWordValue |= std::bit_cast<uintptr_t>(queueHead);
+             newWordValue &= ~isQueueLockedBit;
+             m_word.store(newWordValue);
++#endif
+         }
+ 
+         // At this point everyone who acquires the queue lock will see me on the queue, and anyone who
+@@ -213,12 +219,17 @@
+     ASSERT(currentWordValue & isLockedBit);
+     ASSERT(currentWordValue & isQueueLockedBit);
+     ASSERT((currentWordValue & ~queueHeadMask) == std::bit_cast<uintptr_t>(queueHead));
++#if CPU(CHERI_PURECAP)
++    // The new head can have different bounds from the departing head.
++    m_word.store(reinterpret_cast<uintptr_t>(newQueueHead));
++#else
+     uintptr_t newWordValue = currentWordValue;
+     newWordValue &= ~isLockedBit; // Release the WordLock.
+     newWordValue &= ~isQueueLockedBit; // Release the queue lock.
+     newWordValue &= queueHeadMask; // Clear out the old queue head.
+     newWordValue |= std::bit_cast<uintptr_t>(newQueueHead); // Install new queue head.
+     m_word.store(newWordValue);
++#endif
+ 
+     // Now the lock is available for acquisition. But we just have to wake up the old queue head.
+     // After that, we're done!

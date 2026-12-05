@@ -1,0 +1,69 @@
+--- a/Source/JavaScriptCore/API/JSContextRef.cpp
++++ b/Source/JavaScriptCore/API/JSContextRef.cpp
+@@ -314,6 +314,7 @@
+     globalObject->setEvalEnabled(enabled, message ? message->string() : String());
+ }
+ 
++#if !CPU(CHERI_PURECAP)
+ class BacktraceFunctor {
+ public:
+     BacktraceFunctor(StringBuilder& builder, unsigned remainingCapacityForFrameCapture)
+@@ -356,6 +357,8 @@
+     mutable unsigned m_remainingCapacityForFrameCapture;
+ };
+ 
++#endif // !CPU(CHERI_PURECAP)
++
+ JSStringRef JSContextCreateBacktrace(JSContextRef ctx, unsigned maxStackSize)
+ {
+     if (!ctx) {
+@@ -369,8 +372,49 @@
+     CallFrame* frame = vm.topCallFrame;
+ 
+     ASSERT(maxStackSize);
++#if CPU(CHERI_PURECAP)
++    // The native StackVisitor unwinds machine frames and casts CallFrame*
++    // through integer addresses. Purecap frames are owned by PurecapFrameStack
++    // and are walked through their typed caller links instead. Names follow
++    // StackFrame::functionName; arguments and variables are not inspected.
++    unsigned remaining = maxStackSize;
++    unsigned index = 0;
++    PurecapWalkResult result = StackVisitor::visitFrom(frame, [&](const CallFrame& current, size_t) {
++        if (!remaining)
++            return false;
++        CodeBlock* codeBlock = current.codeBlock();
++        if (!codeBlock)
++            return true;
++        String name;
++        switch (codeBlock->codeType()) {
++        case EvalCode: name = "eval code"_s; break;
++        case ModuleCode: name = "module code"_s; break;
++        case GlobalCode: name = "global code"_s; break;
++        case FunctionCode:
++            if (auto* executable = dynamicDowncast<FunctionExecutable>(codeBlock->ownerExecutable()))
++                name = executable->ecmaName().string();
++            break;
++        }
++        if (name.isEmpty())
++            name = "<anonymous>"_s;
++        if (!builder.isEmpty())
++            builder.append('\n');
++        builder.append('#', index++, ' ', name, "() at "_s);
++        builder.append(codeBlock->ownerExecutable()->sourceURL());
++        auto bytecodeIndex = current.bytecodeIndex();
++        if (bytecodeIndex) {
++            auto lineColumn = codeBlock->lineColumnForBytecodeIndex(bytecodeIndex);
++            builder.append(':', lineColumn.line);
++        }
++        remaining--;
++        return remaining > 0;
++    });
++    if (result != PurecapWalkResult::Complete && result != PurecapWalkResult::Stopped)
++        return nullptr;
++#else
+     BacktraceFunctor functor(builder, maxStackSize);
+     StackVisitor::visit(frame, vm, functor);
++#endif
+ 
+     return OpaqueJSString::tryCreate(builder.toString()).leakRef();
+ }

@@ -1,0 +1,13 @@
+--- a/Source/WTF/wtf/text/StringImpl.cpp
++++ b/Source/WTF/wtf/text/StringImpl.cpp
+@@ -50,7 +50,9 @@
+ 
+ using namespace Unicode;
+ 
+-#if HAVE(36BIT_ADDRESS)
++#if CPU(CHERI_PURECAP)
++#define STRING_IMPL_SIZE(n) roundUpToMultipleOfImpl(alignof(StringImpl), n)
++#elif HAVE(36BIT_ADDRESS)
+ #define STRING_IMPL_SIZE(n) roundUpToMultipleOfImpl(16, n)
+ #else
+ #define STRING_IMPL_SIZE(n) n

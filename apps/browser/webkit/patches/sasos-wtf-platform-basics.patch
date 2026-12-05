@@ -1,0 +1,122 @@
+--- a/Source/WTF/wtf/ThreadingPrimitives.h
++++ b/Source/WTF/wtf/ThreadingPrimitives.h
+@@ -40,8 +40,12 @@
+ #include <windows.h>
+ #endif
+ 
+-#if USE(PTHREADS)
++#if USE(PTHREADS) || OS(SASOS)
++#if OS(SASOS)
++#include <sasos/exec_pthread.h>
++#else
+ #include <pthread.h>
++#endif
+ #if !defined(PTHREAD_KEYS_MAX)
+ // PTHREAD_KEYS_MAX is not defined in bionic nor in Hurd, so explicitly define it here.
+ #define PTHREAD_KEYS_MAX 1024
+@@ -52,7 +56,7 @@
+ 
+ using ThreadFunction = void (*)(void* argument);
+ 
+-#if USE(PTHREADS)
++#if USE(PTHREADS) || OS(SASOS)
+ using PlatformThreadHandle = pthread_t;
+ using PlatformMutex = pthread_mutex_t;
+ using PlatformCondition = pthread_cond_t;
+@@ -84,7 +88,7 @@
+     PlatformMutex& impl() LIFETIME_BOUND { return m_mutex; }
+ 
+ private:
+-#if USE(PTHREADS)
++#if USE(PTHREADS) || OS(SASOS)
+     PlatformMutex m_mutex = PTHREAD_MUTEX_INITIALIZER;
+ #elif OS(WINDOWS)
+     PlatformMutex m_mutex = SRWLOCK_INIT;
+@@ -107,16 +111,20 @@
+     WTF_EXPORT_PRIVATE void broadcast();
+     
+ private:
+-#if USE(PTHREADS)
++#if USE(PTHREADS) || OS(SASOS)
+     PlatformCondition m_condition = PTHREAD_COND_INITIALIZER;
+ #elif OS(WINDOWS)
+     PlatformCondition m_condition = CONDITION_VARIABLE_INIT;
+ #endif
+ };
+ 
+-#if USE(PTHREADS)
++#if USE(PTHREADS) || OS(SASOS)
+ 
++#if OS(SASOS)
++static constexpr ThreadSpecificKey InvalidThreadSpecificKey = 0;
++#else
+ static constexpr ThreadSpecificKey InvalidThreadSpecificKey = PTHREAD_KEYS_MAX;
++#endif
+ 
+ inline void threadSpecificKeyCreate(ThreadSpecificKey* key, void (*destructor)(void *))
+ {
+@@ -146,6 +154,10 @@
+ 
+ } // namespace WTF
+ 
++#if OS(SASOS)
++#include <wtf/SasosThreadingPrimitivesInlines.h>
++#endif
++
+ using WTF::Mutex;
+ using WTF::MutexLocker;
+ using WTF::ThreadCondition;
+--- a/Source/WTF/wtf/Threading.h
++++ b/Source/WTF/wtf/Threading.h
+@@ -182,7 +182,7 @@
+ 
+ #if OS(DARWIN)
+     using PlatformSuspendError = kern_return_t;
+-#elif USE(PTHREADS)
++#elif USE(PTHREADS) || OS(SASOS)
+     using PlatformSuspendError = int;
+ #elif OS(WINDOWS)
+     using PlatformSuspendError = DWORD;
+@@ -332,7 +332,7 @@
+     // Internal platform-specific Thread establishment implementation.
+     bool establishHandle(NewThreadContext&, StackAllocationSpecification, QOS, SchedulingPolicy);
+ 
+-#if USE(PTHREADS)
++#if USE(PTHREADS) || OS(SASOS)
+     void establishPlatformSpecificHandle(PlatformThreadHandle);
+ #else
+     void establishPlatformSpecificHandle(PlatformThreadHandle, ThreadIdentifier);
+--- a/Source/WTF/wtf/PlatformRegisters.h
++++ b/Source/WTF/wtf/PlatformRegisters.h
+@@ -39,7 +39,7 @@
+ typedef ucontext_t mcontext_t;
+ #elif OS(QNX)
+ #include <ucontext.h>
+-#else
++#elif !OS(SASOS)
+ #include <sys/ucontext.h>
+ #endif
+ 
+--- a/Source/WTF/wtf/Hasher.h
++++ b/Source/WTF/wtf/Hasher.h
+@@ -129,7 +129,11 @@
+ 
+ template<typename T> inline void add(Hasher& hasher, T* ptr)
+ {
++#if CPU(CHERI_PURECAP)
++    add(hasher, static_cast<uint64_t>(__builtin_cheri_address_get(ptr)));
++#else
+     add(hasher, std::bit_cast<uintptr_t>(ptr));
++#endif
+ }
+ 
+ inline void add(Hasher& hasher, const String& string)
+@@ -146,7 +150,7 @@
+ inline void add(Hasher& hasher, const AtomString& string)
+ {
+     // Chose to hash the pointer here. Assuming this is better than hashing the characters or hashing the already-computed hash of the characters.
+-    add(hasher, std::bit_cast<uintptr_t>(string.impl()));
++    add(hasher, string.impl());
+ }
+ 
+ inline void add(Hasher& hasher, ASCIILiteral literal)

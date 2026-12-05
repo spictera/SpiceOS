@@ -1,0 +1,96 @@
+--- a/Source/JavaScriptCore/debugger/Debugger.cpp
++++ b/Source/JavaScriptCore/debugger/Debugger.cpp
+@@ -989,7 +989,12 @@
+         return;
+ 
+     EntryFrame* topEntryFrame = m_vm.topEntryFrame;
++#if CPU(CHERI_PURECAP)
++    UNUSED_PARAM(topEntryFrame);
++    m_pauseOnCallFrame = m_currentCallFrame ? m_currentCallFrame->callerFrame() : nullptr;
++#else
+     m_pauseOnCallFrame = m_currentCallFrame ? m_currentCallFrame->callerFrame(topEntryFrame) : nullptr;
++#endif
+     m_pauseOnStepOut = true;
+     setSteppingMode(SteppingModeEnabled);
+     m_doneProcessingDebuggerEvents = true;
+@@ -1246,6 +1251,14 @@
+ public:
+     EmptyTopLevelCallFrameForDebugger(JSGlobalObject* globalObject)
+     {
++#if CPU(CHERI_PURECAP)
++        // Purecap frames are owned by a PurecapFrameStack, not a raw prologue
++        // buffer. Create a real managed frame so walkers and debugger code see
++        // typed slots; it is released when this guard object dies.
++        JSValue thisValue = globalObject->globalThis();
++        if (m_stack.pushEntry(globalObject->globalCallee(), thisValue, {}, 1, 0, nullptr))
++            m_callFrame = m_stack.top();
++#else
+         CallFrame* callFrame = asCallFrame();
+         callFrame->setCodeBlock(nullptr);
+         callFrame->setCallerFrame(CallFrame::noCaller());
+@@ -1254,12 +1267,23 @@
+         callFrame->setThisValue(globalObject->globalThis());
+         callFrame->setCallee(globalObject->globalCallee());
+         ASSERT(callFrame->isEmptyTopLevelCallFrameForDebugger());
++#endif
++    }
++    NODELETE CallFrame* asCallFrame()
++    {
++#if CPU(CHERI_PURECAP)
++        return m_callFrame;
++#else
++        return CallFrame::create(m_values);
++#endif
+     }
+-
+-    NODELETE CallFrame* asCallFrame() { return CallFrame::create(m_values); }
+-
+ private:
++#if CPU(CHERI_PURECAP)
++    PurecapFrameStack m_stack;
++    CallFrame* m_callFrame { nullptr };
++#else
+     Register m_values[CallFrame::headerSizeInRegisters + /* thisValue */ 1] { };
++#endif
+ };
+ 
+ void Debugger::exception(JSGlobalObject* globalObject, CallFrame* callFrame, JSValue exception, bool hasCatchHandler)
+@@ -1408,7 +1432,12 @@
+         return;
+ 
+     EntryFrame* topEntryFrame = m_vm.topEntryFrame;
++#if CPU(CHERI_PURECAP)
++    UNUSED_PARAM(topEntryFrame);
++    CallFrame* callerFrame = m_currentCallFrame->callerFrame();
++#else
+     CallFrame* callerFrame = m_currentCallFrame->callerFrame(topEntryFrame);
++#endif
+ 
+     // Returning from a call, there was at least one expression on the statement we are returning to.
+     m_pastFirstExpressionInStatement = true;
+@@ -1433,7 +1462,12 @@
+         return;
+ 
+     EntryFrame* topEntryFrame = m_vm.topEntryFrame;
++#if CPU(CHERI_PURECAP)
++    UNUSED_PARAM(topEntryFrame);
++    CallFrame* callerFrame = m_currentCallFrame->callerFrame();
++#else
+     CallFrame* callerFrame = m_currentCallFrame->callerFrame(topEntryFrame);
++#endif
+ 
+     // Treat stepping over an exception location like a step-out.
+     if (m_currentCallFrame == m_pauseOnCallFrame)
+@@ -1469,7 +1503,12 @@
+     bool wasAfterBlackboxedScript = m_afterBlackboxedScript;
+ 
+     EntryFrame* topEntryFrame = m_vm.topEntryFrame;
++#if CPU(CHERI_PURECAP)
++    UNUSED_PARAM(topEntryFrame);
++    CallFrame* callerFrame = m_currentCallFrame->callerFrame();
++#else
+     CallFrame* callerFrame = m_currentCallFrame->callerFrame(topEntryFrame);
++#endif
+ 
+     // Returning from a program, could be eval(), there was at least one expression on the statement we are returning to.
+     m_pastFirstExpressionInStatement = true;

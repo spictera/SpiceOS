@@ -1,0 +1,62 @@
+--- a/Source/WTF/wtf/PlatformEnable.h
++++ b/Source/WTF/wtf/PlatformEnable.h
+@@ -754,6 +754,50 @@
+ #endif
+ #endif
+ 
++/* No executable-code or value-layout assumptions are ported for purecap. */
++#if CPU(CHERI_PURECAP)
++#if defined(ENABLE_JIT) && ENABLE_JIT
++#error "Purecap JIT and WebAssembly are not supported"
++#endif
++#undef ENABLE_JIT
++#define ENABLE_JIT 0
++#if defined(ENABLE_DFG_JIT) && ENABLE_DFG_JIT
++#error "Purecap JIT and WebAssembly are not supported"
++#endif
++#undef ENABLE_DFG_JIT
++#define ENABLE_DFG_JIT 0
++#if defined(ENABLE_FTL_JIT) && ENABLE_FTL_JIT
++#error "Purecap JIT and WebAssembly are not supported"
++#endif
++#undef ENABLE_FTL_JIT
++#define ENABLE_FTL_JIT 0
++#if defined(ENABLE_YARR_JIT) && ENABLE_YARR_JIT
++#error "Purecap JIT and WebAssembly are not supported"
++#endif
++#undef ENABLE_YARR_JIT
++#define ENABLE_YARR_JIT 0
++#if defined(ENABLE_WEBASSEMBLY) && ENABLE_WEBASSEMBLY
++#error "Purecap JIT and WebAssembly are not supported"
++#endif
++#undef ENABLE_WEBASSEMBLY
++#define ENABLE_WEBASSEMBLY 0
++#if defined(ENABLE_WEBASSEMBLY_BBQJIT) && ENABLE_WEBASSEMBLY_BBQJIT
++#error "Purecap JIT and WebAssembly are not supported"
++#endif
++#undef ENABLE_WEBASSEMBLY_BBQJIT
++#define ENABLE_WEBASSEMBLY_BBQJIT 0
++#if defined(ENABLE_WEBASSEMBLY_OMGJIT) && ENABLE_WEBASSEMBLY_OMGJIT
++#error "Purecap JIT and WebAssembly are not supported"
++#endif
++#undef ENABLE_WEBASSEMBLY_OMGJIT
++#define ENABLE_WEBASSEMBLY_OMGJIT 0
++#if defined(ENABLE_C_LOOP) && !ENABLE_C_LOOP
++#error "Purecap requires the C-loop interpreter configuration"
++#endif
++#undef ENABLE_C_LOOP
++#define ENABLE_C_LOOP 1
++#endif
++
+ /* The JIT is enabled by default on all x86-64 & ARM64 platforms. */
+ #if !defined(ENABLE_JIT) && (CPU(X86_64) || (CPU(ARM64) && CPU(ADDRESS64)))
+ #define ENABLE_JIT 1
+@@ -764,7 +808,7 @@
+ #define ENABLE_JIT 0
+ #endif
+ 
+-#if CPU(RISCV64)
++#if CPU(RISCV64) && !CPU(CHERI_PURECAP)
+ #undef ENABLE_WEBASSEMBLY
+ #define ENABLE_WEBASSEMBLY 1
+ #undef ENABLE_WEBASSEMBLY_OMGJIT

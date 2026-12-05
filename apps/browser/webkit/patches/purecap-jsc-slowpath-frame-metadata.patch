@@ -1,0 +1,103 @@
+--- a/Source/JavaScriptCore/bytecode/RepatchInlines.h
++++ b/Source/JavaScriptCore/bytecode/RepatchInlines.h
+@@ -217,4 +217,11 @@
+         }
+ 
++#if CPU(CHERI_PURECAP)
++        CodeBlock* preparedCodeBlock = nullptr;
++        functionExecutable->prepareForExecution<FunctionExecutable>(vm, callee, scope, kind, preparedCodeBlock);
++        RETURN_IF_EXCEPTION(throwScope, nullptr);
++        RELEASE_ASSERT(calleeFrame->setCodeBlock(preparedCodeBlock));
++        codeBlock = preparedCodeBlock;
++#else
+         CodeBlock** codeBlockSlot = calleeFrame->addressOfCodeBlock();
+         functionExecutable->prepareForExecution<FunctionExecutable>(vm, callee, scope, kind, *codeBlockSlot);
+@@ -222,4 +229,5 @@
+ 
+         codeBlock = *codeBlockSlot;
++#endif
+         ASSERT(codeBlock);
+ 
+@@ -300,7 +308,14 @@
+         }
+ 
++#if CPU(CHERI_PURECAP)
++        CodeBlock* preparedCodeBlock = nullptr;
++        functionExecutable->prepareForExecution<FunctionExecutable>(vm, function, scope, kind, preparedCodeBlock);
++        RETURN_IF_EXCEPTION(throwScope, nullptr);
++        RELEASE_ASSERT(calleeFrame->setCodeBlock(preparedCodeBlock));
++#else
+         CodeBlock** codeBlockSlot = calleeFrame->addressOfCodeBlock();
+         functionExecutable->prepareForExecution<FunctionExecutable>(vm, function, scope, kind, *codeBlockSlot);
+         RETURN_IF_EXCEPTION(throwScope, nullptr);
++#endif
+     }
+ 
+--- a/Source/JavaScriptCore/bytecode/CodeBlock.h
++++ b/Source/JavaScriptCore/bytecode/CodeBlock.h
+@@ -322,8 +322,17 @@
+     inline unsigned bytecodeOffset(const JSInstruction* returnAddress)
+     {
++#if CPU(CHERI_PURECAP)
++        const auto& stream = instructions();
++        auto begin = __builtin_cheri_address_get(stream.rawPointer());
++        auto address = __builtin_cheri_address_get(returnAddress);
++        RELEASE_ASSERT(__builtin_cheri_tag_get(returnAddress) && address >= begin && address - begin < stream.size());
++        RELEASE_ASSERT(address - begin <= std::numeric_limits<unsigned>::max());
++        return static_cast<unsigned>(address - begin);
++#else
+         const auto* instructionsBegin = instructions().at(0).ptr();
+         const auto* instructionsEnd = reinterpret_cast<const JSInstruction*>(reinterpret_cast<uintptr_t>(instructionsBegin) + instructions().size());
+         RELEASE_ASSERT(returnAddress >= instructionsBegin && returnAddress < instructionsEnd);
+         return returnAddress - instructionsBegin;
++#endif
+     }
+ 
+@@ -1080,4 +1089,11 @@
+ }
+ 
++#if CPU(CHERI_PURECAP)
++inline void CallFrame::setCurrentVPC(const JSInstruction* instruction)
++{
++    RELEASE_ASSERT(codeBlock() && recordBytecodeOffset(codeBlock()->bytecodeOffset(instruction)));
++}
++#endif
++
+ } // namespace JSC
+ 
+--- a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
++++ b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
+@@ -303,4 +303,12 @@
+ 
+     JSValue value = getOperand(callFrame, operand);
++#if CPU(CHERI_PURECAP)
++    SAFE_DATALOGF(
++        "<%p> %p / %p: executing bc#%zu, op#%u: Trace(%d): %d: kind=%u: %s\n",
++        &Thread::currentSingleton(), callFrame->codeBlock(), callFrame,
++        static_cast<size_t>(callFrame->codeBlock()->bytecodeOffset(pc)),
++        std::to_underlying(pc->opcodeID()), fromWhere, operand.offset(),
++        static_cast<unsigned>(JSValue::encode(value).kind()), toUTF8CString(value));
++#else
+     union {
+         struct {
+@@ -323,4 +331,5 @@
+         u.bits.payload,
+         toUTF8CString(value));
++#endif
+     LLINT_END_IMPL();
+ }
+--- a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
++++ b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
+@@ -2148,5 +2148,12 @@
++#if CPU(CHERI_PURECAP)
++        CodeBlock* codeBlock = nullptr;
++        functionExecutable->prepareForExecution<FunctionExecutable>(vm, callee, scope, kind, codeBlock);
++        LLINT_CALL_CHECK_EXCEPTION(globalObject);
++        RELEASE_ASSERT(calleeFrame->setCodeBlock(codeBlock));
++#else
+         CodeBlock** codeBlockSlot = calleeFrame->addressOfCodeBlock();
+         functionExecutable->prepareForExecution<FunctionExecutable>(vm, callee, scope, kind, *codeBlockSlot);
+         LLINT_CALL_CHECK_EXCEPTION(globalObject);
+ 
+         CodeBlock* codeBlock = *codeBlockSlot;
++#endif

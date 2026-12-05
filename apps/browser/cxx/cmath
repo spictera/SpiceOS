@@ -1,0 +1,38 @@
+#ifndef BROWSER_CXX_CMATH
+#define BROWSER_CXX_CMATH
+#include "../compat/math.h"
+#undef isnan
+#undef isinf
+#undef isfinite
+#undef isnormal
+#undef signbit
+#undef fpclassify
+namespace std {
+template<class T> inline bool isnan(T n){return __builtin_isnan(n);}
+template<class T> inline bool isfinite(T n){return __builtin_isfinite(n);}
+template<class T> inline bool isinf(T n){return __builtin_isinf(n);}
+template<class T> inline bool signbit(T n){return __builtin_signbit(n);}
+using ::ceil;inline float ceil(float n){return ::ceilf(n);}inline long double ceil(long double n){return ::ceill(n);}
+using ::floor;inline float floor(float n){return ::floorf(n);}inline long double floor(long double n){return ::floorl(n);}
+using ::round;inline float round(float n){return ::roundf(n);}inline long double round(long double n){return ::roundl(n);}
+using ::sqrt;inline float sqrt(float n){return ::sqrtf(n);}inline long double sqrt(long double n){return ::sqrtl(n);}
+using ::fabs;inline float fabs(float n){return ::fabsf(n);}inline long double fabs(long double n){return ::fabsl(n);}
+using ::cos;inline float cos(float n){return ::cosf(n);}inline long double cos(long double n){return ::cosl(n);}
+using ::sin;inline float sin(float n){return ::sinf(n);}inline long double sin(long double n){return ::sinl(n);}
+using ::tan;inline float tan(float n){return ::tanf(n);}inline long double tan(long double n){return ::tanl(n);}
+using ::acos;inline float acos(float n){return ::acosf(n);}inline long double acos(long double n){return ::acosl(n);}
+using ::asin;inline float asin(float n){return ::asinf(n);}inline long double asin(long double n){return ::asinl(n);}
+using ::atan;inline float atan(float n){return ::atanf(n);}inline long double atan(long double n){return ::atanl(n);}
+using ::exp;inline float exp(float n){return ::expf(n);}inline long double exp(long double n){return ::expl(n);}
+using ::log;inline float log(float n){return ::logf(n);}inline long double log(long double n){return ::logl(n);}
+using ::trunc;inline float trunc(float n){return ::truncf(n);}inline long double trunc(long double n){return ::truncl(n);}
+using ::cbrt;inline float cbrt(float n){return ::cbrtf(n);}inline long double cbrt(long double n){return ::cbrtl(n);}
+using ::fmin;inline float fmin(float a,float b){return ::fminf(a,b);}
+using ::fmax;inline float fmax(float a,float b){return ::fmaxf(a,b);}
+using ::copysign;inline float copysign(float a,float b){return ::copysignf(a,b);}
+using ::hypot;inline float hypot(float a,float b){return ::hypotf(a,b);}
+using ::pow;inline float pow(float a,float b){return ::powf(a,b);}
+using ::atan2;inline float atan2(float a,float b){return ::atan2f(a,b);}
+inline float abs(float n){return __builtin_fabsf(n);}inline double abs(double n){return __builtin_fabs(n);}inline long double abs(long double n){return __builtin_fabsl(n);}
+}
+#endif

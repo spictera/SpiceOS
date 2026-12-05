@@ -1,0 +1,36 @@
+--- a/Source/JavaScriptCore/runtime/IndexingHeader.h
++++ b/Source/JavaScriptCore/runtime/IndexingHeader.h
+@@ -27,0 +28 @@
++#include <JavaScriptCore/EncodedValueDescriptor.h>
+@@ -44 +45 @@
+-    static constexpr unsigned maximumLength = 0x10000000;
++    static constexpr unsigned maximumLength = (UINT64_C(1) << 31) / sizeof(EncodedJSValue);
+@@ -120,0 +122,5 @@
++#if CPU(CHERI_PURECAP)
++        // Reserve a whole value slot without increasing the allocation's
++        // alignment requirement beyond that of an encoded value.
++        unsigned char valueSlot[sizeof(EncodedJSValue)];
++#endif
+@@ -134,0 +141,5 @@
++#if CPU(CHERI_PURECAP)
++static_assert(sizeof(IndexingHeader) == sizeof(EncodedJSValue));
++static_assert(alignof(IndexingHeader) == alignof(EncodedJSValue));
++#endif
++
+--- a/Source/JavaScriptCore/runtime/ButterflyInlines.h
++++ b/Source/JavaScriptCore/runtime/ButterflyInlines.h
+@@ -318,0 +319,12 @@
++#if CPU(CHERI_PURECAP)
++    if (hasDouble(indexingType)) {
++        auto* values = butterfly->contiguousDouble().data();
++        for (unsigned i = start; i < end; ++i)
++            values[i] = PNaN;
++        return;
++    }
++
++    auto* values = butterfly->contiguous().data();
++    for (unsigned i = start; i < end; ++i)
++        values[i].clear();
++#else
+@@ -351,0 +364 @@
++#endif

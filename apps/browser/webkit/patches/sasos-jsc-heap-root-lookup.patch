@@ -1,0 +1,98 @@
+--- a/Source/JavaScriptCore/heap/ConservativeRoots.cpp
++++ b/Source/JavaScriptCore/heap/ConservativeRoots.cpp
+@@ -37,6 +37,7 @@
+ #include "WasmCallee.h"
+ #include <wtf/OSAllocator.h>
+ #if OS(SASOS) && CPU(CHERI_PURECAP)
++#include <wtf/SasosHeapBlockLookup.h>
+ #include <wtf/SasosRootCandidates.h>
+ #endif
+ 
+@@ -116,8 +117,13 @@
+             PreciseAllocation** result = approximateBinarySearch<PreciseAllocation*>(
+                 m_heap.objectSpace().preciseAllocationsForThisCollectionBegin(),
+                 m_heap.objectSpace().preciseAllocationsForThisCollectionSize(),
++#if OS(SASOS) && CPU(CHERI_PURECAP)
++                __builtin_cheri_address_get(pointer),
++                [] (PreciseAllocation** ptr) { return __builtin_cheri_address_get((*ptr)->cell()); });
++#else
+                 PreciseAllocation::fromCell(pointer),
+                 [] (PreciseAllocation** ptr) -> PreciseAllocation* { return *ptr; });
++#endif
+             if (result) {
+                 auto attemptLarge = [&] (PreciseAllocation* allocation) {
+                     if (allocation->contains(pointer) && allocation->hasValidCell())
+@@ -133,6 +139,29 @@
+         }
+     }
+ 
++#if OS(SASOS) && CPU(CHERI_PURECAP)
++    size_t address = __builtin_cheri_address_get(pointer);
++    // The block registry owns the capabilities used to read heap metadata.
++    // The snapshot capability contributes only its address.
++    constexpr size_t previousOffset = sizeof(IndexingHeader) + 1;
++    if (address % MarkedBlock::blockSize < previousOffset && address >= previousOffset) {
++        size_t previousAddress = address - previousOffset;
++        auto* previous = WTF::sasosFindHeapBlock<MarkedBlock>(set, previousAddress);
++        auto* previousPointer = WTF::sasosAddressInHeapBlock(previous, previousAddress);
++        if (previousPointer && mayHaveIndexingHeader(previous->handle().cellKind())) {
++            auto* aligned = previous->handle().cellAlign(previousPointer);
++            previousPointer = WTF::sasosAddressInHeapBlock(previous, __builtin_cheri_address_get(aligned));
++            if (previousPointer && previous->handle().isLiveCell(markingVersion, newlyAllocatedVersion, isMarking, previousPointer))
++                markFoundGCPointer(previousPointer, previous->handle().cellKind());
++        }
++    }
++
++    auto* candidate = WTF::sasosFindHeapBlock<MarkedBlock>(set, address);
++    pointer = WTF::sasosAddressInHeapBlock(candidate, address);
++    if (!pointer)
++        return;
++    UNUSED_PARAM(jsGCFilter);
++#else
+     MarkedBlock* candidate = MarkedBlock::blockFor(pointer);
+     // It's possible for a butterfly pointer to point past the end of a butterfly. Check this now.
+     if (pointer <= std::bit_cast<char*>(candidate) + sizeof(IndexingHeader)) {
+@@ -155,6 +184,7 @@
+ 
+     if (!set.contains(candidate))
+         return;
++#endif
+ 
+     HeapCell::Kind cellKind = candidate->handle().cellKind();
+ 
+@@ -185,6 +215,11 @@
+ 
+     // We could point into the middle of an object.
+     char* alignedPointer = static_cast<char*>(candidate->handle().cellAlign(pointer));
++#if OS(SASOS) && CPU(CHERI_PURECAP)
++    alignedPointer = WTF::sasosAddressInHeapBlock(candidate, __builtin_cheri_address_get(alignedPointer));
++    if (!alignedPointer)
++        return;
++#endif
+     if (tryPointer(alignedPointer))
+         return;
+ 
+--- a/Source/JavaScriptCore/heap/MarkedBlock.h
++++ b/Source/JavaScriptCore/heap/MarkedBlock.h
+@@ -526,12 +526,21 @@
+ 
+ inline void* MarkedBlock::Handle::cellAlign(void* p)
+ {
++#if OS(SASOS) && CPU(CHERI_PURECAP)
++    size_t base = __builtin_cheri_address_get(block().atoms() + m_startAtom);
++    size_t bits = __builtin_cheri_address_get(p);
++#else
+     uintptr_t base = reinterpret_cast<uintptr_t>(block().atoms() + m_startAtom);
+     uintptr_t bits = reinterpret_cast<uintptr_t>(p);
++#endif
+     bits -= base;
+     bits -= bits % cellSize();
+     bits += base;
++#if OS(SASOS) && CPU(CHERI_PURECAP)
++    return __builtin_cheri_address_set(static_cast<void*>(&block()), bits);
++#else
+     return reinterpret_cast<void*>(bits);
++#endif
+ }
+ 
+ inline MarkedBlock* MarkedBlock::blockFor(const void* p)

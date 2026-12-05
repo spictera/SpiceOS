@@ -1,0 +1,10 @@
+#ifndef BROWSER_CXX_ALGORITHM
+#define BROWSER_CXX_ALGORITHM
+#include <utility>
+#include <cstddef>
+namespace std {
+template<class It,class Compare> void browser_sift(It first,size_t root,size_t count,Compare compare){while(root<count/2){size_t child=root*2+1;if(child+1<count&&compare(first[child],first[child+1]))child++;if(!compare(first[root],first[child]))return;swap(first[root],first[child]);root=child;}}
+template<class It,class Compare> void sort(It first,It last,Compare compare){size_t count=last-first;if(count<2)return;for(size_t i=count/2;i;i--)browser_sift(first,i-1,count,compare);for(size_t i=count-1;i;i--){swap(first[0],first[i]);browser_sift(first,0,i,compare);}}
+template<class It,class T,class Compare> It upper_bound(It first,It last,const T &value,Compare compare){auto count=last-first;while(count>0){auto step=count/2;It next=first+step;if(!compare(value,*next)){first=next+1;count-=step+1;}else count=step;}return first;}
+}
+#endif

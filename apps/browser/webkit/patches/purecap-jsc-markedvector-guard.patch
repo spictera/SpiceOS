@@ -1,0 +1,24 @@
+--- a/Source/JavaScriptCore/runtime/MarkedVector.h
++++ b/Source/JavaScriptCore/runtime/MarkedVector.h
+@@ -506,6 +506,9 @@
+     T m_inlineBuffer[inlineCapacity] { };
+ };
+ 
++// Purecap supplies a capability-preserving implementation in ArgList.h; the
++// upstream one stores values in word-sized MarkedVector storage.
++#if !CPU(CHERI_PURECAP)
+ template<size_t passedInlineCapacity>
+ class MarkedArgumentBufferWithSize : public MarkedVector<JSValue, passedInlineCapacity, RecordOverflow> {
+     WTF_MAKE_NONCOPYABLE(MarkedArgumentBufferWithSize);
+@@ -517,8 +520,10 @@
+     const EncodedJSValue* data() const { return Base::template data<EncodedJSValue>(); }
+     EncodedJSValue* data() { return Base::template data<EncodedJSValue>(); }
+ };
+-
++#endif // !CPU(CHERI_PURECAP)
++#if !CPU(CHERI_PURECAP)
+ using MarkedArgumentBuffer = MarkedArgumentBufferWithSize<8>;
++#endif
+ 
+ } // namespace JSC
+ 

@@ -1,0 +1,15 @@
+--- locid.h
++++ locid.h
+@@ -1177,7 +1177,12 @@
+      * Locale data that can be nested directly within the union Payload object.
+      */
+     struct Nest {
++#if defined(__CHERI_PURE_CAPABILITY__)
++        // Heap contains an aligned capability. Keep both payload variants the same size.
++        static constexpr size_t SIZE = 32 + sizeof(void*);
++#else
+         static constexpr size_t SIZE = 32;
++#endif
+ 
+         ELocaleType type = eNEST;
+         char language[4];

@@ -1,0 +1,88 @@
+--- a/Source/JavaScriptCore/interpreter/ProtoCallFrame.h
++++ b/Source/JavaScriptCore/interpreter/ProtoCallFrame.h
+@@ -26,8 +26,14 @@
+ #pragma once
+ 
++#include <wtf/Platform.h>
++
++#if CPU(CHERI_PURECAP)
++#include "Register.h"
++#include <JavaScriptCore/JSExportMacros.h>
++#else
+ #include <JavaScriptCore/CodeBlock.h>
+ #include <JavaScriptCore/Register.h>
++#endif
+ #include <wtf/ForbidHeapAllocation.h>
+-#include <wtf/Platform.h>
+ 
+ #if !CPU(CHERI_PURECAP)
+@@ -49,5 +55,5 @@
+ private:
+     CodeBlock* m_codeBlock { nullptr };
+-    JSObject* m_callee { nullptr };
++    JSValue m_callee;
+     int m_argumentCountIncludingThis { 1 };
+ public:
+@@ -76,6 +82,12 @@
+     inline void init(CodeBlock*, JSGlobalObject*, JSObject*, JSValue, JSCell* context, int, ArgumentPointer otherArgs = nullptr);
+ 
++#if CPU(CHERI_PURECAP)
++    CodeBlock* codeBlock() const { return m_codeBlock; }
++    void setCodeBlock(CodeBlock* codeBlock) { m_codeBlock = codeBlock; }
++    JSValue calleeValueForEntry() const { return m_callee; }
++#else
+     inline CodeBlock* codeBlock() const;
+     inline void setCodeBlock(CodeBlock*);
++#endif
+ 
+     inline JSObject* callee() const;
+--- a/Source/JavaScriptCore/interpreter/ProtoCallFrameInlines.h
++++ b/Source/JavaScriptCore/interpreter/ProtoCallFrameInlines.h
+@@ -27,5 +27,8 @@
+ 
+ #include <JavaScriptCore/ProtoCallFrame.h>
+-#if !CPU(CHERI_PURECAP)
++#if CPU(CHERI_PURECAP)
++#include <JavaScriptCore/CodeBlock.h>
++#include <JavaScriptCore/JSObject.h>
++#else
+ #include <JavaScriptCore/RegisterInlines.h>
+ #endif
+@@ -55,5 +58,5 @@
+ {
+ #if CPU(CHERI_PURECAP)
+-    return m_callee;
++    return m_callee ? static_cast<JSObject*>(m_callee.asCell()) : nullptr;
+ #else
+     return calleeValue.Register::object();
+@@ -64,5 +67,5 @@
+ {
+ #if CPU(CHERI_PURECAP)
+-    m_callee = callee;
++    m_callee = JSValue(static_cast<JSCell*>(callee));
+ #else
+     calleeValue = callee;
+@@ -70,21 +73,15 @@
+ }
+ 
++#if !CPU(CHERI_PURECAP)
+ inline CodeBlock* ProtoCallFrame::codeBlock() const
+ {
+-#if CPU(CHERI_PURECAP)
+-    return m_codeBlock;
+-#else
+     return codeBlockValue.Register::codeBlock();
+-#endif
+ }
+ 
+ inline void ProtoCallFrame::setCodeBlock(CodeBlock* codeBlock)
+ {
+-#if CPU(CHERI_PURECAP)
+-    m_codeBlock = codeBlock;
+-#else
+     codeBlockValue = codeBlock;
++}
+ #endif
+-}
+ 
+ } // namespace JSC

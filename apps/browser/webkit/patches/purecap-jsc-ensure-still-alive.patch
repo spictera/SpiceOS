@@ -1,0 +1,26 @@
+ensureStillAliveHere() bit-casts the JSValue record to uint64_t. On purecap
+the experimental JSValue is a 32-byte, 16-byte-aligned aggregate: there is no
+uint64_t representation to bit-cast through, so the overload fails to compile.
+Reference the whole record in an empty asm block instead, which keeps the
+observed side effect without interpreting the value's bytes.
+
+The eval TU for the offlineasm offset-table replay (tools/fold_replay.py)
+includes JSCJSValue.h, so this patch is required before that stage runs.
+
+--- a/Source/JavaScriptCore/runtime/JSCJSValue.h
++++ b/Source/JavaScriptCore/runtime/JSCJSValue.h
+@@ -961,9 +961,13 @@
+ // See section 7.2.9: https://tc39.github.io/ecma262/#sec-samevalue
+ inline bool sameValue(JSGlobalObject*, JSValue, JSValue);
+
+ ALWAYS_INLINE void ensureStillAliveHere(JSValue value)
+ {
+-    asm volatile ("" : : "g"(std::bit_cast<uint64_t>(value)) : "memory");
++    // The purecap value record is a 32-byte aggregate; it has no uint64_t
++    // bit-cast. Reference the whole record in an empty asm block instead so
++    // the compiler still treats it as an observed side effect.
++    asm volatile ("" : : "g"(value) : "memory");
+ }
+
+ // Use EnsureStillAliveScope when you have a data structure that includes GC pointers, and you need
+ // to remove it from the DOM and then use it in the same scope. For example, a 'once' event listener

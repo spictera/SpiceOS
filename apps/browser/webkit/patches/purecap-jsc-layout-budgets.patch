@@ -1,0 +1,213 @@
+--- a/Source/JavaScriptCore/runtime/StructureRareData.h
++++ b/Source/JavaScriptCore/runtime/StructureRareData.h
+@@ -186,0 +187,4 @@
++#if CPU(CHERI_PURECAP)
++// Aligned capabilities increase the size of the rare-data fields.
++static_assert(sizeof(StructureRareData) <= 176, "StructureRareData should remain small");
++#else
+@@ -187,0 +192 @@
++#endif
+--- a/Source/JavaScriptCore/bytecode/CallLinkInfoBase.h
++++ b/Source/JavaScriptCore/bytecode/CallLinkInfoBase.h
+@@ -53,0 +54,4 @@
++#if CPU(CHERI_PURECAP)
++// Three capability fields and the scalar metadata occupy four slots.
++static_assert(sizeof(CallSlot) <= 64, "This should be small enough to keep iteration of vector in polymorphic call fast");
++#else
+@@ -54,0 +59 @@
++#endif
+--- a/Source/JavaScriptCore/bytecode/UnlinkedFunctionExecutable.h
++++ b/Source/JavaScriptCore/bytecode/UnlinkedFunctionExecutable.h
+@@ -344,0 +345,4 @@
++#if CPU(CHERI_PURECAP)
++// Keep the existing 128-byte allocation target on purecap.
++static_assert(sizeof(UnlinkedFunctionExecutable) <= 128, "UnlinkedFunctionExecutable needs to be small");
++#else
+@@ -346,0 +351 @@
++#endif
+--- a/Source/JavaScriptCore/bytecode/CodeOrigin.h
++++ b/Source/JavaScriptCore/bytecode/CodeOrigin.h
+@@ -49 +49 @@
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+@@ -58 +58 @@
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+@@ -68 +68 @@
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+@@ -76 +76 @@
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+@@ -81 +81 @@
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+@@ -129 +129 @@
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+@@ -130,0 +131,2 @@
++#elif CPU(CHERI_PURECAP)
++        return !!m_bytecodeIndex && !m_bytecodeIndex.isHashTableDeletedValue();
+@@ -139 +141 @@
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+@@ -182 +184 @@
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+@@ -195 +197 @@
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+@@ -205 +207 @@
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+@@ -236 +238 @@
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+@@ -243 +245 @@
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+@@ -283 +285 @@
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+--- a/Source/JavaScriptCore/bytecode/CodeOrigin.cpp
++++ b/Source/JavaScriptCore/bytecode/CodeOrigin.cpp
+@@ -34,0 +35 @@
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+@@ -35,0 +37 @@
++#endif
+--- a/Source/JavaScriptCore/bytecode/CodeBlock.h
++++ b/Source/JavaScriptCore/bytecode/CodeBlock.h
+@@ -1022,0 +1023,4 @@
++#if CPU(CHERI_PURECAP)
++// Typed capabilities and their alignment increase the release layout.
++static_assert(sizeof(CodeBlock) <= 368, "Keep it small for memory saving");
++#else
+@@ -1023,0 +1028 @@
++#endif
+--- a/Source/JavaScriptCore/runtime/ProxyObject.h
++++ b/Source/JavaScriptCore/runtime/ProxyObject.h
+@@ -210 +210 @@
+-static_assert(roundUpToMultipleOf<sizeof(uint64_t)>(ProxyObject::offsetOfHandlerTrapsOffsetsCache() + ProxyObject::numberOfCachedHandlerTrapsOffsets) == sizeof(ProxyObject));
++static_assert(roundUpToMultipleOf<alignof(ProxyObject)>(ProxyObject::offsetOfHandlerTrapsOffsetsCache() + ProxyObject::numberOfCachedHandlerTrapsOffsets) == sizeof(ProxyObject));
+--- a/Source/WTF/wtf/MathExtras.h
++++ b/Source/WTF/wtf/MathExtras.h
+@@ -847,2 +847,9 @@
+-    static_assert(sizeof(T) == sizeof(uintptr_t), "sizeof(T) must be equal to sizeof(uintptr_t).");
+-    return static_cast<T>(mask(static_cast<uintptr_t>(x), ~(divisor - 1ul)));
++#if CPU(CHERI_PURECAP)
++    if constexpr (std::same_as<T, size_t>)
++        return x & ~(divisor - 1);
++    else
++#endif
++    {
++        static_assert(sizeof(T) == sizeof(uintptr_t), "sizeof(T) must be equal to sizeof(uintptr_t).");
++        return static_cast<T>(mask(static_cast<uintptr_t>(x), ~(divisor - 1ul)));
++    }
+--- a/Source/JavaScriptCore/bytecode/ValueRecovery.h
++++ b/Source/JavaScriptCore/bytecode/ValueRecovery.h
+@@ -41,0 +42 @@
++#if !CPU(CHERI_PURECAP)
+@@ -49,0 +51 @@
++#endif
+@@ -120,2 +122 @@
+-        UnionType u;
+-        u.gpr = gpr;
++        UnionType u { .gpr = gpr };
+@@ -134,2 +135 @@
+-        UnionType u;
+-        u.fpr = fpr;
++        UnionType u { .fpr = fpr };
+@@ -173,2 +173 @@
+-        UnionType u;
+-        u.virtualReg = virtualReg.offset();
++        UnionType u { .virtualReg = virtualReg.offset() };
+@@ -183,2 +182 @@
+-        UnionType u;
+-        u.constant = JSValue::encode(value);
++        UnionType u { .constant = JSValue::encode(value) };
+@@ -193,2 +191 @@
+-        UnionType u;
+-        u.nodeID = id.bits();
++        UnionType u { .nodeID = id.bits() };
+@@ -203,2 +200 @@
+-        UnionType u;
+-        u.nodeID = id.bits();
++        UnionType u { .nodeID = id.bits() };
+@@ -292 +288 @@
+-        return m_source.get().gpr;
++        return source().gpr;
+@@ -298 +294 @@
+-        return m_source.get().fpr;
++        return source().fpr;
+@@ -304 +300 @@
+-        return VirtualRegister(m_source.get().virtualReg);
++        return VirtualRegister(source().virtualReg);
+@@ -319,2 +315 @@
+-            UnionType u;
+-            u.virtualReg = m_source.get().virtualReg + offset;
++            UnionType u { .virtualReg = source().virtualReg + offset };
+@@ -333 +328 @@
+-        return JSValue::decode(m_source.get().constant);
++        return JSValue::decode(source().constant);
+@@ -339 +334 @@
+-        return DFG::MinifiedID::fromBits(m_source.get().nodeID);
++        return DFG::MinifiedID::fromBits(source().nodeID);
+@@ -377,0 +373,12 @@
++    UnionType source() const
++    {
++#if CPU(CHERI_PURECAP)
++        return m_source;
++#else
++        return m_source.get();
++#endif
++    }
++
++#if CPU(CHERI_PURECAP)
++    UnionType m_source { .virtualReg = 0 };
++#else
+@@ -378,0 +386 @@
++#endif
+@@ -379,0 +388,3 @@
++#if CPU(CHERI_PURECAP)
++static_assert(alignof(ValueRecovery) == alignof(EncodedJSValue));
++#else
+@@ -380,0 +392 @@
++#endif
+--- a/Source/JavaScriptCore/runtime/JSCJSValue.cpp
++++ b/Source/JavaScriptCore/runtime/JSCJSValue.cpp
+@@ -240,0 +241,3 @@
++#if CPU(CHERI_PURECAP)
++    dumpInContextAssumingStructure(out, context, isCell() ? asCell()->structure() : nullptr);
++#else
+@@ -242,0 +246 @@
++#endif
+@@ -249,0 +254 @@
++#if !CPU(CHERI_PURECAP)
+@@ -251,0 +257 @@
++#endif
+@@ -311,0 +318 @@
++#if !CPU(CHERI_PURECAP)
+@@ -313,0 +321 @@
++#endif
+--- a/Source/JavaScriptCore/bytecode/ValueRecovery.cpp
++++ b/Source/JavaScriptCore/bytecode/ValueRecovery.cpp
+@@ -28,0 +29,3 @@
++#if CPU(CHERI_PURECAP)
++#include <JavaScriptCore/CallFrame.h>
++#else
+@@ -30,0 +34 @@
++#endif
+@@ -35,0 +40,11 @@
++#if CPU(CHERI_PURECAP)
++    if (technique() == Constant)
++        return constant();
++
++    // The owned interpreter frame contains tagged JSValues. The other
++    // recovery techniques describe JIT registers or unboxed native slots.
++    RELEASE_ASSERT(technique() == DisplacedInJSStack && callFrame);
++    auto value = callFrame->readValueRegister(virtualRegister().offset());
++    RELEASE_ASSERT(value);
++    return *value;
++#else
+@@ -56,0 +72 @@
++#endif

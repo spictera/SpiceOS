@@ -1,0 +1,66 @@
+--- a/Source/JavaScriptCore/heap/StrongBlock.h
++++ b/Source/JavaScriptCore/heap/StrongBlock.h
+@@ -28,3 +28,4 @@
+ #include <JavaScriptCore/HandleTypes.h>
+-#include <JavaScriptCore/MarkedBlock.h>
++#include "HeapBlockSize.h"
++#include <JavaScriptCore/JSExportMacros.h>
+ #include <limits>
+@@ -50 +51 @@
+-    static constexpr size_t blockSize = MarkedBlock::blockSize;
++    static constexpr size_t blockSize = heapBlockSize;
+@@ -59,2 +60,6 @@
++#if CPU(CHERI_PURECAP)
++    struct alignas(sizeof(JSValue)) Header {
++#else
+     struct Header {
++#endif
+         uint16_t m_usedCount { 0 };
+@@ -158,3 +163,8 @@
+ {
++#if CPU(CHERI_PURECAP)
++    return static_cast<StrongBlock*>(const_cast<void*>(
++        __builtin_cheri_address_set(address, __builtin_cheri_address_get(address) & s_blockMask)));
++#else
+     return std::bit_cast<StrongBlock*>(std::bit_cast<uintptr_t>(address) & s_blockMask);
++#endif
+ }
+@@ -168,3 +178,8 @@
+ {
++#if CPU(CHERI_PURECAP)
++    return static_cast<HandleSlot>(const_cast<void*>(
++        __builtin_cheri_address_set(this, __builtin_cheri_address_get(this) + headerSize)));
++#else
+     return std::bit_cast<HandleSlot>(std::bit_cast<uintptr_t>(this) + headerSize);
++#endif
+ }
+@@ -194,2 +209,5 @@
+ {
++#if CPU(CHERI_PURECAP)
++    return JSValue::encodeStrongFreeListEntry(next);
++#else
+     uint64_t bits = static_cast<uint64_t>(std::bit_cast<uintptr_t>(next));
+@@ -197,2 +215,3 @@
+     return JSValue::decode(static_cast<EncodedJSValue>(bits | static_cast<uint64_t>(JSValue::NumberTag)));
++#endif
+ }
+@@ -201,4 +220,8 @@
+ {
++#if CPU(CHERI_PURECAP)
++    return value.decodeStrongFreeListEntry();
++#else
+     uint64_t bits = static_cast<uint64_t>(JSValue::encode(value)) & ~static_cast<uint64_t>(JSValue::NumberTag);
+     return std::bit_cast<HandleSlot>(static_cast<uintptr_t>(bits));
++#endif
+ }
+--- a/Source/JavaScriptCore/heap/MarkedBlock.h
++++ b/Source/JavaScriptCore/heap/MarkedBlock.h
+@@ -25,2 +25,3 @@
+ #include <JavaScriptCore/DestructionMode.h>
++#include "HeapBlockSize.h"
+ #include <JavaScriptCore/HeapCell.h>
+@@ -79,3 +80,3 @@
+     // Block size must be at least as large as the system page size.
+-    static constexpr size_t blockSize = std::max(16 * KB, CeilingOnPageSize);
++    static constexpr size_t blockSize = heapBlockSize;
+     static_assert(hasOneBitSet(blockSize)); // blockSize must be a power of two.

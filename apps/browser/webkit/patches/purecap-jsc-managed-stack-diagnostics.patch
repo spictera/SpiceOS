@@ -1,0 +1,70 @@
+--- a/Source/JavaScriptCore/interpreter/Interpreter.cpp
++++ b/Source/JavaScriptCore/interpreter/Interpreter.cpp
+@@ -826,4 +826,35 @@
+         return;
+ 
++#if CPU(CHERI_PURECAP)
++    UNUSED_PARAM(ownerOfCallLinkInfo);
++    UNUSED_PARAM(callLinkInfo);
++    bool foundCaller = !caller;
++    StackVisitor::visitFrom(callFrame, [&](const CallFrame& frame, size_t depth) {
++        if (results.size() >= maxStackSize)
++            return false;
++        if (depth < framesToSkip)
++            return true;
++        auto callee = frame.callee();
++        auto* cell = callee.isCell() ? callee.asCell() : nullptr;
++        if (!foundCaller) {
++            foundCaller = cell == caller;
++            return true;
++        }
++        if (!cell)
++            return true;
++        auto* codeBlock = frame.codeBlock();
++        auto* function = dynamicDowncast<JSFunction>(cell);
++        auto* executable = codeBlock ? codeBlock->ownerExecutable() : function ? function->executable() : nullptr;
++        if (executable && executable->implementationVisibility() != ImplementationVisibility::Public)
++            return true;
++        auto index = frame.bytecodeIndex();
++        if (codeBlock && index && index.offset() < codeBlock->instructionsSize()
++            && !codeBlock->unlinkedCodeBlock()->isBuiltinFunction())
++            results.append(StackFrame(vm, owner, cell, codeBlock, index));
++        else
++            results.append(StackFrame(vm, owner, cell));
++        return true;
++    });
++#else
+     size_t skippedFrames = 0;
+ 
+@@ -939,4 +970,5 @@
+         }
+     }
++#endif
+ }
+ 
+@@ -1025,4 +1057,19 @@
+     VM& vm = this->vm();
+     bool result = false;
++#if CPU(CHERI_PURECAP)
++    StackVisitor::visitFrom(vm.topCallFrame, [&](const CallFrame& frame, size_t) {
++        if (frame.isNativeCalleeFrame())
++            return false;
++        auto* codeBlock = frame.codeBlock();
++        auto index = frame.bytecodeIndex();
++        if (codeBlock && index && index.offset() < codeBlock->instructionsSize()) {
++            if (auto isUserCatchClause = isCatchingHandlerUserCatchClause(codeBlock->unlinkedCodeBlock(), index)) {
++                result = *isUserCatchClause;
++                return false;
++            }
++        }
++        return true;
++    });
++#else
+     StackVisitor::visit(vm.topCallFrame, vm, [&](StackVisitor& visitor) ALWAYS_INLINE_LAMBDA {
+         if (visitor->isNativeCalleeFrame())
+@@ -1042,4 +1089,5 @@
+         return visitor->callerIsEntryFrame() ? IterationStatus::Done : IterationStatus::Continue;
+     });
++#endif
+     return result;
+ }

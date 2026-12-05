@@ -1,0 +1,184 @@
+--- a/Source/WTF/wtf/FileSystem.cpp
++++ b/Source/WTF/wtf/FileSystem.cpp
+@@ -42,7 +42,9 @@
+ 
+ #if !OS(WINDOWS)
+ #include <fcntl.h>
++#if !OS(SASOS)
+ #include <sys/mman.h>
++#endif
+ #include <sys/param.h>
+ #include <sys/stat.h>
+ #include <unistd.h>
+@@ -326,6 +328,22 @@
+     return handle.map(mode);
+ }
+ 
++#if OS(SASOS)
++MappedFileData createMappedFileData(const String&, size_t, FileHandle*)
++{
++    return { };
++}
++
++void finalizeMappedFileData(MappedFileData& file, size_t)
++{
++    RELEASE_ASSERT(!file);
++}
++
++MappedFileData mapToFile(const String&, size_t, NOESCAPE const Function<void(const Function<bool(std::span<const uint8_t>)>&)>&, FileHandle*)
++{
++    return { };
++}
++#else
+ MappedFileData createMappedFileData(const String& path, size_t bytesSize, FileHandle* outputHandle)
+ {
+     constexpr bool failIfFileExists = true;
+@@ -403,6 +421,8 @@
+ 
+     return mappedFile;
+ }
++
++#endif
+ 
+ static Salt makeSalt()
+ {
+--- a/Source/WTF/wtf/MappedFileData.h
++++ b/Source/WTF/wtf/MappedFileData.h
+@@ -30,8 +30,10 @@
+ #include <wtf/Forward.h>
+ #include <wtf/Platform.h>
+ 
++#if HAVE(MMAP) || OS(SASOS)
++#include <wtf/MallocSpan.h>
++#endif
+ #if HAVE(MMAP)
+-#include <wtf/MallocSpan.h>
+ #include <wtf/MmapSpan.h>
+ #endif
+ 
+@@ -71,6 +73,12 @@
+     size_t size() const { return m_fileData.span().size(); }
+     std::span<const uint8_t> span() const LIFETIME_BOUND { return m_fileData.span(); }
+     std::span<uint8_t> mutableSpan() LIFETIME_BOUND { return m_fileData.mutableSpan(); }
++#elif OS(SASOS)
++    using Snapshot = MallocSpan<uint8_t, SystemMallocBase<uint8_t>>;
++    explicit MappedFileData(Snapshot&&);
++
++    size_t size() const { return m_fileData.span().size(); }
++    std::span<const uint8_t> span() const LIFETIME_BOUND { return m_fileData.span(); }
+ #elif OS(WINDOWS)
+     MappedFileData(std::span<uint8_t>, Win32Handle&&);
+     
+@@ -83,6 +91,8 @@
+ private:
+ #if HAVE(MMAP)
+     MmapSpan<uint8_t> m_fileData;
++#elif OS(SASOS)
++    Snapshot m_fileData;
+ #elif OS(WINDOWS)
+     std::span<uint8_t> m_fileData;
+     Win32Handle m_fileMapping;
+--- a/Source/WTF/wtf/posix/MappedFileDataPOSIX.cpp
++++ b/Source/WTF/wtf/posix/MappedFileDataPOSIX.cpp
+@@ -35,6 +35,13 @@
+ { }
+ 
+ MappedFileData::~MappedFileData() = default;
++#elif OS(SASOS)
++MappedFileData::MappedFileData(Snapshot&& fileData)
++    : m_fileData(WTF::move(fileData))
++    , m_isValid(true)
++{ }
++
++MappedFileData::~MappedFileData() = default;
+ #endif
+ 
+ } // namespace WTF::FileSystemImpl
+--- a/Source/WTF/wtf/posix/FileHandlePOSIX.cpp
++++ b/Source/WTF/wtf/posix/FileHandlePOSIX.cpp
+@@ -64,6 +64,17 @@
+     return { };
+ }
+ 
++#if OS(SASOS)
++bool FileHandle::truncate(int64_t)
++{
++    return false;
++}
++
++bool FileHandle::flush()
++{
++    return false;
++}
++#else
+ bool FileHandle::truncate(int64_t offset)
+ {
+     // ftruncate returns 0 to indicate the success.
+@@ -74,6 +85,7 @@
+ {
+     return m_handle && !fsync(*m_handle);
+ }
++#endif
+ 
+ std::optional<uint64_t> FileHandle::seek(int64_t offset, FileSeekOrigin origin)
+ {
+@@ -185,6 +197,44 @@
+ 
+     return MappedFileData { WTF::move(fileData) };
+ }
++#elif OS(SASOS)
++std::optional<MappedFileData> FileHandle::map(MappedFileMode mapMode, FileOpenMode openMode)
++{
++    // A private read-only snapshot has no shared visibility or writeback.
++    if (!m_handle || mapMode != MappedFileMode::Private || openMode != FileOpenMode::Read)
++        return { };
++
++    struct stat fileStat;
++    size_t length;
++    if (fstat(*m_handle, &fileStat) || !S_ISREG(fileStat.st_mode) ||
++        !WTF::convertSafely(fileStat.st_size, length))
++        return { };
++    if (!length)
++        return MappedFileData::emptyFile();
++
++    auto buffer = MappedFileData::Snapshot::tryMalloc(length);
++    if (!buffer)
++        return { };
++
++    auto position = seek(0, FileSeekOrigin::Current);
++    int64_t originalPosition;
++    if (!position || !WTF::convertSafely(*position, originalPosition) ||
++        !seek(0, FileSeekOrigin::Beginning))
++        return { };
++
++    auto remaining = buffer.mutableSpan();
++    while (!remaining.empty()) {
++        auto bytesRead = read(remaining);
++        if (!bytesRead || !*bytesRead || *bytesRead > remaining.size())
++            break;
++        remaining = remaining.subspan(*bytesRead);
++    }
++    auto restored = seek(originalPosition, FileSeekOrigin::Beginning);
++    if (!restored || !remaining.empty())
++        return { };
++
++    return MappedFileData { WTF::move(buffer) };
++}
+ #endif // HAVE(MMAP)
+ 
+ } // WTF::FileSystemImpl
+--- a/Source/WTF/wtf/PlatformHave.h
++++ b/Source/WTF/wtf/PlatformHave.h
+@@ -113,6 +113,12 @@
+ #define HAVE_TIMINGSAFE_BCMP 1
+ #endif
+ 
++#if OS(SASOS)
++// The target libc++ provides the header, but its filesystem implementation is disabled.
++#define HAVE_STD_FILESYSTEM 0
++#define HAVE_STD_EXPERIMENTAL_FILESYSTEM 0
++#endif
++
+ #if !defined(HAVE_STD_FILESYSTEM)
+ #if __has_include(<filesystem>)
+ #define HAVE_STD_FILESYSTEM 1

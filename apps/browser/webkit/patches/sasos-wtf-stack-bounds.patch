@@ -1,0 +1,34 @@
+--- a/Source/WTF/wtf/StackBounds.cpp
++++ b/Source/WTF/wtf/StackBounds.cpp
+@@ -21,7 +21,11 @@
+ #include "config.h"
+ #include <wtf/StackBounds.h>
+ 
+-#if OS(DARWIN)
++#if OS(SASOS)
++
++#include <wtf/SasosStackBounds.h>
++
++#elif OS(DARWIN)
+ 
+ #include <pthread.h>
+ 
+@@ -50,7 +54,17 @@
+ 
+ namespace WTF {
+ 
+-#if OS(DARWIN)
++#if OS(SASOS)
++
++StackBounds StackBounds::currentThreadStackBoundsInternal()
++{
++    void* origin;
++    void* bound;
++    RELEASE_ASSERT(sasosCurrentStackBounds(origin, bound));
++    return StackBounds { origin, bound };
++}
++
++#elif OS(DARWIN)
+ 
+ StackBounds StackBounds::newThreadStackBounds(PlatformThreadHandle thread)
+ {

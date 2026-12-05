@@ -1,0 +1,99 @@
+--- a/Source/JavaScriptCore/interpreter/Interpreter.cpp
++++ b/Source/JavaScriptCore/interpreter/Interpreter.cpp
+@@ -1748,5 +1748,7 @@
+     }
+ 
++#if !(CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT))
+     RefPtr<JSC::JITCode> jitCode;
++#endif
+     ProtoCallFrame protoCallFrame;
+     {
+@@ -1763,6 +1765,8 @@
+         {
+             AssertNoGC assertNoGC; // Ensure no GC happens. GC can replace CodeBlock in Executable.
++#if !(CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT))
+             if (isJSConstruct)
+                 jitCode = constructData.js.functionExecutable->generatedJITCodeForConstruct();
++#endif
+             protoCallFrame.init(newCodeBlock, globalObject, constructor, newTarget, nullptr, argsCount, args.data());
+         }
+@@ -1772,6 +1776,10 @@
+     // Execute the code.
+     if (isJSConstruct) {
++#if CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT)
++        result = JSValue::encode(LLInt::executePurecapJavaScript(vm, protoCallFrame));
++#else
+         ASSERT(jitCode == constructData.js.functionExecutable->generatedJITCodeForConstruct().ptr());
+         result = vmEntryToJavaScript(jitCode->addressForCall(), &vm, &protoCallFrame);
++#endif
+     } else
+         result = vmEntryToNative(constructData.native.function.taggedPtr(), &vm, &protoCallFrame);
+@@ -1833,4 +1841,9 @@
+ 
+     JSGlobalObject* globalObject = scope->realm();
++#if CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT)
++    if (vm.topCallFrame || vm.topEntryFrame)
++        return throwException(globalObject, throwScope, createError(globalObject, "Nested purecap eval is unavailable"_s));
++    VMEntryScope entryScope(vm, globalObject);
++#endif
+     if (!vm.isSafeToRecurseSoft()) [[unlikely]]
+         return throwStackOverflowError(globalObject, throwScope);
+@@ -1991,5 +2004,7 @@
+     callee->setScope(vm, nullptr);
+ #else
++#if !(CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT))
+     RefPtr<JSC::JITCode> jitCode;
++#endif
+     ProtoCallFrame protoCallFrame;
+     {
+@@ -2007,5 +2022,7 @@
+         {
+             AssertNoGC assertNoGC; // Ensure no GC happens. GC can replace CodeBlock in Executable.
++#if !(CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT))
+             jitCode = eval->generatedJITCode();
++#endif
+             protoCallFrame.init(codeBlock, globalObject, callee, thisValue, nullptr, 1);
+         }
+@@ -2014,9 +2031,15 @@
+     // Execute the code:
+     throwScope.release();
++#if !(CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT))
+     ASSERT(jitCode == eval->generatedJITCode().ptr());
++#endif
+     // eval code only uses scope at the beginning (op_enter).
+     // We can replace the current scope for the subsequent run.
+     callee->setScope(vm, scope);
++#if CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT)
++    EncodedJSValue result = JSValue::encode(LLInt::executePurecapJavaScript(vm, protoCallFrame));
++#else
+     EncodedJSValue result = vmEntryToJavaScript(jitCode->addressForCall(), &vm, &protoCallFrame);
++#endif
+     callee->setScope(vm, nullptr);
+ #endif
+@@ -2053,5 +2076,7 @@
+     const unsigned numberOfArguments = static_cast<unsigned>(AbstractModuleRecord::Argument::NumberOfArguments);
+     JSCallee* callee = JSCallee::create(vm, globalObject, scope);
++#if !(CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT))
+     RefPtr<JSC::JITCode> jitCode;
++#endif
+ 
+     ProtoCallFrame protoCallFrame;
+@@ -2078,5 +2103,7 @@
+         {
+             AssertNoGC assertNoGC; // Ensure no GC happens. GC can replace CodeBlock in Executable.
++#if !(CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT))
+             jitCode = executable->generatedJITCode();
++#endif
+ 
+             // The |this| of the module is always `undefined`.
+@@ -2091,6 +2118,10 @@
+     // Execute the code:
+     throwScope.release();
++#if CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT)
++    return LLInt::executePurecapJavaScript(vm, protoCallFrame);
++#else
+     ASSERT(jitCode == executable->generatedJITCode().ptr());
+     return JSValue::decode(vmEntryToJavaScript(jitCode->addressForCall(), &vm, &protoCallFrame));
++#endif
+ }
+ 

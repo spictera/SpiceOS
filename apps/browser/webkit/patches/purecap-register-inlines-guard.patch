@@ -1,0 +1,11 @@
+--- a/Source/JavaScriptCore/interpreter/RegisterInlines.h
++++ b/Source/JavaScriptCore/interpreter/RegisterInlines.h
+@@ -26,0 +27,5 @@
++#include <wtf/Platform.h>
++#if CPU(CHERI_PURECAP)
++#error "Purecap RegisterInlines interpreter consumers are not migrated"
++#else
++
+@@ -139,0 +145,2 @@
++
++#endif // CPU(CHERI_PURECAP)

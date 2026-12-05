@@ -1,0 +1,13 @@
+--- a/Source/JavaScriptCore/runtime/EncodedValueDescriptor.h
++++ b/Source/JavaScriptCore/runtime/EncodedValueDescriptor.h
+@@ -30,0 +31,7 @@
++#if CPU(CHERI_PURECAP)
++#if !defined(JSC_PURECAP_VALUE_EXPERIMENT)
++#error "Purecap JSC value representation is not implemented"
++#else
++#include "PurecapEncodedJSValue.h"
++#endif
++#else
+@@ -43,0 +51,2 @@
++
++#endif // CPU(CHERI_PURECAP)

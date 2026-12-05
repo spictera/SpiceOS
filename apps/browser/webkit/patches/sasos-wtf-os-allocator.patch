@@ -1,0 +1,101 @@
+--- a/Source/WTF/wtf/posix/OSAllocatorPOSIX.cpp
++++ b/Source/WTF/wtf/posix/OSAllocatorPOSIX.cpp
+@@ -26,6 +26,92 @@
+ #include "config.h"
+ #include <wtf/OSAllocator.h>
+ 
++#if OS(SASOS)
++
++#include <cstring>
++#include <malloc.h>
++#include <wtf/PageBlock.h>
++
++namespace WTF {
++
++void* OSAllocator::tryReserveUncommittedAligned(size_t bytes, size_t alignment, Usage, void* address, bool writable, bool executable, bool jitCageEnabled, unsigned guardPages)
++{
++    if (!bytes || alignment < pageSize() || !isPowerOfTwo(alignment))
++        return nullptr;
++    if (address || !writable || executable || jitCageEnabled || guardPages)
++        return nullptr;
++
++    // Exec eagerly backs the reservation. Keep the allocation capability intact
++    // so free can recover the newlib allocation header.
++    void* allocation = memalign(alignment, bytes);
++    if (allocation)
++        zeroFill(allocation, bytes);
++    return allocation;
++}
++
++void* OSAllocator::tryReserveUncommitted(size_t bytes, Usage usage, void* address, bool writable, bool executable, bool jitCageEnabled, unsigned guardPages)
++{
++    return tryReserveUncommittedAligned(bytes, pageSize(), usage, address, writable, executable, jitCageEnabled, guardPages);
++}
++
++void* OSAllocator::tryReserveAndCommit(size_t bytes, Usage usage, void* address, bool writable, bool executable, bool jitCageEnabled, unsigned guardPages)
++{
++    return tryReserveUncommitted(bytes, usage, address, writable, executable, jitCageEnabled, guardPages);
++}
++
++void* OSAllocator::reserveUncommitted(size_t bytes, Usage usage, void* address, bool writable, bool executable, bool jitCageEnabled, unsigned guardPages)
++{
++    void* allocation = tryReserveUncommitted(bytes, usage, address, writable, executable, jitCageEnabled, guardPages);
++    RELEASE_ASSERT(allocation);
++    return allocation;
++}
++
++void* OSAllocator::reserveAndCommit(size_t bytes, Usage usage, void* address, bool writable, bool executable, bool jitCageEnabled, unsigned guardPages)
++{
++    return reserveUncommitted(bytes, usage, address, writable, executable, jitCageEnabled, guardPages);
++}
++
++void OSAllocator::commit(void*, size_t, bool writable, bool executable)
++{
++    RELEASE_ASSERT(writable && !executable);
++}
++
++void OSAllocator::decommit(void* address, size_t bytes)
++{
++    zeroFill(address, bytes);
++}
++
++void OSAllocator::releaseDecommitted(void* address, size_t, unsigned guardPages)
++{
++    RELEASE_ASSERT(!guardPages);
++    free(address);
++}
++
++void OSAllocator::hintMemoryNotNeededSoon(void*, size_t)
++{
++}
++
++bool OSAllocator::tryProtect(void*, size_t bytes, bool, bool)
++{
++    // An empty range needs no protection change.
++    return !bytes;
++}
++
++void OSAllocator::protect(void* address, size_t bytes, bool readable, bool writable)
++{
++    RELEASE_ASSERT(tryProtect(address, bytes, readable, writable));
++}
++
++void OSAllocator::zeroFill(void* address, size_t bytes)
++{
++    if (bytes)
++        memset(address, 0, bytes);
++}
++
++} // namespace WTF
++
++#else
++
+ #include <errno.h>
+ #include <mutex>
+ #include <sys/mman.h>
+@@ -361,3 +447,5 @@
+ }
+ 
+ } // namespace WTF
++
++#endif // OS(SASOS)

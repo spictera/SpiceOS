@@ -1,0 +1,10 @@
+#ifndef BROWSER_CXX_FUNCTIONAL
+#define BROWSER_CXX_FUNCTIONAL
+#include <cstddef>
+#include <stdint.h>
+namespace std {
+template<class T> struct hash {size_t operator()(const T &value) const noexcept{return (size_t)value;}};
+template<class T> struct hash<T *> {size_t operator()(T *value) const noexcept{return (size_t)(uintptr_t)value;}};
+template<class T=void> struct less {bool operator()(const T &a,const T &b) const{return a<b;}};
+}
+#endif

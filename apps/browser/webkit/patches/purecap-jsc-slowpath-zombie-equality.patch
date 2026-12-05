@@ -1,0 +1,80 @@
+--- a/Source/JavaScriptCore/runtime/JSCJSValueInlines.h
++++ b/Source/JavaScriptCore/runtime/JSCJSValueInlines.h
+@@ -254,4 +254,13 @@
+ }
+ 
++#if CPU(CHERI_PURECAP)
++inline bool JSValue::equal(JSGlobalObject* globalObject, JSValue left, JSValue right)
++{
++    if (left.isInt32() && right.isInt32())
++        return left == right;
++    return equalSlowCaseInline(globalObject, left, right);
++}
++#endif
++
+ ALWAYS_INLINE bool JSValue::equalSlowCaseInline(JSGlobalObject* globalObject, JSValue v1, JSValue v2)
+ {
+--- a/Source/JavaScriptCore/bytecode/CodeBlock.h
++++ b/Source/JavaScriptCore/bytecode/CodeBlock.h
+@@ -1090,4 +1090,11 @@
+ 
+ #if CPU(CHERI_PURECAP)
++inline const JSInstruction* CallFrame::currentVPC() const
++{
++    auto* block = codeBlock();
++    auto index = bytecodeIndex();
++    return block && index && index.offset() < block->instructionsSize() ? block->instructionAt(index) : nullptr;
++}
++
+ inline void CallFrame::setCurrentVPC(const JSInstruction* instruction)
+ {
+--- a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
++++ b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
+@@ -77,4 +77,7 @@
+ #include "VMInlines.h"
+ #include "VMTrapsInlines.h"
++#if CPU(CHERI_PURECAP)
++#include "VMEntryScope.h"
++#endif
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/StringPrintStream.h>
+@@ -589,4 +592,18 @@
+ }
+ 
++static void convertSlowPathFrameToZombie(VM& vm, CallFrame& frame, CodeBlock* block)
++{
++#if CPU(CHERI_PURECAP)
++    auto* caller = CallFrame::firstNonNativeFrame(frame.callerFrame());
++    RELEASE_ASSERT(block);
++    auto* globalObject = vm.entryScope ? vm.entryScope->globalObject() : block->globalObject();
++    if (caller && caller->callee().isCell())
++        globalObject = caller->jsCallee()->realm();
++    RELEASE_ASSERT(frame.setZombieFrame(JSValue(globalObject->zombieFrameCallee()), block));
++#else
++    frame.convertToZombieFrame(vm, block);
++#endif
++}
++
+ LLINT_SLOW_PATH_DECL(replace)
+ {
+@@ -634,5 +648,5 @@
+         if (vm.hasPendingTerminationException()) {
+             throwScope.release();
+-            callFrame->convertToZombieFrame(vm, codeBlock);
++            convertSlowPathFrameToZombie(vm, *callFrame, codeBlock);
+             pc = returnToThrow(vm);
+             LLINT_RETURN_TWO(pc, callFrame);
+@@ -674,5 +688,5 @@
+     // Hence, if we get here, then we know a stack overflow is imminent. So, just
+     // throw the StackOverflowError unconditionally.
+-    callFrame->convertToZombieFrame(vm, codeBlock);
++    convertSlowPathFrameToZombie(vm, *callFrame, codeBlock);
+     ErrorHandlingScope errorScope(vm);
+     throwStackOverflowError(globalObject, throwScope);
+@@ -2678,5 +2692,5 @@
+     int slotsToAdd = arityCheckFor(vm, callFrame, codeBlock);
+     if (slotsToAdd < 0) [[unlikely]] {
+-        callFrame->convertToZombieFrame(vm, codeBlock);
++        convertSlowPathFrameToZombie(vm, *callFrame, codeBlock);
+         SlowPathFrameTracer tracer(vm, callFrame);
+         ErrorHandlingScope errorScope(vm);

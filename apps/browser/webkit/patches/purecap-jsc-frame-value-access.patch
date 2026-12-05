@@ -1,0 +1,281 @@
+--- a/Source/JavaScriptCore/interpreter/CallFrameInlines.h
++++ b/Source/JavaScriptCore/interpreter/CallFrameInlines.h
+@@ -36,0 +37 @@
++#if !CPU(CHERI_PURECAP)
+@@ -41,0 +43 @@
++#endif
+@@ -49,0 +52 @@
++#if !CPU(CHERI_PURECAP)
+@@ -54,0 +58 @@
++#endif
+@@ -61,0 +66 @@
++#if !CPU(CHERI_PURECAP)
+@@ -66,0 +72 @@
++#endif
+--- a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
++++ b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
+@@ -108,2 +108,46 @@
+-NODELETE static inline JSValue getNonConstantOperand(CallFrame* callFrame, VirtualRegister operand) { return callFrame->uncheckedR(operand).jsValue(); }
+-NODELETE static inline JSValue getOperand(CallFrame* callFrame, VirtualRegister operand) { return callFrame->r(operand).jsValue(); }
++NODELETE static inline JSValue getNonConstantOperand(CallFrame* callFrame, VirtualRegister operand)
++{
++#if CPU(CHERI_PURECAP)
++    auto value = callFrame->readValueRegister(operand.offset());
++    RELEASE_ASSERT(value);
++    return *value;
++#else
++    return callFrame->uncheckedR(operand).jsValue();
++#endif
++}
++
++NODELETE static inline void setNonConstantOperand(CallFrame* callFrame, VirtualRegister operand, JSValue value)
++{
++#if CPU(CHERI_PURECAP)
++    RELEASE_ASSERT(callFrame->writeValueRegister(operand.offset(), value));
++#else
++    callFrame->uncheckedR(operand) = value;
++#endif
++}
++NODELETE static inline JSValue getOperand(CallFrame* callFrame, VirtualRegister operand)
++{
++#if CPU(CHERI_PURECAP)
++    if (operand.isConstant())
++        return callFrame->codeBlock()->getConstant(operand);
++    return getNonConstantOperand(callFrame, operand);
++#else
++    return callFrame->r(operand).jsValue();
++#endif
++}
++
++#if CPU(CHERI_PURECAP)
++template<typename Slot>
++static bool materializeDescendingOperands(CallFrame* frame, VirtualRegister first, unsigned count, Vector<Slot, 8>& values)
++{
++    if (!values.tryGrow(count))
++        return false;
++    RELEASE_ASSERT(frame->copyDescendingValues(first.offset(), values.mutableSpan()));
++    return true;
++}
++
++template<typename Slot>
++static Slot* firstDescendingOperand(Vector<Slot, 8>& values)
++{
++    return values.isEmpty() ? nullptr : &values.last();
++}
++#endif
+@@ -158 +202 @@
+-        callFrame->uncheckedR(bytecode.m_dst) = __r_returnValue;          \
++        setNonConstantOperand(callFrame, bytecode.m_dst, __r_returnValue);          \
+@@ -165 +209 @@
+-        callFrame->uncheckedR(bytecode.m_dst) = __rp_returnValue;                         \
++        setNonConstantOperand(callFrame, bytecode.m_dst, __rp_returnValue);                         \
+@@ -693,0 +738,6 @@
++#if CPU(CHERI_PURECAP)
++    Vector<JSValue, 8> operands;
++    if (!materializeDescendingOperands(callFrame, bytecode.m_argv, bytecode.m_argc, operands))
++        LLINT_THROW(createOutOfMemoryError(globalObject));
++    LLINT_RETURN(constructArrayNegativeIndexed(globalObject, &metadata.m_arrayAllocationProfile, firstDescendingOperand(operands), bytecode.m_argc));
++#else
+@@ -694,0 +745 @@
++#endif
+@@ -718 +769 @@
+-    JSScope* currentScope = callFrame->uncheckedR(bytecode.m_scope).Register::scope();
++    JSScope* currentScope = uncheckedDowncast<JSScope>(getNonConstantOperand(callFrame, bytecode.m_scope).asCell());
+@@ -968 +1018,0 @@
+-    Register& nextRegister = callFrame->uncheckedR(bytecode.m_next);
+@@ -975 +1025 @@
+-    nextRegister = result;
++    setNonConstantOperand(callFrame, bytecode.m_next, result);
+@@ -988 +1037,0 @@
+-    Register& doneRegister = callFrame->uncheckedR(bytecode.m_done);
+@@ -995 +1044 @@
+-    doneRegister = result;
++    setNonConstantOperand(callFrame, bytecode.m_done, result);
+@@ -1007,4 +1056,3 @@
+-    Register& valueRegister = callFrame->uncheckedR(bytecode.m_value);
+-    JSValue iteratorReturn = valueRegister.jsValue();
+-
+-    if (callFrame->uncheckedR(bytecode.m_done).jsValue().toBoolean(globalObject))
++    JSValue iteratorReturn = getNonConstantOperand(callFrame, bytecode.m_value);
++
++    if (getNonConstantOperand(callFrame, bytecode.m_done).toBoolean(globalObject))
+@@ -1015 +1063 @@
+-    valueRegister = result;
++    setNonConstantOperand(callFrame, bytecode.m_value, result);
+@@ -1029 +1077 @@
+-    callFrame->uncheckedR(bytecode.m_hasInstanceOrPrototype) = result;
++    setNonConstantOperand(callFrame, bytecode.m_hasInstanceOrPrototype, result);
+@@ -1043 +1091 @@
+-    callFrame->uncheckedR(bytecode.m_hasInstanceOrPrototype) = result;
++    setNonConstantOperand(callFrame, bytecode.m_hasInstanceOrPrototype, result);
+@@ -1942 +1990 @@
+-    JSScope* scope = callFrame->uncheckedR(bytecode.m_scope).Register::scope();
++    JSScope* scope = uncheckedDowncast<JSScope>(getNonConstantOperand(callFrame, bytecode.m_scope).asCell());
+@@ -1951 +1999 @@
+-    JSScope* scope = callFrame->uncheckedR(bytecode.m_scope).Register::scope();
++    JSScope* scope = uncheckedDowncast<JSScope>(getNonConstantOperand(callFrame, bytecode.m_scope).asCell());
+@@ -1960 +2008 @@
+-    JSScope* scope = callFrame->uncheckedR(bytecode.m_scope).Register::scope();
++    JSScope* scope = uncheckedDowncast<JSScope>(getNonConstantOperand(callFrame, bytecode.m_scope).asCell());
+@@ -1969 +2017 @@
+-    JSScope* scope = callFrame->uncheckedR(bytecode.m_scope).Register::scope();
++    JSScope* scope = uncheckedDowncast<JSScope>(getNonConstantOperand(callFrame, bytecode.m_scope).asCell());
+@@ -1979 +2027 @@
+-    JSScope* scope = callFrame->uncheckedR(bytecode.m_scope).Register::scope();
++    JSScope* scope = uncheckedDowncast<JSScope>(getNonConstantOperand(callFrame, bytecode.m_scope).asCell());
+@@ -1990 +2038 @@
+-    JSScope* scope = callFrame->uncheckedR(bytecode.m_scope).Register::scope();
++    JSScope* scope = uncheckedDowncast<JSScope>(getNonConstantOperand(callFrame, bytecode.m_scope).asCell());
+@@ -2001 +2049 @@
+-    JSScope* scope = callFrame->uncheckedR(bytecode.m_scope).Register::scope();
++    JSScope* scope = uncheckedDowncast<JSScope>(getNonConstantOperand(callFrame, bytecode.m_scope).asCell());
+@@ -2012 +2060 @@
+-    JSScope* scope = callFrame->uncheckedR(bytecode.m_scope).Register::scope();
++    JSScope* scope = uncheckedDowncast<JSScope>(getNonConstantOperand(callFrame, bytecode.m_scope).asCell());
+@@ -2034 +2081,0 @@
+-    Register& nextRegister = callFrame->uncheckedR(bytecode.m_next);
+@@ -2041 +2088 @@
+-    nextRegister = result;
++    setNonConstantOperand(callFrame, bytecode.m_next, result);
+@@ -2225,0 +2273,8 @@
++#if CPU(CHERI_PURECAP)
++    Vector<JSValue, 8> operands;
++    if (!materializeDescendingOperands(callFrame, bytecode.m_argv, bytecode.m_argc, operands)) {
++        throwOutOfMemoryError(globalObject, throwScope);
++        LLINT_CALL_END_IMPL(nullptr, callToThrow(vm).code().taggedPtr(), ExceptionHandlerPtrTag);
++    }
++    JSValue* values = firstDescendingOperand(operands);
++#else
+@@ -2226,0 +2282 @@
++#endif
+@@ -2262,0 +2319,8 @@
++#if CPU(CHERI_PURECAP)
++        Vector<JSValue, 8> operands;
++        if (!materializeDescendingOperands(callFrame, bytecode.m_argv, bytecode.m_argc, operands)) {
++            throwOutOfMemoryError(globalObject, throwScope);
++            LLINT_CALL_END_IMPL(nullptr, callToThrow(vm).code().taggedPtr(), ExceptionHandlerPtrTag);
++        }
++        JSValue* values = firstDescendingOperand(operands);
++#else
+@@ -2263,0 +2328 @@
++#endif
+@@ -2269 +2334 @@
+-    calleeFrame->uncheckedR(VirtualRegister(CallFrameSlot::callee)) = calleeAsValue;
++    setNonConstantOperand(calleeFrame, VirtualRegister(CallFrameSlot::callee), calleeAsValue);
+@@ -2313 +2378 @@
+-    calleeFrame->uncheckedR(VirtualRegister(CallFrameSlot::callee)) = calleeAsValue;
++    setNonConstantOperand(calleeFrame, VirtualRegister(CallFrameSlot::callee), calleeAsValue);
+@@ -2349,0 +2415,6 @@
++#if CPU(CHERI_PURECAP)
++    Vector<Register, 8> operands;
++    if (!materializeDescendingOperands(callFrame, bytecode.m_src, bytecode.m_count, operands))
++        LLINT_THROW(createOutOfMemoryError(globalObject));
++    LLINT_RETURN(jsStringFromRegisterArray(globalObject, firstDescendingOperand(operands), bytecode.m_count));
++#else
+@@ -2350,0 +2422 @@
++#endif
+@@ -2497 +2569 @@
+-    JSScope* scope = callFrame->uncheckedR(bytecode.m_scope).Register::scope();
++    JSScope* scope = uncheckedDowncast<JSScope>(getNonConstantOperand(callFrame, bytecode.m_scope).asCell());
+@@ -2511 +2583 @@
+-    JSScope* scope = callFrame->uncheckedR(bytecode.m_scope).Register::scope();
++    JSScope* scope = uncheckedDowncast<JSScope>(getNonConstantOperand(callFrame, bytecode.m_scope).asCell());
+@@ -2531 +2603 @@
+-        profile.m_buckets[0] = JSValue::encode(callFrame->uncheckedR(profile.m_operand).jsValue());
++        profile.m_buckets[0] = JSValue::encode(getNonConstantOperand(callFrame, profile.m_operand));
+@@ -2601 +2673 @@
+-        loadVarargs(globalObject, buffer, callFrame->r(bytecode.m_arguments).jsValue(), firstVarArg, argumentCountIncludingThis - 1);
++        loadVarargs(globalObject, buffer, getOperand(callFrame, bytecode.m_arguments), firstVarArg, argumentCountIncludingThis - 1);
+@@ -2617 +2689 @@
+-    callFrame->uncheckedR(bytecode.m_dst) = result;
++    setNonConstantOperand(callFrame, bytecode.m_dst, result);
+@@ -2623,0 +2696,8 @@
++#if CPU(CHERI_PURECAP)
++    Vector<JSValue, 8> operands;
++    if (!materializeDescendingOperands(callFrame, bytecode.m_argv, bytecode.m_argc, operands)) {
++        throwOutOfMemoryError(globalObject, scope);
++        return;
++    }
++    JSValue* values = firstDescendingOperand(operands);
++#else
+@@ -2624,0 +2705 @@
++#endif
+@@ -2657 +2738 @@
+-    callFrame->uncheckedR(bytecode.m_dst) = result;
++    setNonConstantOperand(callFrame, bytecode.m_dst, result);
+@@ -2663 +2744 @@
+-    JSValue iterator = callFrame->uncheckedR(bytecode.m_iterator).jsValue();
++    JSValue iterator = getNonConstantOperand(callFrame, bytecode.m_iterator);
+@@ -2671 +2752 @@
+-    callFrame->uncheckedR(bytecode.m_next) = next;
++    setNonConstantOperand(callFrame, bytecode.m_next, next);
+@@ -2677 +2758 @@
+-    JSValue iterator = callFrame->uncheckedR(bytecode.m_iterator).jsValue();
++    JSValue iterator = getNonConstantOperand(callFrame, bytecode.m_iterator);
+@@ -2685 +2766 @@
+-    callFrame->uncheckedR(bytecode.m_next) = next;
++    setNonConstantOperand(callFrame, bytecode.m_next, next);
+@@ -2694 +2775 @@
+-    auto next = callFrame->uncheckedR(bytecode.m_next).jsValue();    
++    auto next = getNonConstantOperand(callFrame, bytecode.m_next);
+@@ -2702 +2782,0 @@
+-    auto& doneRegister = callFrame->uncheckedR(bytecode.m_done);
+@@ -2704 +2784 @@
+-        doneRegister = iteratorResultObject.get(globalObject, vm.propertyNames->done);
++        setNonConstantOperand(callFrame, bytecode.m_done, iteratorResultObject.get(globalObject, vm.propertyNames->done));
+@@ -2709,3 +2789,2 @@
+-    auto& valueRegister = callFrame->uncheckedR(bytecode.m_value);
+-    if (doneRegister.jsValue().toBoolean(globalObject))
+-        valueRegister = jsUndefined();
++    if (getNonConstantOperand(callFrame, bytecode.m_done).toBoolean(globalObject))
++        setNonConstantOperand(callFrame, bytecode.m_value, jsUndefined());
+@@ -2713 +2792 @@
+-        valueRegister = iteratorResultObject.get(globalObject, vm.propertyNames->value);
++        setNonConstantOperand(callFrame, bytecode.m_value, iteratorResultObject.get(globalObject, vm.propertyNames->value));
+@@ -2724 +2802,0 @@
+-    auto& dst = callFrame->uncheckedR(bytecode.m_dst);
+@@ -2729 +2807 @@
+-            dst = jsBoolean(constructor.getObject()->hasInstance(globalObject, value, hasInstanceOrPrototype));
++            setNonConstantOperand(callFrame, bytecode.m_dst, jsBoolean(constructor.getObject()->hasInstance(globalObject, value, hasInstanceOrPrototype)));
+@@ -2734 +2812 @@
+-            dst = jsBoolean(false);
++            setNonConstantOperand(callFrame, bytecode.m_dst, jsBoolean(false));
+@@ -2743 +2821 @@
+-    dst = jsBoolean(result);
++    setNonConstantOperand(callFrame, bytecode.m_dst, jsBoolean(result));
+@@ -2805 +2883 @@
+-        callFrame->uncheckedR(pc->as<OpCallVarargs>().m_dst) = JSValue::decode(result);
++        setNonConstantOperand(callFrame, pc->as<OpCallVarargs>().m_dst, JSValue::decode(result));
+@@ -2809 +2887 @@
+-        callFrame->uncheckedR(pc->as<OpCallVarargsWithSpread>().m_dst) = JSValue::decode(result);
++        setNonConstantOperand(callFrame, pc->as<OpCallVarargsWithSpread>().m_dst, JSValue::decode(result));
+@@ -2813 +2891 @@
+-        callFrame->uncheckedR(pc->as<OpConstructVarargs>().m_dst) = JSValue::decode(result);
++        setNonConstantOperand(callFrame, pc->as<OpConstructVarargs>().m_dst, JSValue::decode(result));
+@@ -2817 +2895 @@
+-        callFrame->uncheckedR(pc->as<OpSuperConstructVarargs>().m_dst) = JSValue::decode(result);
++        setNonConstantOperand(callFrame, pc->as<OpSuperConstructVarargs>().m_dst, JSValue::decode(result));
+@@ -2824 +2902 @@
+-        callFrame->uncheckedR(destinationFor(pc->as<OpIteratorOpen>(), bytecodeIndex.checkpoint()).virtualRegister()) = JSValue::decode(result);
++        setNonConstantOperand(callFrame, destinationFor(pc->as<OpIteratorOpen>(), bytecodeIndex.checkpoint()).virtualRegister(), JSValue::decode(result));
+@@ -2829 +2907 @@
+-        callFrame->uncheckedR(destinationFor(pc->as<OpAsyncIteratorOpen>(), bytecodeIndex.checkpoint()).virtualRegister()) = JSValue::decode(result);
++        setNonConstantOperand(callFrame, destinationFor(pc->as<OpAsyncIteratorOpen>(), bytecodeIndex.checkpoint()).virtualRegister(), JSValue::decode(result));
+@@ -2833 +2911 @@
+-        callFrame->uncheckedR(destinationFor(pc->as<OpIteratorNext>(), bytecodeIndex.checkpoint()).virtualRegister()) = JSValue::decode(result);
++        setNonConstantOperand(callFrame, destinationFor(pc->as<OpIteratorNext>(), bytecodeIndex.checkpoint()).virtualRegister(), JSValue::decode(result));
+@@ -2840,4 +2918,2 @@
+-            auto& doneRegister = callFrame->uncheckedR(bytecode.m_done);
+-            auto& valueRegister = callFrame->uncheckedR(bytecode.m_value);
+-            if (doneRegister.jsValue().toBoolean(globalObject))
+-                valueRegister = jsUndefined();
++            if (getNonConstantOperand(callFrame, bytecode.m_done).toBoolean(globalObject))
++                setNonConstantOperand(callFrame, bytecode.m_value, jsUndefined());
+@@ -2846 +2922 @@
+-                valueRegister = iteratorResultObject.get(globalObject, vm.propertyNames->value);
++                setNonConstantOperand(callFrame, bytecode.m_value, iteratorResultObject.get(globalObject, vm.propertyNames->value));
+@@ -2864 +2939,0 @@
+-            auto& dst = callFrame->uncheckedR(bytecode.m_dst);
+@@ -2869 +2944 @@
+-            dst = jsBoolean(result);
++            setNonConstantOperand(callFrame, bytecode.m_dst, jsBoolean(result));

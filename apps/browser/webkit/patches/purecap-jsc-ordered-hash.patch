@@ -1,0 +1,53 @@
+--- a/Source/JavaScriptCore/runtime/HashMapHelper.h
++++ b/Source/JavaScriptCore/runtime/HashMapHelper.h
+@@ -33,4 +33,7 @@
+ #include <JavaScriptCore/JSString.h>
+ #include <JavaScriptCore/VMTrapsInlines.h>
++#if CPU(CHERI_PURECAP)
++#include <JavaScriptCore/JSCJSValueInlines.h>
++#endif
+ #include <wtf/Int128.h>
+ #include <wtf/MathExtras.h>
+@@ -49,4 +49,5 @@
+ // Note that normalization is inlined in DFG's NormalizeMapKey.
+ // Keep in sync with the implementation of DFG and FTL normalization.
++#if !CPU(CHERI_PURECAP)
+ ALWAYS_INLINE JSValue normalizeMapKey(JSValue key)
+ {
+@@ -70,4 +71,6 @@
+     return key;
+ }
++
++#endif
+ 
+ ALWAYS_INLINE uint32_t rapidHashMix64(uint64_t key)
+@@ -99,5 +102,9 @@
+         return jsMapHash(value.asHeapBigInt());
+ 
++#if CPU(CHERI_PURECAP)
++    return EncodedJSValueHash::hash(JSValue::encode(value));
++#else
+     return rapidHashMix64(JSValue::encode(value));
++#endif
+ }
+ 
+@@ -128,6 +135,10 @@
+         return key.asHeapBigInt()->concurrentHash();
+ 
++#if CPU(CHERI_PURECAP)
++    return EncodedJSValueHash::hash(JSValue::encode(key));
++#else
+     uint64_t rawValue = JSValue::encode(key);
+     return rapidHashMix64(rawValue);
++#endif
+ }
+ 
+--- a/Source/JavaScriptCore/runtime/JSOrderedHashTableHelper.h
++++ b/Source/JavaScriptCore/runtime/JSOrderedHashTableHelper.h
+@@ -157,5 +157,5 @@
+     ALWAYS_INLINE static constexpr TableIndex iterationEntryIndex() { return capacityIndex() + 1; }
+ 
+-    ALWAYS_INLINE static constexpr size_t offsetInStorageForIndex(TableIndex index) { return JSCellButterfly::offsetOfData() + index * sizeof(uint64_t); }
++    ALWAYS_INLINE static constexpr size_t offsetInStorageForIndex(TableIndex index) { return JSCellButterfly::offsetOfData() + index * sizeof(EncodedJSValue); }
+     ALWAYS_INLINE static constexpr size_t offsetOfAliveEntryCount() { return offsetInStorageForIndex(aliveEntryCountIndex()); }
+ 

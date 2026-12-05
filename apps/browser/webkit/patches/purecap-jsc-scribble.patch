@@ -1,0 +1,35 @@
+--- a/Source/JavaScriptCore/runtime/Scribble.h
++++ b/Source/JavaScriptCore/runtime/Scribble.h
+@@ -30,0 +31,1 @@
++#include <cstring>
+@@ -44,0 +46,3 @@
++#if CPU(CHERI_PURECAP)
++    return JSValue::encode(value).kind() == EncodedJSValue::Kind::Scribbled;
++#else
+@@ -45,0 +50,1 @@
++#endif
+@@ -49,0 +55,22 @@
++#if CPU(CHERI_PURECAP)
++    auto* bytes = static_cast<unsigned char*>(base);
++    constexpr size_t alignment = alignof(EncodedJSValue);
++    size_t leading = (-__builtin_cheri_address_get(base)) & (alignment - 1);
++    if (leading > size)
++        leading = size;
++    if (leading) {
++        std::memset(bytes, 0xbd, leading);
++        bytes += leading;
++        size -= leading;
++    }
++
++    auto* slots = reinterpret_cast<EncodedJSValue*>(bytes);
++    size_t count = size / sizeof(EncodedJSValue);
++    for (size_t i = 0; i < count; ++i)
++        slots[i] = EncodedJSValue::scribbled();
++
++    // A cell can be smaller than a value slot. Poison any trailing bytes
++    // without constructing a value that would overrun the allocation.
++    if (size_t tail = size % sizeof(EncodedJSValue))
++        std::memset(bytes + count * sizeof(EncodedJSValue), 0xbd, tail);
++#else
+@@ -53,0 +81,1 @@
++#endif

@@ -1,0 +1,132 @@
+--- a/Source/WTF/wtf/Int128.h
++++ b/Source/WTF/wtf/Int128.h
+@@ -36,10 +36,13 @@
+ #include <cmath>
+ #include <compare>
+ #include <cstdint>
+-#include <iosfwd>
+ #include <limits>
+ #include <wtf/ExportMacros.h>
+ #include <wtf/Platform.h>
++
++#if !OS(SASOS)
++#include <iosfwd>
++#endif
+ 
+ #if COMPILER(MSVC)
+ // In very old versions of MSVC and when the /Zc:wchar_t flag is off, wchar_t is
+@@ -200,7 +203,9 @@
+ };
+ 
+ // allow UInt128Impl to be logged
++#if !OS(SASOS)
+ WTF_EXPORT_PRIVATE std::ostream& operator<<(std::ostream& os, UInt128Impl v);
++#endif
+ 
+ // TODO(strel) add operator>>(std::istream&, UInt128Impl)
+ 
+@@ -392,7 +397,9 @@
+   int64_t hi_;
+ };
+ 
++#if !OS(SASOS)
+ WTF_EXPORT_PRIVATE std::ostream& operator<<(std::ostream& os, Int128Impl v);
++#endif
+ 
+ // TODO(absl-team) add operator>>(std::istream&, Int128Impl)
+ 
+--- a/Source/WTF/wtf/Int128.cpp
++++ b/Source/WTF/wtf/Int128.cpp
+@@ -17,10 +17,12 @@
+ 
+ #include <stddef.h>
+ #include <cassert>
++#if !OS(SASOS)
+ #include <iomanip>
+ #include <ostream>  // NOLINT(readability/streams)
+ #include <sstream>
+ #include <string>
++#endif
+ #include <type_traits>
+ #include <wtf/MathExtras.h>
+ #include <wtf/PrintStream.h>
+@@ -127,6 +129,7 @@
+   return remainder;
+ }
+ 
++#if !OS(SASOS)
+ namespace {
+ 
+ static std::string UInt128ToFormattedString(UInt128Impl v, std::ios_base::fmtflags flags) {
+@@ -197,6 +200,8 @@
+   return os << rep;
+ }
+ 
++#endif
++
+ namespace {
+ 
+ NODELETE static UInt128Impl UnsignedAbsoluteValue(Int128Impl v) {
+@@ -255,6 +260,7 @@
+                     UInt128Low64(remainder));
+ }
+ 
++#if !OS(SASOS)
+ std::ostream& operator<<(std::ostream& os, Int128Impl v) {
+   std::ios_base::fmtflags flags = os.flags();
+   std::string rep;
+@@ -299,6 +305,8 @@
+ 
+   return os << rep;
+ }
++
++#endif
+ 
+ void printInternal(PrintStream& out, UInt128 value)
+ {
+--- a/Source/WTF/wtf/PrintStream.cpp
++++ b/Source/WTF/wtf/PrintStream.cpp
+@@ -288,11 +288,11 @@
+ 
+     out.printf("\n");
+     if (span.data() == nullptr) [[unlikely]] {
+-        out.printf("%08" PRIxPTR ": (not dumping %zu bytes)", reinterpret_cast<uintptr_t>(span.data()), span.size());
++        out.printf("%08" PRIx64 ": (not dumping %zu bytes)", static_cast<uint64_t>(reinterpret_cast<uintptr_t>(span.data())), span.size());
+         return;
+     }
+     if (span.empty()) [[unlikely]] {
+-        out.printf("%08" PRIxPTR ": (span is empty)", reinterpret_cast<uintptr_t>(span.data()));
++        out.printf("%08" PRIx64 ": (span is empty)", static_cast<uint64_t>(reinterpret_cast<uintptr_t>(span.data())));
+         return;
+     }
+ 
+@@ -304,7 +304,7 @@
+         }
+ 
+         // Print address
+-        out.printf("%08" PRIxPTR ": ", reinterpret_cast<uintptr_t>(span.data() + i));
++        out.printf("%08" PRIx64 ": ", static_cast<uint64_t>(reinterpret_cast<uintptr_t>(span.data() + i)));
+ 
+         // Print hex bytes
+         for (size_t byteIndex = 0; byteIndex < 16; ++byteIndex) {
+--- a/Source/WTF/wtf/HexNumber.h
++++ b/Source/WTF/wtf/HexNumber.h
+@@ -66,6 +66,18 @@
+     return buffer;
+ }
+ 
++#if CPU(CHERI_PURECAP)
++inline HexNumberBuffer hex(uintptr_t address, unsigned minimumDigits = 0, HexConversionMode mode = Uppercase)
++{
++    return hex(static_cast<uint64_t>(address), minimumDigits, mode);
++}
++
++inline HexNumberBuffer hex(intptr_t address, unsigned minimumDigits = 0, HexConversionMode mode = Uppercase)
++{
++    return hex(static_cast<uint64_t>(address), minimumDigits, mode);
++}
++#endif
++
+ template<typename NumberType> HexNumberBuffer hex(NumberType number, HexConversionMode mode)
+ {
+     return hex(number, 0, mode);

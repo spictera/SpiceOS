@@ -1,0 +1,85 @@
+--- a/Source/JavaScriptCore/API/APICast.h
++++ b/Source/JavaScriptCore/API/APICast.h
+@@ -74,7 +74,7 @@
+ inline JSC::JSValue toJS(JSC::JSGlobalObject* globalObject, JSValueRef v)
+ {
+     ASSERT_UNUSED(globalObject, globalObject);
+-#if !CPU(ADDRESS64)
++#if !CPU(ADDRESS64) || CPU(CHERI_PURECAP)
+     JSC::JSCell* jsCell = reinterpret_cast<JSC::JSCell*>(const_cast<OpaqueJSValue*>(v));
+     if (!jsCell)
+         return JSC::jsNull();
+@@ -95,7 +95,7 @@
+     return result;
+ }
+ 
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+ inline JSC::JSValue toJS(JSValueRef value)
+ {
+     return JSC::Integrity::audit(std::bit_cast<JSC::JSValue>(value));
+@@ -111,7 +111,7 @@
+ inline JSC::JSValue toJSForGC(JSC::JSGlobalObject* globalObject, JSValueRef v)
+ {
+     ASSERT_UNUSED(globalObject, globalObject);
+-#if !CPU(ADDRESS64)
++#if !CPU(ADDRESS64) || CPU(CHERI_PURECAP)
+     JSC::JSCell* jsCell = reinterpret_cast<JSC::JSCell*>(const_cast<OpaqueJSValue*>(v));
+     if (!jsCell)
+         return JSC::JSValue();
+@@ -159,7 +159,7 @@
+ inline JSValueRef toRef(JSC::VM& vm, JSC::JSValue v)
+ {
+     ASSERT(vm.currentThreadIsHoldingAPILock());
+-#if !CPU(ADDRESS64)
++#if !CPU(ADDRESS64) || CPU(CHERI_PURECAP)
+     if (!v)
+         return 0;
+     if (!v.isCell())
+@@ -176,7 +176,7 @@
+     return toRef(getVM(globalObject), v);
+ }
+ 
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+ inline JSValueRef toRefWithoutGlobalObject(JSC::JSValue v)
+ {
+     return std::bit_cast<JSValueRef>(JSC::Integrity::audit(v));
+--- a/Source/JavaScriptCore/API/JSValueRef.cpp
++++ b/Source/JavaScriptCore/API/JSValueRef.cpp
+@@ -317,7 +317,7 @@
+         ASSERT_NOT_REACHED();
+         return nullptr;
+     }
+-#if !CPU(ADDRESS64)
++#if !CPU(ADDRESS64) || CPU(CHERI_PURECAP)
+     JSGlobalObject* globalObject = toJS(ctx);
+     JSLockHolder locker(globalObject);
+     return toRef(globalObject, jsUndefined());
+@@ -332,7 +332,7 @@
+         ASSERT_NOT_REACHED();
+         return nullptr;
+     }
+-#if !CPU(ADDRESS64)
++#if !CPU(ADDRESS64) || CPU(CHERI_PURECAP)
+     JSGlobalObject* globalObject = toJS(ctx);
+     JSLockHolder locker(globalObject);
+     return toRef(globalObject, jsNull());
+@@ -347,7 +347,7 @@
+         ASSERT_NOT_REACHED();
+         return nullptr;
+     }
+-#if !CPU(ADDRESS64)
++#if !CPU(ADDRESS64) || CPU(CHERI_PURECAP)
+     JSGlobalObject* globalObject = toJS(ctx);
+     JSLockHolder locker(globalObject);
+     return toRef(globalObject, jsBoolean(value));
+@@ -362,7 +362,7 @@
+         ASSERT_NOT_REACHED();
+         return nullptr;
+     }
+-#if !CPU(ADDRESS64)
++#if !CPU(ADDRESS64) || CPU(CHERI_PURECAP)
+     JSGlobalObject* globalObject = toJS(ctx);
+     JSLockHolder locker(globalObject);
+     return toRef(globalObject, jsNumber(purifyNaN(value)));

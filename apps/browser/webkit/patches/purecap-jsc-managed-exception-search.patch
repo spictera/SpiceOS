@@ -1,0 +1,84 @@
+--- a/Source/JavaScriptCore/interpreter/Interpreter.cpp
++++ b/Source/JavaScriptCore/interpreter/Interpreter.cpp
+@@ -984,4 +984,19 @@
+ }
+ 
++#if CPU(CHERI_PURECAP)
++static HandlerInfo* findManagedExceptionHandler(CallFrame*& frame, RequiredHandler requiredHandler, bool isTermination = false)
++{
++    HandlerInfo* handler = nullptr;
++    auto search = StackVisitor::findHandlerFrame(frame, [&](CodeBlock* codeBlock, BytecodeIndex index) {
++        if (isTermination || index.offset() >= codeBlock->instructionsSize())
++            return false;
++        handler = codeBlock->handlerForIndex(index.offset(), requiredHandler);
++        return handler && handler->target < codeBlock->instructionsSize();
++    });
++    if (search.last)
++        frame = const_cast<CallFrame*>(search.last);
++    return search.match ? handler : nullptr;
++}
++#else
+ ALWAYS_INLINE static HandlerInfo* findExceptionHandler(StackVisitor& visitor, CodeBlock* codeBlock, RequiredHandler requiredHandler)
+ {
+@@ -1028,4 +1043,6 @@
+     mutable HandlerInfo* m_handler;
+ };
++
++#endif
+ 
+ // Optimized CodeBlocks only record the innermost handler at each call site, and none at all for
+@@ -1140,4 +1157,5 @@
+ #endif
+ 
++#if !CPU(CHERI_PURECAP)
+ class UnwindFunctor : UnwindFunctorBase {
+ public:
+@@ -1243,4 +1261,6 @@
+ #endif
+ };
++
++#endif
+ 
+ NEVER_INLINE CatchInfo Interpreter::unwind(VM& vm, CallFrame*& callFrame, Exception* exception)
+@@ -1270,4 +1290,11 @@
+     auto scope = DECLARE_TOP_EXCEPTION_SCOPE(vm);
+ 
++#if CPU(CHERI_PURECAP)
++    EXCEPTION_ASSERT_UNUSED(scope, scope.exception());
++    auto* handler = findManagedExceptionHandler(callFrame, RequiredHandler::AnyHandler, vm.isTerminationException(exception));
++    CatchInfo catchInfo;
++    if (handler)
++        catchInfo = { handler, callFrame->codeBlock() };
++#else
+     ASSERT(reinterpret_cast<void*>(callFrame) != vm.topEntryFrame);
+     CodeBlock* codeBlock = callFrame->isNativeCalleeFrame() ? nullptr : callFrame->codeBlock();
+@@ -1288,4 +1315,6 @@
+     StackVisitor::visit<StackVisitor::TerminateIfTopEntryFrameIsEmpty>(callFrame, vm, functor);
+ 
++#endif
++
+     if (vm.hasCheckpointOSRSideState())
+         vm.popAllCheckpointOSRSideStateUntil(callFrame);
+@@ -1305,10 +1334,16 @@
+         // https://bugs.webkit.org/show_bug.cgi?id=121754
+ 
++#if CPU(CHERI_PURECAP)
++        auto* handlerFrame = callFrame;
++        auto* handler = findManagedExceptionHandler(handlerFrame, RequiredHandler::CatchHandler);
++#else
+         GetCatchHandlerFunctor functor;
+         if (callFrame)
+             StackVisitor::visit(callFrame, vm, functor);
+         HandlerInfo* handler = functor.handler();
++#endif
+         ASSERT(!handler || handler->isCatchHandler());
+         bool hasCatchHandler = !!handler;
++#if !CPU(CHERI_PURECAP)
+         if (!hasCatchHandler) {
+             if (vm.topEntryFrame) {
+@@ -1319,4 +1354,5 @@
+         }
+ 
++#endif
+         debugger->exception(globalObject, callFrame, exception->value(), hasCatchHandler);
+     }

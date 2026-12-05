@@ -1,0 +1,105 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -36,4 +36,7 @@
+ #include <JavaScriptCore/CodeBlock.h>
+ #include <JavaScriptCore/DeferGCInlines.h>
++#include <JavaScriptCore/Error.h>
++#include <JavaScriptCore/ThrowScope.h>
++#include <wtf/text/MakeString.h>
+ #include <JavaScriptCore/JSGlobalObject.h>
+ 
+@@ -105,4 +108,29 @@
+ }
+ 
++// Convert the typed result after the managed stack has been unwound.
++inline JSValue executePurecapJavaScript(VM& vm, const ProtoCallFrame& proto)
++{
++    auto* globalObject = proto.globalObject;
++    RELEASE_ASSERT(vm.currentThreadIsHoldingAPILock());
++    RELEASE_ASSERT(globalObject && &globalObject->vm() == &vm);
++
++    auto result = executePurecapVMEntry(vm, proto);
++    if (result.status == PurecapExecutionStatus::Returned && result.value)
++        return *result.value;
++    if (result.status == PurecapExecutionStatus::Interrupted && vm.hasExceptionsAfterHandlingTraps())
++        return {};
++    if (vm.traps().needHandling(VMTraps::NeedExceptionHandling))
++        return {};
++
++    auto scope = DECLARE_THROW_SCOPE(vm);
++    if (result.status == PurecapExecutionStatus::Threw && result.value)
++        throwException(globalObject, scope, *result.value);
++    else
++        throwException(globalObject, scope, createError(globalObject, makeString(
++            "Purecap interpreter stopped at bytecode offset "_s, result.offset,
++            " with status "_s, static_cast<unsigned>(result.status))));
++    return {};
++}
++
+ } // namespace JSC::LLInt
+ #endif
+--- a/Source/JavaScriptCore/interpreter/Interpreter.cpp
++++ b/Source/JavaScriptCore/interpreter/Interpreter.cpp
+@@ -69,4 +69,7 @@
+ #include "JSWebAssemblyException.h"
+ #include "LLIntThunks.h"
++#if CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT)
++#include "LLIntCLoop.h"
++#endif
+ #include "LiteralParser.h"
+ #include "MicrotaskCall.h"
+@@ -1410,5 +1413,7 @@
+         scope->flattenDictionaryObject(vm);
+ 
++#if !(CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT))
+     RefPtr<JSC::JITCode> jitCode;
++#endif
+     ProtoCallFrame protoCallFrame;
+     {
+@@ -1426,5 +1431,7 @@
+         {
+             AssertNoGC assertNoGC; // Ensure no GC happens. GC can replace CodeBlock in Executable.
++#if !(CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT))
+             jitCode = program->generatedJITCode();
++#endif
+             protoCallFrame.init(codeBlock, globalObject, globalCallee, thisObj, nullptr, 1);
+         }
+@@ -1433,6 +1440,10 @@
+     // Execute the code:
+     throwScope.release();
++#if CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT)
++    return LLInt::executePurecapJavaScript(vm, protoCallFrame);
++#else
+     ASSERT(jitCode == program->generatedJITCode().ptr());
+     return JSValue::decode(vmEntryToJavaScript(jitCode->addressForCall(), &vm, &protoCallFrame));
++#endif
+ }
+ 
+@@ -1500,5 +1511,7 @@
+         return VM::checkVMEntryPermission();
+ 
++#if !(CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT))
+     RefPtr<JSC::JITCode> jitCode;
++#endif
+     ProtoCallFrame protoCallFrame;
+     {
+@@ -1515,6 +1528,8 @@
+         {
+             AssertNoGC assertNoGC; // Ensure no GC happens. GC can replace CodeBlock in Executable.
++#if !(CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT))
+             if (isJSCall)
+                 jitCode = functionExecutable->generatedJITCodeForCall();
++#endif
+             protoCallFrame.init(newCodeBlock, globalObject, function, thisValue, context, argsCount, args.data());
+         }
+@@ -1524,6 +1539,10 @@
+     scope.release();
+     if (isJSCall) {
++#if CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT)
++        return LLInt::executePurecapJavaScript(vm, protoCallFrame);
++#else
+         ASSERT(jitCode == functionExecutable->generatedJITCodeForCall().ptr());
+         return JSValue::decode(vmEntryToJavaScript(jitCode->addressForCall(), &vm, &protoCallFrame));
++#endif
+     }
+ 

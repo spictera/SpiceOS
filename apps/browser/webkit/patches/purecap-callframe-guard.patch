@@ -1,0 +1,36 @@
+--- a/Source/JavaScriptCore/interpreter/CallFrame.h
++++ b/Source/JavaScriptCore/interpreter/CallFrame.h
+@@ -24,0 +25,4 @@
++#include <wtf/Platform.h>
++#include <JavaScriptCore/BytecodeIndex.h>
++
++#if !CPU(CHERI_PURECAP)
+@@ -37,0 +42,2 @@
++#endif
++
+@@ -107,0 +114,23 @@
++#if CPU(CHERI_PURECAP)
++} // namespace JSC
++
++#if defined(JSC_PURECAP_FRAME_EXPERIMENT) && defined(JSC_PURECAP_REGISTER_EXPERIMENT) && defined(JSC_PURECAP_JSVALUE_EXPERIMENT) && defined(JSC_PURECAP_VALUE_EXPERIMENT)
++#include "PurecapFrameStack.h"
++
++namespace JSC {
++
++inline CallSiteIndex CallFrame::callSiteIndex() const
++{
++    return CallSiteIndex::fromBits(callSiteAsRawBits());
++}
++
++inline bool CallFrame::setCallSiteIndex(CallSiteIndex index)
++{
++    return setCallSiteIndex(index.bits());
++}
++
++} // namespace JSC
++#else
++#error "Purecap CallFrame VM and stack-walker consumers are not migrated"
++#endif
++#else
+@@ -412,0 +442 @@
++#endif

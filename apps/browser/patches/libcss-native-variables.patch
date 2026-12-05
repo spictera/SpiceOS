@@ -1,0 +1,662 @@
+diff --git a/include/libcss/font_face.h b/include/libcss/font_face.h
+index 135682c..3a33a67 100644
+--- a/include/libcss/font_face.h
++++ b/include/libcss/font_face.h
+@@ -33,6 +33,7 @@ typedef enum css_font_face_format {
+ 	CSS_FONT_FACE_FORMAT_SVG		= 0x08,
+ 		/* SVG Font; .svg, .svgz */
+ 
++	CSS_FONT_FACE_FORMAT_WOFF2                 = 0x20,
+ 	CSS_FONT_FACE_FORMAT_UNKNOWN 		= 0x10,
+ 		/* Format specified, but not recognised */
+ 
+diff --git a/include/libcss/select.h b/include/libcss/select.h
+index 25317e5..a24339b 100644
+--- a/include/libcss/select.h
++++ b/include/libcss/select.h
+@@ -218,6 +218,19 @@ css_error css_select_ctx_get_sheet(css_select_ctx *ctx, uint32_t index,
+ css_error css_select_default_style(css_select_ctx *ctx,
+ 		css_select_handler *handler, void *pw,
+ 		css_computed_style **style);
++/* Optional native custom-property cascade. substitute returns an owned string,
++ * CSS_INVALID for a guaranteed-invalid value, or CSS_NOMEM. */
++typedef struct css_variable_handler {
++ css_error (*set)(void *, void *, css_pseudo_element, lwc_string *, lwc_string *,
++   css_origin, uint32_t, bool);
++ css_error (*substitute)(void *, void *, css_pseudo_element, lwc_string *, lwc_string **);
++ css_error (*native)(void *, void *, css_pseudo_element, lwc_string *, lwc_string *,
++   css_origin, uint32_t, bool);
++} css_variable_handler;
++css_error css_select_style_with_variables(css_select_ctx *, void *,
++ const css_unit_ctx *, const css_media *, const css_stylesheet *,
++ css_select_handler *, void *, const css_variable_handler *, css_select_results **);
++
+ css_error css_select_style(css_select_ctx *ctx, void *node,
+ 		const css_unit_ctx *unit_ctx,
+ 		const css_media *media, const css_stylesheet *inline_style,
+diff --git a/src/lex/lex.c b/src/lex/lex.c
+index 216b17c..7a98244 100644
+--- a/src/lex/lex.c
++++ b/src/lex/lex.c
+@@ -614,35 +614,22 @@ css_error CDCOrIdentOrFunctionOrNPD(css_lexer *lexer, css_token **token)
+ 
+ 		/* Fall through */
+ 	case Gt:
+-		lexer->substate = Gt;
+-
+-		/* Ok, so we're dealing with CDC. Expect a '>' */
+-		perror = parserutils_inputstream_peek(lexer->input,
+-				lexer->bytesReadForToken, &cptr, &clen);
+-		if (perror != PARSERUTILS_OK && perror != PARSERUTILS_EOF)
+-			return css_error_from_parserutils_error(perror);
+-
+-		if (perror == PARSERUTILS_EOF) {
+-			/* CHAR is the only match here */
+-			/* Remove the '-' we read above */
+-			lexer->bytesReadForToken -= 1;
+-			t->data.len -= 1;
+-			return emitToken(lexer, CSS_TOKEN_CHAR, token);
+-		}
+-
+-		c = *cptr;
+-
+-		if (c == '>') {
+-			APPEND(lexer, cptr, clen);
+-
+-			t->type = CSS_TOKEN_CDC;
+-		} else {
+-			/* Remove the '-' we read above */
+-			lexer->bytesReadForToken -= 1;
+-			t->data.len -= 1;
+-			t->type = CSS_TOKEN_CHAR;
+-		}
+-		break;
++        lexer->substate = Gt;
++        /* CSS Syntax identifiers may begin with two dashes. Preserve the
++         * legacy CDC token only for the exact --> sequence. */
++        perror = parserutils_inputstream_peek(lexer->input,
++                lexer->bytesReadForToken, &cptr, &clen);
++        if (perror != PARSERUTILS_OK && perror != PARSERUTILS_EOF)
++                return css_error_from_parserutils_error(perror);
++        if (perror == PARSERUTILS_EOF)
++                return emitToken(lexer, CSS_TOKEN_IDENT, token);
++        if (*cptr == '>') {
++                APPEND(lexer, cptr, clen);
++                return emitToken(lexer, CSS_TOKEN_CDC, token);
++        }
++        lexer->state = sIDENT;
++        lexer->substate = 0;
++        return IdentOrFunction(lexer, token);
+ 
+ 	case Escape:
+ 	escape:
+diff --git a/src/parse/font_face.c b/src/parse/font_face.c
+index 055a118..41682a0 100644
+--- a/src/parse/font_face.c
++++ b/src/parse/font_face.c
+@@ -80,7 +80,14 @@ static css_error font_face_src_parse_format(css_language *c,
+ 		if (token == NULL || token->type != CSS_TOKEN_STRING)
+ 			return CSS_INVALID;
+ 
+-		if (lwc_string_isequal(token->idata,
++        const char *format_name=lwc_string_data(token->idata);
++        if(lwc_string_length(token->idata)==5 &&
++           (format_name[0]=='w'||format_name[0]=='W') &&
++           (format_name[1]=='o'||format_name[1]=='O') &&
++           (format_name[2]=='f'||format_name[2]=='F') &&
++           (format_name[3]=='f'||format_name[3]=='F') && format_name[4]=='2') {
++            *format |= CSS_FONT_FACE_FORMAT_WOFF2;
++        } else if (lwc_string_isequal(token->idata,
+ 				c->strings[WOFF], &match) == lwc_error_ok &&
+ 				match) {
+ 		    	*format |= CSS_FONT_FACE_FORMAT_WOFF;
+diff --git a/src/parse/language.c b/src/parse/language.c
+index 58bd15e..1055458 100644
+--- a/src/parse/language.c
++++ b/src/parse/language.c
+@@ -1840,6 +1840,115 @@ css_error parseSelectorList(css_language *c, const parserutils_vector *vector,
+  * Property parsing functions						      *
+  ******************************************************************************/
+ 
++/* Serialize lexer tokens rather than source text: strings and URLs have already
++ * been unescaped by the lexer and must be quoted again. */
++static css_error variable_declaration(css_language *c, const css_token *property,
++ const parserutils_vector *vector, int32_t *ctx, css_rule *rule, bool custom, bool native)
++{
++ int32_t start=*ctx, end=start, scan=start, important_at=-1;
++ const css_token *t;
++ bool uses_var=false, important=false;
++ size_t cap=64, used=0;
++ char *out=NULL;
++ css_style *style=NULL;
++ css_variable_declaration *d=NULL;
++ css_error error=CSS_NOMEM;
++ int depth=0;
++ while ((t=parserutils_vector_iterate(vector,&scan))) {
++  end=scan;
++  if (t->type==CSS_TOKEN_FUNCTION) {
++   if (lwc_string_length(t->idata)==3 &&
++       (lwc_string_data(t->idata)[0]=='v'||lwc_string_data(t->idata)[0]=='V') &&
++       (lwc_string_data(t->idata)[1]=='a'||lwc_string_data(t->idata)[1]=='A') &&
++       (lwc_string_data(t->idata)[2]=='r'||lwc_string_data(t->idata)[2]=='R')) uses_var=true;
++   depth++;
++  } else if (t->type==CSS_TOKEN_CHAR && lwc_string_length(t->idata)==1) {
++   char ch=*lwc_string_data(t->idata);
++   if (ch=='(' || ch=='[' || ch=='{') depth++;
++   else if (ch==')' || ch==']' || ch=='}') depth--;
++   else if (ch=='!' && depth==0) important_at=scan-1;
++  }
++ }
++ if (!custom && !native && !uses_var) {free(out);return CSS_PROPERTY_NOT_SET;}
++ out=malloc(cap);if(!out)return CSS_NOMEM;
++ if (important_at>=0) {
++  scan=important_at+1;consumeWhitespace(vector,&scan);
++  t=parserutils_vector_iterate(vector,&scan);
++  bool match=false;
++  if (t && t->type==CSS_TOKEN_IDENT &&
++      lwc_string_caseless_isequal(t->idata,c->strings[IMPORTANT],&match)==lwc_error_ok && match) {
++   consumeWhitespace(vector,&scan);
++   if (!parserutils_vector_iterate(vector,&scan)) {important=true;end=important_at;}
++  }
++  if (!important) {free(out);return CSS_INVALID;}
++ }
++ scan=start;
++ while (scan<end && (t=parserutils_vector_iterate(vector,&scan))) {
++  const char *s=t->idata?lwc_string_data(t->idata):"";
++  size_t n=t->idata?lwc_string_length(t->idata):0;
++  size_t need=used+n*7+32;
++  if (need>cap) {char *p=realloc(out,need*2);if(!p)goto done;out=p;cap=need*2;}
++  if (t->type==CSS_TOKEN_STRING || t->type==CSS_TOKEN_URI) {
++   if(t->type==CSS_TOKEN_URI){memcpy(out+used,"url(",4);used+=4;}
++   out[used++]='"';
++   for(size_t k=0;k<n;k++) {
++    unsigned char ch=s[k];
++    if(ch=='"'||ch=='\\')out[used++]='\\';
++    if(ch<32 || ch==127) {static const char hex[]="0123456789abcdef";out[used++]='\\';out[used++]=hex[ch>>4];out[used++]=hex[ch&15];out[used++]=' ';}
++    else out[used++]=ch;
++   }
++   out[used++]='"';if(t->type==CSS_TOKEN_URI)out[used++]=')';
++  } else if(t->type==CSS_TOKEN_S || t->type==CSS_TOKEN_COMMENT) out[used++]=' ';
++  else {
++   if(t->type==CSS_TOKEN_HASH)out[used++]='#';
++   if(t->type==CSS_TOKEN_ATKEYWORD)out[used++]='@';
++   if(t->type==CSS_TOKEN_UNICODE_RANGE){out[used++]='U';out[used++]='+';}
++   memcpy(out+used,s,n);used+=n;
++   if(t->type==CSS_TOKEN_FUNCTION)out[used++]='(';
++   if(t->type==CSS_TOKEN_PERCENTAGE)out[used++]='%';
++   if(t->type==CSS_TOKEN_INCLUDES){memcpy(out+used,"~=",2);used+=2;}
++   if(t->type==CSS_TOKEN_DASHMATCH){memcpy(out+used,"|=",2);used+=2;}
++   if(t->type==CSS_TOKEN_PREFIXMATCH){memcpy(out+used,"^=",2);used+=2;}
++   if(t->type==CSS_TOKEN_SUFFIXMATCH){memcpy(out+used,"$=",2);used+=2;}
++   if(t->type==CSS_TOKEN_SUBSTRINGMATCH){memcpy(out+used,"*=",2);used+=2;}
++  }
++ }
++ d=calloc(1,sizeof(*d));if(!d)goto done;
++ if(lwc_intern_string(out,used,&d->value)!=lwc_error_ok)goto done;
++ d->name=lwc_string_ref(property->idata);d->custom=custom;d->important=important;d->native=native;
++ error=css__stylesheet_style_create(c->sheet,&style);if(error!=CSS_OK)goto done;
++ style->variables=style->last_variable=d;d=NULL;
++ error=css__stylesheet_rule_append_style(c->sheet,rule,style);
++ if(error==CSS_OK) {style=NULL;*ctx=end;}
++ done:
++ if(style)css__stylesheet_style_destroy(style);
++ if(d){lwc_string_unref(d->name);lwc_string_unref(d->value);free(d);}
++ free(out);return error;
++}
++
++/* gap is a real shorthand: each longhand participates independently in the
++ * normal cascade, including later row-gap/column-gap declarations. */
++static css_error parseGap(css_language *c,const css_token *property,
++ const parserutils_vector *vector,int32_t *ctx,css_rule *rule)
++{
++ css_error error=variable_declaration(c,property,vector,ctx,rule,false,false);
++ if(error!=CSS_PROPERTY_NOT_SET)return error;
++ css_style *style=NULL;int32_t start=*ctx;
++ error=css__stylesheet_style_create(c->sheet,&style);if(error!=CSS_OK)return error;
++ error=css__parse_row_gap(c,vector,ctx,style);if(error!=CSS_OK)goto done;
++ consumeWhitespace(vector,ctx);int32_t first_end=*ctx,peek=*ctx;
++ const css_token *token=parserutils_vector_iterate(vector,&peek);
++ if(!token||tokenIsChar(token,'!')){
++  *ctx=start;error=css__parse_column_gap(c,vector,ctx,style);*ctx=first_end;
++ }else error=css__parse_column_gap(c,vector,ctx,style);
++ if(error!=CSS_OK)goto done;
++ uint8_t flags=0;error=css__parse_important(c,vector,ctx,&flags);if(error!=CSS_OK)goto done;
++ consumeWhitespace(vector,ctx);if(parserutils_vector_iterate(vector,ctx)){error=CSS_INVALID;goto done;}
++ if(flags)css__make_style_important(style);
++ error=css__stylesheet_rule_append_style(c->sheet,rule,style);if(error==CSS_OK)style=NULL;
++ done:if(style)css__stylesheet_style_destroy(style);return error;
++}
++
+ css_error parseProperty(css_language *c, const css_token *property,
+ 		const parserutils_vector *vector, int32_t *ctx, css_rule *rule)
+ {
+@@ -1850,6 +1959,16 @@ css_error parseProperty(css_language *c, const css_token *property,
+ 	css_style *style = NULL;
+ 	const css_token *token;
+ 
++ if (lwc_string_length(property->idata)>2 &&
++     !memcmp(lwc_string_data(property->idata),"--",2))
++  return variable_declaration(c,property,vector,ctx,rule,true,false);
++
++ if(lwc_string_length(property->idata)==3) {
++  const char *name=lwc_string_data(property->idata);
++  if((name[0]=='g'||name[0]=='G')&&(name[1]=='a'||name[1]=='A')&&(name[2]=='p'||name[2]=='P'))
++   return parseGap(c,property,vector,ctx,rule);
++ }
++
+ 	/* Find property index */
+ 	/** \todo improve on this linear search */
+ 	for (i = FIRST_PROP; i <= LAST_PROP; i++) {
+@@ -1859,8 +1978,19 @@ css_error parseProperty(css_language *c, const css_token *property,
+ 				&match) == lwc_error_ok && match)
+ 			break;
+ 	}
+-	if (i == LAST_PROP + 1)
+-		return CSS_INVALID;
++ if (i == LAST_PROP + 1) {
++  static const char *names[]={"grid-template-columns","grid-template-rows","grid-template-areas","grid-auto-columns","grid-auto-rows","grid-auto-flow","grid-column","grid-row","grid-area","grid-column-start","grid-column-end","grid-row-start","grid-row-end","justify-items","justify-self"};
++  for(size_t k=0;k<sizeof(names)/sizeof(names[0]);k++) {
++   const char *name=lwc_string_data(property->idata);size_t len=lwc_string_length(property->idata);
++   if(len!=strlen(names[k]))continue;
++   size_t j=0;for(;j<len;j++){char ch=name[j];if(ch>='A'&&ch<='Z')ch+=32;if(ch!=names[k][j])break;}
++   if(j==len)return variable_declaration(c,property,vector,ctx,rule,false,true);
++  }
++  return CSS_INVALID;
++ }
++
++ error=variable_declaration(c,property,vector,ctx,rule,false,false);
++ if(error!=CSS_PROPERTY_NOT_SET)return error;
+ 
+ 	/* Get handler */
+ 	handler = property_handlers[i - FIRST_PROP];
+diff --git a/src/parse/parse.c b/src/parse/parse.c
+index 1b2b034..1a86f30 100644
+--- a/src/parse/parse.c
++++ b/src/parse/parse.c
+@@ -6,6 +6,7 @@
+  */
+ 
+ #include <assert.h>
++#include <string.h>
+ #include <ctype.h>
+ #include <stdbool.h>
+ 
+@@ -1561,6 +1562,17 @@ css_error parseDeclaration(css_parser *parser)
+ 		if (error != CSS_OK)
+ 			return error;
+ 
++        /* Empty custom properties are valid token streams. Ordinary empty
++         * declarations still fail their property grammar in the frontend. */
++        int32_t index=0;
++        const css_token *property=parserutils_vector_iterate(parser->tokens,&index);
++        while(property && property->type==CSS_TOKEN_S)
++                property=parserutils_vector_iterate(parser->tokens,&index);
++        if(property && property->type==CSS_TOKEN_IDENT &&
++           lwc_string_length(property->idata)>2 &&
++           !memcmp(lwc_string_data(property->idata),"--",2))
++                to.state=sValue0;
++
+ 		return transition(parser, to, subsequent);
+ 	}
+ 	case AfterValue1:
+diff --git a/src/select/arena.c b/src/select/arena.c
+index c2e22f6..1503e6a 100644
+--- a/src/select/arena.c
++++ b/src/select/arena.c
+@@ -24,46 +24,42 @@ static inline uint32_t css__arena_hash_style(struct css_computed_style *s)
+ }
+ 
+ 
++/* Compare whole variable-length arrays, excluding padding and unused unions. */
++static inline bool arena__string_equal(lwc_string *a,lwc_string *b)
++{
++ bool equal=false;
++ return a==b || (a&&b&&lwc_string_isequal(a,b,&equal)==lwc_error_ok&&equal);
++}
+ static inline bool arena__compare_computed_content_item(
+-		const struct css_computed_content_item *a,
+-		const struct css_computed_content_item *b)
++ const struct css_computed_content_item *a,const struct css_computed_content_item *b)
+ {
+-	if (a == NULL && b == NULL) {
+-		return true;
+-
+-	} else if (a == NULL || b == NULL) {
+-		return false;
+-	}
+-
+-	if (a->type != b->type) {
+-		return false;
+-	}
+-
+-	return memcmp(a, b, sizeof(struct css_computed_content_item)) == 0;
++ if(a==b)return true;if(!a||!b)return false;
++ for(;;a++,b++) {
++  if(a->type!=b->type)return false;
++  switch(a->type) {
++  case CSS_COMPUTED_CONTENT_NONE:return true;
++  case CSS_COMPUTED_CONTENT_STRING:
++   if(!arena__string_equal(a->data.string,b->data.string))return false;break;
++  case CSS_COMPUTED_CONTENT_URI:
++   if(!arena__string_equal(a->data.uri,b->data.uri))return false;break;
++  case CSS_COMPUTED_CONTENT_ATTR:
++   if(!arena__string_equal(a->data.attr,b->data.attr))return false;break;
++  case CSS_COMPUTED_CONTENT_COUNTER:
++   if(a->data.counter.style!=b->data.counter.style||!arena__string_equal(a->data.counter.name,b->data.counter.name))return false;break;
++  case CSS_COMPUTED_CONTENT_COUNTERS:
++   if(a->data.counters.style!=b->data.counters.style||!arena__string_equal(a->data.counters.name,b->data.counters.name)||!arena__string_equal(a->data.counters.sep,b->data.counters.sep))return false;break;
++  default:break;
++  }
++ }
+ }
+-
+-
+ static inline bool arena__compare_css_computed_counter(
+-		const struct css_computed_counter *a,
+-		const struct css_computed_counter *b)
++ const struct css_computed_counter *a,const struct css_computed_counter *b)
+ {
+-	bool match;
+-
+-	if (a == NULL && b == NULL) {
+-		return true;
+-
+-	} else if (a == NULL || b == NULL) {
+-		return false;
+-	}
+-
+-	if (a->value == b->value &&
+-			lwc_string_isequal(a->name, b->name,
+-					&match) == lwc_error_ok &&
+-			match == true) {
+-		return true;
+-	}
+-
+-	return false;
++ if(a==b)return true;if(!a||!b)return false;
++ for(;;a++,b++) {
++  if(!a->name||!b->name)return a->name==b->name;
++  if(a->value!=b->value||!arena__string_equal(a->name,b->name))return false;
++ }
+ }
+ 
+ static inline bool arena__compare_string_list(
+diff --git a/src/select/select.c b/src/select/select.c
+index 9e4e384..f6f8b05 100644
+--- a/src/select/select.c
++++ b/src/select/select.c
+@@ -1253,9 +1253,17 @@ static css_error css__select_revert_property(
+  * update the fully computed style for a node when layout changes.
+  */
+ css_error css_select_style(css_select_ctx *ctx, void *node,
++ const css_unit_ctx *units, const css_media *media, const css_stylesheet *inlined,
++ css_select_handler *handler, void *pw, css_select_results **result)
++{
++ return css_select_style_with_variables(ctx,node,units,media,inlined,handler,pw,NULL,result);
++}
++
++css_error css_select_style_with_variables(css_select_ctx *ctx, void *node,
+ 		const css_unit_ctx *unit_ctx,
+ 		const css_media *media, const css_stylesheet *inline_style,
+ 		css_select_handler *handler, void *pw,
++ const css_variable_handler *variables,
+ 		css_select_results **result)
+ {
+ 	css_origin origin = CSS_ORIGIN_UA;
+@@ -1279,6 +1287,9 @@ css_error css_select_style(css_select_ctx *ctx, void *node,
+ 	if (error != CSS_OK)
+ 		return error;
+ 
++	state.variables = variables;
++ state.custom_only = false;
++
+ 	/* Fetch presentational hints */
+ 	error = handler->node_presentational_hint(pw, node, &nhints, &hints);
+ 	if (error != CSS_OK)
+@@ -1292,7 +1303,8 @@ css_error css_select_style(css_select_ctx *ctx, void *node,
+ 	}
+ 
+ 	/* Check if we can share another node's style */
+-	error = css_select_style__get_sharable_node_data(node, &state, &share);
++	share = NULL;
++ error = variables ? CSS_OK : css_select_style__get_sharable_node_data(node, &state, &share);
+ 	if (error != CSS_OK) {
+ 		goto cleanup;
+ 	} else if (share != NULL) {
+@@ -1344,6 +1356,30 @@ css_error css_select_style(css_select_ctx *ctx, void *node,
+ 		}
+ 	}
+ 
++ /* Custom properties must finish cascading before any var() is evaluated. */
++ if (variables) {
++  state.custom_only = true;
++  for (i = 0; i < ctx->n_sheets; i++) {
++   const css_select_sheet s = ctx->sheets[i];
++   if (!s.sheet->disabled && mq__list_match(s.media, unit_ctx, media, &ctx->str)) {
++    error = select_from_sheet(ctx, s.sheet, s.origin, &state);
++    if (error != CSS_OK) goto cleanup;
++   }
++  }
++  if (inline_style && inline_style->rule_count == 1 &&
++      inline_style->rule_list->type == CSS_RULE_SELECTOR) {
++   css_rule_selector *sel = (css_rule_selector *)inline_style->rule_list;
++   state.current_pseudo = CSS_PSEUDO_ELEMENT_NONE;
++   state.current_origin = CSS_ORIGIN_AUTHOR;
++   state.current_specificity = UINT32_MAX;
++   if (sel->style) {
++    error = cascade_style(sel->style, &state);
++    if (error != CSS_OK) goto cleanup;
++   }
++  }
++  state.custom_only = false;
++ }
++
+ 	/* Iterate through the top-level stylesheets, selecting styles
+ 	 * from those which apply to our current media requirements and
+ 	 * are not disabled */
+@@ -2743,11 +2779,113 @@ css_error match_detail(css_select_ctx *ctx, void *node,
+ 	return error;
+ }
+ 
+-css_error cascade_style(const css_style *style, css_select_state *state)
++/* Reject declaration delimiters exposed by substitution. A value must never
++ * turn into an additional declaration when reparsed. */
++static bool variable_value_safe(const char *s, size_t n)
++{
++ unsigned depth=0;char quote=0;
++ for(size_t i=0;i<n;i++) {
++  char c=s[i];
++  if(c=='\\'){if(++i>=n)return false;continue;}
++  if(quote){if(c==quote)quote=0;continue;}
++  if(c=='"'||c=='\''){quote=c;continue;}
++  if(c=='('||c=='[')depth++;
++  else if(c==')'||c==']'){if(!depth)return false;depth--;}
++  else if(c=='{'||c=='}'||(!depth&&(c==';'||c=='!')))return false;
++ }
++ return !quote&&!depth;
++}
++
++static css_error variable_parse(const css_style *original,
++ const css_variable_declaration *d,const char *text,size_t size,css_stylesheet **sheet)
++{
++ size_t name_size=lwc_string_length(d->name),length=name_size+1+size;
++ char *source=malloc(length+11);
++ if(!source)return CSS_NOMEM;
++ memcpy(source,lwc_string_data(d->name),name_size);source[name_size]=':';
++ memcpy(source+name_size+1,text,size);
++ if(d->important){memcpy(source+length,"!important",10);length+=10;}
++ css_stylesheet_params params={.params_version=CSS_STYLESHEET_PARAMS_VERSION_1,
++  .level=CSS_LEVEL_3,.charset="UTF-8",.url=original->sheet->url,.title="",
++  .inline_style=true,.resolve=original->sheet->resolve,.resolve_pw=original->sheet->resolve_pw,
++  .color=original->sheet->color,.color_pw=original->sheet->color_pw,
++  .font=original->sheet->font,.font_pw=original->sheet->font_pw};
++ css_error error=css_stylesheet_create(&params,sheet);
++ if(error==CSS_OK)error=css_stylesheet_append_data(*sheet,(const uint8_t *)source,length);
++ if(error==CSS_OK||error==CSS_NEEDDATA)error=css_stylesheet_data_done(*sheet);
++ free(source);return error;
++}
++static css_error cascade_variable(const css_style *original,
++ css_variable_declaration *d, css_select_state *state)
+ {
+-	css_style s = *style;
++ if(d->native) {
++  return state->variables->native?state->variables->native(state->pw,state->node,
++   state->current_pseudo,d->name,d->value,state->current_origin,
++   state->current_specificity,d->important):CSS_OK;
++ }
++ lwc_string *value=NULL;
++ css_error error=state->variables->substitute(state->pw,state->node,
++   state->current_pseudo,d->value,&value);
++ if(error!=CSS_OK && error!=CSS_INVALID)return error;
++ const char *text=value?lwc_string_data(value):"unset";
++ size_t size=value?lwc_string_length(value):5;
++ if(!variable_value_safe(text,size)){text="unset";size=5;}
++ unsigned count=0;
++ for(css_variable_cache *cache=d->cache;cache;cache=cache->next,count++) {
++  if(lwc_string_length(cache->value)==size&&!memcmp(lwc_string_data(cache->value),text,size)) {
++   css_rule_selector *rule=(css_rule_selector *)cache->sheet->rule_list;
++   lwc_string_unref(value);
++   return rule&&rule->style?cascade_style(rule->style,state):CSS_OK;
++  }
++ }
++ css_stylesheet *sheet=NULL;
++ error=variable_parse(original,d,text,size,&sheet);
++ if(error==CSS_OK) {
++  css_rule_selector *rule=(css_rule_selector *)sheet->rule_list;
++  if(!rule || !rule->style || !rule->style->used) {
++   /* Invalid at computed-value time overrides earlier declarations with unset. */
++   css_stylesheet_destroy(sheet);sheet=NULL;
++   error=variable_parse(original,d,"unset",5,&sheet);
++  }
++ }
++ if(error==CSS_OK) {
++  css_rule_selector *rule=(css_rule_selector *)sheet->rule_list;
++  if(rule&&rule->style)error=cascade_style(rule->style,state);
++ }
++ /* Bound per-declaration parsing caches; resolved values vary by element. */
++ if(error==CSS_OK&&count<8) {
++  css_variable_cache *cache=calloc(1,sizeof(*cache));
++  if(cache && lwc_intern_string(text,size,&cache->value)==lwc_error_ok) {
++   cache->sheet=sheet;cache->next=d->cache;d->cache=cache;sheet=NULL;
++  } else free(cache); /* Caching is optional under memory pressure. */
++ }
++ lwc_string_unref(value);
++ if(sheet)css_stylesheet_destroy(sheet);
++ return error;
++}
+ 
+-	while (s.used > 0) {
++css_error cascade_style(const css_style *style, css_select_state *state)
++{
++ css_style s = *style;
++ css_variable_declaration *d=style->variables;
++ if(state->custom_only) {
++  for(;d;d=d->next)if(d->custom) {
++   css_error error=state->variables->set(state->pw,state->node,
++    state->current_pseudo,d->name,d->value,state->current_origin,
++    state->current_specificity,d->important);
++   if(error!=CSS_OK)return error;
++  }
++  return CSS_OK;
++ }
++ while (s.used > 0 || d) {
++  if(d && d->offset==style->used-s.used) {
++   if(!d->custom && state->variables) {
++    css_error error=cascade_variable(style,d,state);
++    if(error!=CSS_OK)return error;
++   }
++   d=d->next;continue;
++  }
++  if(!s.used)break;
+ 		opcode_t op;
+ 		css_error error;
+ 		css_code_t opv = *s.bytecode;
+diff --git a/src/select/select.h b/src/select/select.h
+index 5170e58..98658d6 100644
+--- a/src/select/select.h
++++ b/src/select/select.h
+@@ -97,6 +97,8 @@ typedef struct css_select_state {
+ 	struct css_node_data *node_data;	/* Data we'll store on node */
+ 
+ 	prop_state props[CSS_N_PROPERTIES][CSS_PSEUDO_ELEMENT_COUNT];
++ const css_variable_handler *variables;
++ bool custom_only;
+ } css_select_state;
+ 
+ static inline void advance_bytecode(css_style *style, uint32_t n_bytes)
+diff --git a/src/stylesheet.c b/src/stylesheet.c
+index b17f1dd..9f3abc3 100644
+--- a/src/stylesheet.c
++++ b/src/stylesheet.c
+@@ -665,6 +665,7 @@ css_error css__stylesheet_style_create(css_stylesheet *sheet, css_style **style)
+ 	s->allocated = CSS_STYLE_DEFAULT_SIZE;
+ 	s->used = 0;
+ 	s->sheet = sheet;
++ s->variables = s->last_variable = NULL;
+ 
+ 	*style = s;
+ 
+@@ -697,7 +698,15 @@ css_error css__stylesheet_merge_style(css_style *target, css_style *style)
+ 	memcpy(target->bytecode + target->used, style->bytecode,
+ 			style->used * sizeof(css_code_t));
+ 
+-	target->used += style->used;
++	for (css_variable_declaration *d = style->variables; d; d = d->next)
++  d->offset += target->used;
++ if (style->variables != NULL) {
++  if (target->last_variable) target->last_variable->next = style->variables;
++  else target->variables = style->variables;
++  target->last_variable = style->last_variable;
++  style->variables = style->last_variable = NULL;
++ }
++ target->used += style->used;
+ 
+ 	return CSS_OK;
+ 
+@@ -761,6 +770,15 @@ css_error css__stylesheet_style_destroy(css_style *style)
+ 		return CSS_BADPARM;
+ 
+ 	sheet = style->sheet;
++ for (css_variable_declaration *d = style->variables; d;) {
++  css_variable_declaration *next = d->next;
++  for(css_variable_cache *cache=d->cache;cache;) {
++   css_variable_cache *next_cache=cache->next;
++   lwc_string_unref(cache->value);css_stylesheet_destroy(cache->sheet);free(cache);cache=next_cache;
++  }
++  lwc_string_unref(d->name); lwc_string_unref(d->value); free(d); d = next;
++ }
++ style->variables = style->last_variable = NULL;
+ 
+ 	if (sheet->cached_style == NULL) {
+ 		sheet->cached_style = style;
+diff --git a/src/stylesheet.h b/src/stylesheet.h
+index 673bc95..3224436 100644
+--- a/src/stylesheet.h
++++ b/src/stylesheet.h
+@@ -26,11 +26,26 @@
+ typedef struct css_rule css_rule;
+ typedef struct css_selector css_selector;
+ 
++/* Native custom-property and deferred-value declarations, in source order. */
++typedef struct css_variable_cache {
++ struct css_variable_cache *next;
++ lwc_string *value;
++ struct css_stylesheet *sheet;
++} css_variable_cache;
++typedef struct css_variable_declaration {
++ struct css_variable_declaration *next;
++ lwc_string *name, *value;
++ uint32_t offset;
++ bool custom, important, native;
++ css_variable_cache *cache;
++} css_variable_declaration;
++
+ typedef struct css_style {
+ 	css_code_t *bytecode;	      /**< Pointer to bytecode */
+ 	uint32_t used;		      /**< number of code entries used */
+ 	uint32_t allocated;	      /**< number of allocated code entries */
+ 	struct css_stylesheet *sheet; /**< containing sheet */
++ css_variable_declaration *variables, *last_variable;
+ } css_style;
+ 
+ typedef enum css_selector_type {

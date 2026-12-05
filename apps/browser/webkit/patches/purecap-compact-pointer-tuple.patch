@@ -1,0 +1,5 @@
+--- a/Source/WTF/wtf/CompactPointerTuple.h
++++ b/Source/WTF/wtf/CompactPointerTuple.h
+@@ -59 +59 @@
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)

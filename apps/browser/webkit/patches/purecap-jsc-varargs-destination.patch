@@ -1,0 +1,128 @@
+--- a/Source/JavaScriptCore/interpreter/Interpreter.cpp
++++ b/Source/JavaScriptCore/interpreter/Interpreter.cpp
+@@ -35,0 +36 @@
++#include "MarkedVector.h"
+@@ -429,0 +431,20 @@
++#if CPU(CHERI_PURECAP)
++    UNUSED_PARAM(callFrame);
++    auto scope = DECLARE_THROW_SCOPE(globalObject->vm());
++    if (!newCallFrame->canReplaceArguments(length)) {
++        throwStackOverflowError(globalObject, scope);
++        return;
++    }
++    MarkedArgumentBuffer values;
++    values.fill(globalObject->vm(), length, [&](JSValue* buffer) {
++        for (unsigned i = 0; i < length; ++i)
++            buffer[i] = jsUndefined();
++        loadVarargs(globalObject, buffer, arguments, offset, length);
++    });
++    if (values.hasOverflowed()) {
++        throwOutOfMemoryError(globalObject, scope);
++        return;
++    }
++    RETURN_IF_EXCEPTION(scope, void());
++    RELEASE_ASSERT(newCallFrame->replaceArguments(values.span()));
++#else
+@@ -437,0 +459 @@
++#endif
+@@ -441,0 +464,3 @@
++#if CPU(CHERI_PURECAP)
++    auto scope = DECLARE_THROW_SCOPE(globalObject->vm());
++#endif
+@@ -442,0 +468,3 @@
++#if CPU(CHERI_PURECAP)
++    RETURN_IF_EXCEPTION(scope, void());
++#endif
+@@ -448,0 +477,34 @@
++#if CPU(CHERI_PURECAP)
++    UNUSED_PARAM(callFrame);
++    auto scope = DECLARE_THROW_SCOPE(globalObject->vm());
++    if (!newCallFrame->canReplaceArguments(length)) {
++        throwStackOverflowError(globalObject, scope);
++        return;
++    }
++    MarkedArgumentBuffer arguments;
++    arguments.fill(globalObject->vm(), length, [&](JSValue* buffer) {
++        unsigned written = 0;
++        for (unsigned i = 0; i < argc; ++i) {
++            JSValue value = values[-static_cast<int>(i)];
++            if (bitVector.get(i)) {
++                auto* array = uncheckedDowncast<JSCellButterfly>(value);
++                unsigned count = array->publicLength();
++                RELEASE_ASSERT(count <= length - written);
++                if (count)
++                    array->copyToArguments(globalObject, buffer + written, 0, count);
++                RETURN_IF_EXCEPTION(scope, void());
++                written += count;
++            } else {
++                RELEASE_ASSERT(written < length);
++                buffer[written++] = value;
++            }
++        }
++        RELEASE_ASSERT(written == length);
++    });
++    if (arguments.hasOverflowed()) {
++        throwOutOfMemoryError(globalObject, scope);
++        return;
++    }
++    RETURN_IF_EXCEPTION(scope, void());
++    RELEASE_ASSERT(newCallFrame->replaceArguments(arguments.span()));
++#else
+@@ -463,0 +526 @@
++#endif
+@@ -468,0 +532,3 @@
++#if CPU(CHERI_PURECAP)
++    auto scope = DECLARE_THROW_SCOPE(globalObject->vm());
++#endif
+@@ -469,0 +536,3 @@
++#if CPU(CHERI_PURECAP)
++    RETURN_IF_EXCEPTION(scope, void());
++#endif
+@@ -523,2 +592,10 @@
+-void setupForwardArgumentsFrame(JSGlobalObject*, CallFrame* execCaller, CallFrame* execCallee, uint32_t length)
+-{
++void setupForwardArgumentsFrame(JSGlobalObject* globalObject, CallFrame* execCaller, CallFrame* execCallee, uint32_t length)
++{
++#if CPU(CHERI_PURECAP)
++    RELEASE_ASSERT(length + static_cast<size_t>(1) == execCaller->argumentCountIncludingThis());
++    if (!execCallee->replaceForwardedArguments(*execCaller)) {
++        auto scope = DECLARE_THROW_SCOPE(globalObject->vm());
++        throwStackOverflowError(globalObject, scope);
++    }
++#else
++    UNUSED_PARAM(globalObject);
+@@ -530,0 +608 @@
++#endif
+@@ -534,0 +613,3 @@
++#if CPU(CHERI_PURECAP)
++    auto scope = DECLARE_THROW_SCOPE(globalObject->vm());
++#endif
+@@ -535,0 +617,3 @@
++#if CPU(CHERI_PURECAP)
++    RETURN_IF_EXCEPTION(scope, void());
++#endif
+--- a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
++++ b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
+@@ -27,0 +28 @@
++#include "MarkedVector.h"
+@@ -2315,0 +2317 @@
++#if !CPU(CHERI_PURECAP)
+@@ -2316,0 +2319 @@
++#endif
+@@ -2331,0 +2335,3 @@
++#if CPU(CHERI_PURECAP)
++    LLINT_CALL_CHECK_EXCEPTION(globalObject);
++#endif
+@@ -2554,0 +2561,5 @@
++#if CPU(CHERI_PURECAP)
++    auto bytecode = pc->as<OpCatch>();
++    RELEASE_ASSERT(callFrame->canWriteValueRegister(bytecode.m_exception.offset()));
++    RELEASE_ASSERT(callFrame->canWriteValueRegister(bytecode.m_thrownValue.offset()));
++#endif
+@@ -2560,0 +2572,6 @@
++#if CPU(CHERI_PURECAP)
++    // The purecap catch entry consumes typed slots written here instead of
++    // loading the exception payload with an integer-width instruction.
++    RELEASE_ASSERT(callFrame->writeCatchRegisters(bytecode.m_exception.offset(),
++        bytecode.m_thrownValue.offset(), JSValue(exception), exception->value()));
++#endif

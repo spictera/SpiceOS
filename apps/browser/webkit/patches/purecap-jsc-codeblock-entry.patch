@@ -1,0 +1,91 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -33,4 +33,78 @@
+ #if defined(JSC_PURECAP_CLOOP_DISPATCH_EXPERIMENT)
+ #include <PurecapCLoopSlice.h>
++#if defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT)
++#include <JavaScriptCore/CodeBlock.h>
++#include <JavaScriptCore/DeferGCInlines.h>
++#include <JavaScriptCore/JSGlobalObject.h>
++
++namespace JSC::LLInt {
++
++// The embedding caller keeps the CodeBlock and its instruction stream alive during dispatch.
++inline PurecapExecutionResult executePurecapCodeBlock(const ProtoCallFrame& proto,
++    size_t instructionBudget = 100'000, PurecapSafepoint safepoint = {},
++    PurecapHostCall hostCall = {}, PurecapBytecodeCalls bytecodeCalls = {}, CallFrame** publishedTop = nullptr)
++{
++    constexpr PurecapExecutionResult unavailable { PurecapExecutionStatus::FrameUnavailable, 0, std::nullopt };
++    auto* codeBlock = proto.codeBlock();
++    if (!codeBlock || !codeBlock->unlinkedCodeBlock())
++        return unavailable;
++
++    const auto& instructions = codeBlock->instructions();
++    const auto& barriers = codeBlock->constantRegisters();
++    const auto& jumpTargets = codeBlock->unlinkedCodeBlock()->outOfLineJumpTargetsForInterpreter();
++    size_t handlerCount = codeBlock->numberOfExceptionHandlers();
++    Vector<Register> constants;
++    Vector<PurecapOutOfLineJump> jumps;
++    Vector<PurecapExceptionHandler> handlers;
++    if (handlerCount > static_cast<size_t>(std::numeric_limits<int>::max())
++        || !constants.tryReserveCapacity(barriers.size())
++        || !jumps.tryReserveCapacity(jumpTargets.size())
++        || !handlers.tryReserveCapacity(handlerCount))
++        return unavailable;
++
++    for (const auto& barrier : barriers)
++        constants.append(Register(barrier.get()));
++    for (const auto& jump : jumpTargets)
++        jumps.append(PurecapOutOfLineJump { jump.key, jump.value });
++    if (jumps.size() > 1) {
++        std::sort(jumps.begin(), jumps.end(), [](const auto& left, const auto& right) {
++            return left.instructionOffset < right.instructionOffset;
++        });
++    }
++    for (size_t i = 0; i < handlerCount; ++i) {
++        const auto& handler = codeBlock->exceptionHandler(static_cast<int>(i));
++        handlers.append(PurecapExceptionHandler { handler.start, handler.end, handler.target });
++    }
++
++    PurecapBytecodeFunction function {
++        { static_cast<const uint8_t*>(instructions.rawPointer()), instructions.size() },
++        constants.span(), jumps.span(), codeBlock->numCalleeLocals(), codeBlock->numVars(), handlers.span(), codeBlock->numParameters()
++    };
++    return executePurecapProtoCall(proto, function, instructionBudget, safepoint, hostCall, bytecodeCalls, publishedTop);
++}
++
++// Enter only from an idle managed VM. The caller owns the API lock and entry scope.
++inline PurecapExecutionResult executePurecapVMEntry(VM& vm, const ProtoCallFrame& proto,
++    size_t instructionBudget = 100'000)
++{
++    auto* block = proto.codeBlock();
++    if (!vm.currentThreadIsHoldingAPILock() || !vm.isEntered() || vm.disallowVMEntryCount
++        || vm.topCallFrame || vm.topEntryFrame || vm.traps().needHandling(VMTraps::NeedExceptionHandling) || !proto.globalObject
++        || &proto.globalObject->vm() != &vm || !block || &block->vm() != &vm)
++        return { PurecapExecutionStatus::FrameUnavailable, 0, std::nullopt };
++
++    // Keep collection deferred until managed frames and the constant snapshot are gone.
++    DeferGCForAWhile deferGC(vm);
++    PurecapSafepoint safepoint {
++        [](void* context, size_t, const PurecapExecutionRoots&) {
++            return !static_cast<VM*>(context)->traps().needHandling(VMTraps::AllEvents);
++        },
++        &vm
++    };
++    return executePurecapCodeBlock(proto, instructionBudget, safepoint, {}, {}, &vm.topCallFrame);
++}
++
++} // namespace JSC::LLInt
++#endif
+ #endif
+ #else
+--- a/Source/JavaScriptCore/bytecode/UnlinkedCodeBlock.h
++++ b/Source/JavaScriptCore/bytecode/UnlinkedCodeBlock.h
+@@ -460,4 +460,7 @@
+     };
+ 
++#if CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT)
++    const auto& outOfLineJumpTargetsForInterpreter() const LIFETIME_BOUND { return m_outOfLineJumpTargets; }
++#endif
+     int outOfLineJumpOffset(JSInstructionStream::Offset);
+     int outOfLineJumpOffset(const JSInstructionStream::Ref& instruction)

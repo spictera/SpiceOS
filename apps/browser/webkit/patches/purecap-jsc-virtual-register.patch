@@ -1,0 +1,11 @@
+--- a/Source/JavaScriptCore/bytecode/VirtualRegister.h
++++ b/Source/JavaScriptCore/bytecode/VirtualRegister.h
+@@ -29,0 +30 @@
++#include <wtf/Assertions.h>
+@@ -78,0 +80,4 @@
++#if CPU(CHERI_PURECAP)
++    // Managed frames store metadata, arguments, and locals separately.
++    int offsetInBytes() const = delete;
++#else
+@@ -79,0 +85 @@
++#endif

@@ -1,0 +1,16 @@
+--- a/Source/WTF/wtf/UnalignedAccess.h
++++ b/Source/WTF/wtf/UnalignedAccess.h
+@@ -100,6 +100,13 @@
+     ASSERT_WITH_SECURITY_IMPLICATION(count >= minimumCount);
+     ASSERT_WITH_SECURITY_IMPLICATION(count <= maximumCount);
+ 
++#if CPU(CHERI_PURECAP)
++    // Ordinary integer temporaries lose tags in pointer-bearing objects.
++    // The SASOS libc preserves complete aligned capabilities and overlap.
++    memmove(destination, source, count);
++    return;
++#endif
++
+     if constexpr (minimumCount < 2 * sizeof(uint16_t)) {
+         if (maximumCount <= 2 * sizeof(uint16_t) || count < 2 * sizeof(uint16_t)) {
+             copyOverlappingEnds<uint16_t>(destination, source, count);

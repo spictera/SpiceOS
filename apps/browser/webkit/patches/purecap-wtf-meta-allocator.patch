@@ -1,0 +1,270 @@
+--- a/Source/WTF/wtf/PtrTag.h
++++ b/Source/WTF/wtf/PtrTag.h
+@@ -265,7 +265,13 @@
+     requires (std::is_pointer_v<PtrType>)
+ inline T untagCodePtr(PtrType ptr)
+ {
+-    return std::bit_cast<T>(untagCodePtrImpl<PtrTagAction::DebugAssert, tag>(ptr));
++    auto untagged = untagCodePtrImpl<PtrTagAction::DebugAssert, tag>(ptr);
++#if CPU(CHERI_PURECAP)
++    if constexpr (std::is_integral_v<T> && sizeof(T) < sizeof(PtrType))
++        return static_cast<T>(__builtin_cheri_address_get(untagged));
++    else
++#endif
++        return std::bit_cast<T>(untagged);
+ }
+ 
+ template<PtrTag tag, typename PtrType>
+--- a/Source/WTF/wtf/MetaAllocator.h
++++ b/Source/WTF/wtf/MetaAllocator.h
+@@ -200,7 +200,7 @@
+     Tree m_freeSpaceSizeMap;
+     HashMap<FreeSpacePtr, CheckedPtr<FreeSpaceNode>> m_freeSpaceStartAddressMap;
+     HashMap<FreeSpacePtr, CheckedPtr<FreeSpaceNode>> m_freeSpaceEndAddressMap;
+-    HashMap<uintptr_t, size_t> m_pageOccupancyMap;
++    HashMap<size_t, size_t> m_pageOccupancyMap;
+     
+     size_t m_bytesAllocated;
+     size_t m_bytesReserved;
+--- a/Source/WTF/wtf/MetaAllocator.cpp
++++ b/Source/WTF/wtf/MetaAllocator.cpp
+@@ -29,6 +29,10 @@
+ #include "config.h"
+ #include <wtf/MetaAllocator.h>
+ 
++#if CPU(CHERI_PURECAP)
++#include <wtf/SasosMetaAllocatorCapabilities.h>
++#endif
++
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/TZoneMallocInlines.h>
+ #include <wtf/WTFConfig.h>
+@@ -36,6 +40,28 @@
+ WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
+ 
+ namespace WTF {
++
++static size_t allocationAddress(const void* pointer)
++{
++#if CPU(CHERI_PURECAP)
++    return __builtin_cheri_address_get(pointer);
++#else
++    return reinterpret_cast<size_t>(pointer);
++#endif
++}
++
++static void* capabilityForPages(void* allocation, size_t address, size_t length)
++{
++#if CPU(CHERI_PURECAP)
++    void* result = metaAllocatorCapabilityForRange(allocation, address, length);
++    RELEASE_ASSERT(result);
++    return result;
++#else
++    UNUSED_PARAM(allocation);
++    UNUSED_PARAM(length);
++    return reinterpret_cast<void*>(address);
++#endif
++}
+ 
+ WTF_MAKE_COMPACT_TZONE_ALLOCATED_IMPL(MetaAllocatorHandle);
+ DEFINE_ALLOCATOR_WITH_HEAP_IDENTIFIER(MetaAllocatorFreeSpace);
+@@ -112,12 +138,14 @@
+ 
+     MemoryPtr freeStart = m_start + newSizeInBytes;
+     size_t freeSize = sizeInBytes - newSizeInBytes;
+-    uintptr_t freeStartValue = freeStart.untaggedPtr<uintptr_t>();
+-    uintptr_t freeEnd = freeStartValue + freeSize;
+-    
+-    uintptr_t firstCompletelyFreePage = roundUpToMultipleOf(allocator.m_pageSize, freeStartValue);
+-    if (firstCompletelyFreePage < freeEnd)
+-        allocator.decrementPageOccupancy(reinterpret_cast<void*>(firstCompletelyFreePage), freeSize - (firstCompletelyFreePage - freeStartValue));
++    size_t freeStartValue = allocationAddress(freeStart.untaggedPtr());
++    size_t freeEnd = freeStartValue + freeSize;
++    
++    size_t firstCompletelyFreePage = roundUpToMultipleOf(allocator.m_pageSize, freeStartValue);
++    if (firstCompletelyFreePage < freeEnd) {
++        size_t count = freeEnd - firstCompletelyFreePage;
++        allocator.decrementPageOccupancy(capabilityForPages(freeStart.untaggedPtr(), firstCompletelyFreePage, count), count);
++    }
+ 
+     allocator.addFreeSpaceFromReleasedHandle(freeStart.retagged<FreeSpacePtrTag>(), freeSize);
+ 
+@@ -241,12 +269,12 @@
+         // of committed pages, since in the long run, smaller fragmentation means
+         // fewer committed pages and fewer failures in general.
+         
+-        uintptr_t nodeStartAsInt = node->m_start.untaggedPtr<uintptr_t>();
+-        uintptr_t firstPage = nodeStartAsInt >> m_logPageSize;
+-        uintptr_t lastPage = (nodeStartAsInt + nodeSizeInBytes - 1) >> m_logPageSize;
+-
+-        uintptr_t lastPageForLeftAllocation = (nodeStartAsInt + sizeInBytes - 1) >> m_logPageSize;
+-        uintptr_t firstPageForRightAllocation = (nodeStartAsInt + nodeSizeInBytes - sizeInBytes) >> m_logPageSize;
++        size_t nodeStartAsInt = allocationAddress(node->m_start.untaggedPtr());
++        size_t firstPage = nodeStartAsInt >> m_logPageSize;
++        size_t lastPage = (nodeStartAsInt + nodeSizeInBytes - 1) >> m_logPageSize;
++
++        size_t lastPageForLeftAllocation = (nodeStartAsInt + sizeInBytes - 1) >> m_logPageSize;
++        size_t firstPageForRightAllocation = (nodeStartAsInt + nodeSizeInBytes - sizeInBytes) >> m_logPageSize;
+         
+         if (lastPageForLeftAllocation - firstPage + 1 <= lastPage - firstPageForRightAllocation + 1) {
+             // Allocate in the left side of the returned chunk, and slide the node to the right.
+@@ -255,7 +283,7 @@
+             m_freeSpaceStartAddressMap.remove(node->m_start);
+ 
+             node->m_start += sizeInBytes;
+-            RELEASE_ASSERT(nodeStartAsInt < node->m_start.untaggedPtr<uintptr_t>() && node->m_start.untaggedPtr<uintptr_t>() < node->m_end.untaggedPtr<uintptr_t>());
++            RELEASE_ASSERT(nodeStartAsInt < allocationAddress(node->m_start.untaggedPtr()) && allocationAddress(node->m_start.untaggedPtr()) < allocationAddress(node->m_end.untaggedPtr()));
+ 
+             m_freeSpaceSizeMap.insert(node.get());
+             m_freeSpaceStartAddressMap.add(node->m_start, node.get());
+@@ -317,6 +345,14 @@
+ 
+     auto leftNeighbor = m_freeSpaceEndAddressMap.find(start);
+     auto rightNeighbor = m_freeSpaceStartAddressMap.find(end);
++#if CPU(CHERI_PURECAP)
++    if (leftNeighbor != m_freeSpaceEndAddressMap.end() &&
++        !sameMetaAllocatorAuthority(leftNeighbor->value->m_start.untaggedPtr(), start.untaggedPtr()))
++        leftNeighbor = m_freeSpaceEndAddressMap.end();
++    if (rightNeighbor != m_freeSpaceStartAddressMap.end() &&
++        !sameMetaAllocatorAuthority(start.untaggedPtr(), rightNeighbor->value->m_start.untaggedPtr()))
++        rightNeighbor = m_freeSpaceStartAddressMap.end();
++#endif
+ 
+     if (leftNeighbor != m_freeSpaceEndAddressMap.end()) {
+         // We have something we can coalesce with on the left. Remove it from the tree, and
+@@ -402,20 +438,20 @@
+ 
+ void MetaAllocator::incrementPageOccupancy(void* address, size_t sizeInBytes)
+ {
+-    uintptr_t firstPage = reinterpret_cast<uintptr_t>(address) >> m_logPageSize;
+-    uintptr_t lastPage = (reinterpret_cast<uintptr_t>(address) + sizeInBytes - 1) >> m_logPageSize;
+-
+-    uintptr_t currentPageStart = 0;
++    size_t firstPage = allocationAddress(address) >> m_logPageSize;
++    size_t lastPage = (allocationAddress(address) + sizeInBytes - 1) >> m_logPageSize;
++
++    size_t currentPageStart = 0;
+     size_t count = 0;
+     auto flushNeedPages = [&] {
+         if (!currentPageStart)
+             return;
+-        notifyNeedPage(reinterpret_cast<void*>(currentPageStart << m_logPageSize), count);
++        notifyNeedPage(capabilityForPages(address, currentPageStart << m_logPageSize, count * m_pageSize), count);
+         currentPageStart = 0;
+         count = 0;
+     };
+     
+-    for (uintptr_t page = firstPage; page <= lastPage; ++page) {
++    for (size_t page = firstPage; page <= lastPage; ++page) {
+         auto result = m_pageOccupancyMap.add(page, 1);
+         if (result.isNewEntry) {
+             m_bytesCommitted += m_pageSize;
+@@ -432,21 +468,21 @@
+ 
+ void MetaAllocator::decrementPageOccupancy(void* address, size_t sizeInBytes)
+ {
+-    uintptr_t firstPage = reinterpret_cast<uintptr_t>(address) >> m_logPageSize;
+-    uintptr_t lastPage = (reinterpret_cast<uintptr_t>(address) + sizeInBytes - 1) >> m_logPageSize;
+-
+-    uintptr_t currentPageStart = 0;
++    size_t firstPage = allocationAddress(address) >> m_logPageSize;
++    size_t lastPage = (allocationAddress(address) + sizeInBytes - 1) >> m_logPageSize;
++
++    size_t currentPageStart = 0;
+     size_t count = 0;
+     auto flushFreePages = [&] {
+         if (!currentPageStart)
+             return;
+-        notifyPageIsFree(reinterpret_cast<void*>(currentPageStart << m_logPageSize), count);
++        notifyPageIsFree(capabilityForPages(address, currentPageStart << m_logPageSize, count * m_pageSize), count);
+         currentPageStart = 0;
+         count = 0;
+     };
+     
+-    for (uintptr_t page = firstPage; page <= lastPage; ++page) {
+-        HashMap<uintptr_t, size_t>::iterator iter = m_pageOccupancyMap.find(page);
++    for (size_t page = firstPage; page <= lastPage; ++page) {
++        auto iter = m_pageOccupancyMap.find(page);
+         ASSERT(iter != m_pageOccupancyMap.end());
+         if (!--(iter->value)) {
+             m_pageOccupancyMap.remove(iter);
+@@ -463,7 +499,7 @@
+ bool MetaAllocator::isInAllocatedMemory(const AbstractLocker&, void* address)
+ {
+     ASSERT_WITH_SECURITY_IMPLICATION(m_lock.isLocked());
+-    uintptr_t page = reinterpret_cast<uintptr_t>(address) >> m_logPageSize;
++    size_t page = allocationAddress(address) >> m_logPageSize;
+     return m_pageOccupancyMap.contains(page);
+ }
+ 
+--- a/Source/WTF/wtf/RedBlackTree.h
++++ b/Source/WTF/wtf/RedBlackTree.h
+@@ -104,19 +104,32 @@
+         {
+             m_left = nullptr;
+             m_right = nullptr;
++#if CPU(CHERI_PURECAP)
++            m_parent = nullptr;
++            m_color = Red;
++#else
+             m_parentAndRed = 1; // initialize to red
++#endif
+         }
+         
+         // NOTE: these methods should pack the parent and red into a single
+         // word. But doing so appears to reveal a bug in the compiler.
+         NodeType* parent() const
+         {
++#if CPU(CHERI_PURECAP)
++            return m_parent;
++#else
+             return reinterpret_cast<NodeType*>(m_parentAndRed & ~static_cast<uintptr_t>(1));
++#endif
+         }
+         
+         void setParent(NodeType* newParent)
+         {
++#if CPU(CHERI_PURECAP)
++            m_parent = newParent;
++#else
+             m_parentAndRed = reinterpret_cast<uintptr_t>(newParent) | (m_parentAndRed & 1);
++#endif
+         }
+         
+         NodeType* left() const
+@@ -141,22 +154,35 @@
+         
+         Color color() const
+         {
++#if CPU(CHERI_PURECAP)
++            return m_color;
++#else
+             if (m_parentAndRed & 1)
+                 return Red;
+             return Black;
++#endif
+         }
+         
+         void setColor(Color value)
+         {
++#if CPU(CHERI_PURECAP)
++            m_color = value;
++#else
+             if (value == Red)
+                 m_parentAndRed |= 1;
+             else
+                 m_parentAndRed &= ~static_cast<uintptr_t>(1);
++#endif
+         }
+         
+         CheckedPtr<NodeType> m_left;
+         CheckedPtr<NodeType> m_right;
++#if CPU(CHERI_PURECAP)
++        NodeType* m_parent { nullptr };
++        Color m_color { Red };
++#else
+         uintptr_t m_parentAndRed;
++#endif
+     };
+ 
+     class Node : public NodeBase, public CanMakeCheckedPtr<Node> {

@@ -1,0 +1,33 @@
+--- a/Source/JavaScriptCore/runtime/VMInlines.h
++++ b/Source/JavaScriptCore/runtime/VMInlines.h
+@@ -91,4 +91,9 @@
+     if (!frame->isNativeCalleeFrame() && !frame->isZombieFrame()) [[likely]]
+         return frame;
++#if CPU(CHERI_PURECAP)
++    // Managed frames link directly to their caller and terminate at the root.
++    frame = CallFrame::firstNonNativeFrame(frame->callerFrame());
++    ASSERT(!frame || !frame->isZombieFrame());
++#else
+     EntryFrame* entryFrame = topEntryFrame;
+     do {
+@@ -96,4 +101,5 @@
+         ASSERT(!frame || !frame->isZombieFrame());
+     } while (frame && frame->isNativeCalleeFrame());
++#endif
+     return frame;
+ }
+--- a/Source/JavaScriptCore/interpreter/CallFrameInlines.h
++++ b/Source/JavaScriptCore/interpreter/CallFrameInlines.h
+@@ -100,8 +100,10 @@
+ inline bool CallFrame::isZombieFrame() const
+ {
+-#if !CPU(CHERI_PURECAP)
++#if CPU(CHERI_PURECAP)
++    if (!callee().isCell())
++#else
+     if (callee().isNativeCallee())
++#endif
+         return false;
+-#endif
+     return jsCallee() == jsCallee()->realm()->zombieFrameCallee();
+ }

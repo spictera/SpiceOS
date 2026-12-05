@@ -1,0 +1,27 @@
+--- a/Source/WTF/wtf/Int128.h
++++ b/Source/WTF/wtf/Int128.h
+@@ -1180,6 +1180,10 @@
+ 
+ WTF_EXPORT_PRIVATE void printInternal(PrintStream&, UInt128);
+ WTF_EXPORT_PRIVATE void printInternal(PrintStream&, Int128);
++#if CPU(CHERI_PURECAP)
++WTF_EXPORT_PRIVATE void printInternal(PrintStream&, uintptr_t);
++WTF_EXPORT_PRIVATE void printInternal(PrintStream&, intptr_t);
++#endif
+ 
+ }  // namespace WTF
+ 
+--- a/Source/WTF/wtf/Int128.cpp
++++ b/Source/WTF/wtf/Int128.cpp
+@@ -317,6 +317,11 @@
+ WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
+ }
+ 
++#if CPU(CHERI_PURECAP)
++void printInternal(PrintStream& out, uintptr_t value) { out.print(reinterpret_cast<void*>(value)); }
++void printInternal(PrintStream& out, intptr_t value) { out.print(reinterpret_cast<void*>(value)); }
++#endif
++
+ void printInternal(PrintStream& out, Int128 value)
+ {
+     if (value >= 0) {

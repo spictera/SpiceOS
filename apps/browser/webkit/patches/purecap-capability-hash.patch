@@ -1,0 +1,29 @@
+--- a/Source/WTF/wtf/HashFunctions.h
++++ b/Source/WTF/wtf/HashFunctions.h
+@@ -72,8 +72,12 @@
+         static unsigned hash(T key)
+         {
+ #if CPU(CHERI_PURECAP)
++            // uintptr_t/intptr_t are 16-byte capability integers on this ABI;
++            // hashing their low 64-bit address preserves equality exactly for
++            // integers without truncating pointer provenance into a value.
+             if constexpr (std::is_same_v<T, uintptr_t> || std::is_same_v<T, intptr_t>)
+-                return intHash(static_cast<uint64_t>(key));
++                return intHash(static_cast<uint64_t>(__builtin_cheri_address_get(
++                    reinterpret_cast<void const*>(key))));
+             else
+ #endif
+                 return intHash(static_cast<typename SizedUnsignedTrait<sizeof(T)>::Type>(key));
+@@ -211,6 +215,12 @@
+     template<> struct DefaultHash<unsigned long> : IntHash<unsigned long> { };
+     template<> struct DefaultHash<long long> : IntHash<unsigned long long> { };
+     template<> struct DefaultHash<unsigned long long> : IntHash<unsigned long long> { };
++#if CPU(CHERI_PURECAP)
++    // uintptr_t is `unsigned __intcap`, a distinct 16-byte type, not any of
++    // the fixed-width integers above. Address-only hashing matches PtrHash.
++    template<> struct DefaultHash<uintptr_t> : IntHash<uintptr_t> { };
++    template<> struct DefaultHash<intptr_t> : IntHash<intptr_t> { };
++#endif
+ 
+ #if defined(_NATIVE_WCHAR_T_DEFINED)
+     template<> struct DefaultHash<wchar_t> : IntHash<wchar_t> { };

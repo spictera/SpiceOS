@@ -1,0 +1,21 @@
+--- a/Source/WTF/wtf/PlatformCPU.h
++++ b/Source/WTF/wtf/PlatformCPU.h
+@@ -285,8 +285,17 @@
+ #define WTF_CPU_UNKNOWN 1
+ #endif
+ 
++/* Capability width is distinct from address and integer-register width.
++ * This classification does not make pointer packing or JSC values purecap-safe. */
+ /* __LP64__ is not defined on 64bit Windows since it uses LLP64. Using __SIZEOF_POINTER__ is simpler. */
+-#if __SIZEOF_POINTER__ == 8
++#if defined(__CHERI_PURE_CAPABILITY__)
++#if !defined(__riscv_xlen) || __riscv_xlen != 64 || __CHERI_ADDRESS_BITS__ != 64 || __CHERI_CAPABILITY_WIDTH__ != 128 || __SIZEOF_POINTER__ != 16
++#error "Unsupported purecap ABI"
++#endif
++#define WTF_CPU_CHERI_PURECAP 1
++#define WTF_CPU_CAPABILITY128 1
++#define WTF_CPU_ADDRESS64 1
++#elif __SIZEOF_POINTER__ == 8
+ #define WTF_CPU_ADDRESS64 1
+ #elif __SIZEOF_POINTER__ == 4
+ #define WTF_CPU_ADDRESS32 1

@@ -1,0 +1,28 @@
+--- a/Source/JavaScriptCore/heap/ConservativeRoots.cpp
++++ b/Source/JavaScriptCore/heap/ConservativeRoots.cpp
+@@ -36,6 +36,9 @@
+ #include "MarkedBlockInlines.h"
+ #include "WasmCallee.h"
+ #include <wtf/OSAllocator.h>
++#if OS(SASOS) && CPU(CHERI_PURECAP)
++#include <wtf/SasosRootCandidates.h>
++#endif
+ 
+ WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
+ 
+@@ -221,8 +224,15 @@
+     {
+ #endif
+         constexpr bool lookForWasmCallees = false;
++#if OS(SASOS) && CPU(CHERI_PURECAP)
++        bool valid = WTF::sasosVisitRootCandidates(begin, end, [&](void* candidate) {
++            genericAddPointer<lookForWasmCallees>(static_cast<char*>(candidate), markingVersion, newlyAllocatedVersion, jsGCFilter, boxedWasmCalleeFilter, markHook);
++        });
++        RELEASE_ASSERT(valid);
++#else
+         for (char** it = static_cast<char**>(begin); it != static_cast<char**>(end); ++it)
+             genericAddPointer<lookForWasmCallees>(*it, markingVersion, newlyAllocatedVersion, jsGCFilter, boxedWasmCalleeFilter, markHook);
++#endif
+     }
+ }
+ 

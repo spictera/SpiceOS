@@ -1,0 +1,66 @@
+--- a/Source/WTF/wtf/unix/LanguageUnix.cpp
++++ b/Source/WTF/wtf/unix/LanguageUnix.cpp
+@@ -21,7 +21,11 @@
+ #include "config.h"
+ #include <wtf/Language.h>
+ 
++#if OS(SASOS)
++#include <unicode/uloc.h>
++#else
+ #include <locale.h>
++#endif
+ #include <wtf/Vector.h>
+ #include <wtf/text/WTFString.h>
+ 
+@@ -32,7 +36,14 @@
+ // always the same value.
+ static String platformLanguage()
+ {
++#if OS(SASOS)
++    auto localeDefault = String::fromLatin1(uloc_getDefault());
++    if (equalIgnoringASCIICase(localeDefault, "en_US_POSIX"_s))
++        return "en-US"_s;
++    localeDefault = localeDefault.left(localeDefault.find('@'));
++#else
+     auto localeDefault = String::fromLatin1(setlocale(LC_CTYPE, nullptr));
++#endif
+     if (localeDefault.isEmpty() || equalIgnoringASCIICase(localeDefault, "C"_s) || equalIgnoringASCIICase(localeDefault, "POSIX"_s))
+         return "en-US"_s;
+ 
+--- a/Source/WTF/wtf/text/unix/TextBreakIteratorInternalICUUnix.cpp
++++ b/Source/WTF/wtf/text/unix/TextBreakIteratorInternalICUUnix.cpp
+@@ -20,22 +20,34 @@
+ #include "config.h"
+ #include <wtf/text/TextBreakIteratorInternalICU.h>
+ 
++#if OS(SASOS)
++#include <unicode/uloc.h>
++#else
+ #include <locale.h>
++#endif
+ 
+ namespace WTF {
+ 
+ const char* currentSearchLocaleID()
+ {
++#if OS(SASOS)
++    return uloc_getDefault();
++#else
+     if (auto* localeDefault = setlocale(LC_MESSAGES, nullptr))
+         return localeDefault;
+     return "";
++#endif
+ }
+ 
+ const char* currentTextBreakLocaleID()
+ {
++#if OS(SASOS)
++    return uloc_getDefault();
++#else
+     if (auto* localeDefault = setlocale(LC_MESSAGES, nullptr))
+         return localeDefault;
+     return "en_us";
++#endif
+ }
+ 
+ }

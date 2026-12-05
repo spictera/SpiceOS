@@ -1,0 +1,62 @@
+--- a/Source/WTF/wtf/StdLibExtras.h
++++ b/Source/WTF/wtf/StdLibExtras.h
+@@ -51,6 +51,11 @@
+ #include <wtf/TypeTraits.h>
+ #include <wtf/Variant.h>
+ #include <wtf/text/Latin1Character.h>
++
++#if OS(SASOS) && HAVE(MEMMEM) && !(__GNU_VISIBLE || __POSIX_VISIBLE >= 202405)
++// Newlib provides memmem, but strict C++ hides its nonstandard declaration.
++extern "C" void* memmem(const void*, size_t, const void*, size_t);
++#endif
+ 
+ WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
+ 
+--- a/Source/WTF/wtf/ThreadSpecific.h
++++ b/Source/WTF/wtf/ThreadSpecific.h
+@@ -107,14 +107,14 @@
+     void setInTLS(Data*);
+     void static destroy(void* ptr);
+ 
+-#if USE(PTHREADS)
++#if USE(PTHREADS) || OS(SASOS)
+     pthread_key_t m_key { };
+ #elif OS(WINDOWS)
+     int m_key;
+ #endif
+ };
+ 
+-#if USE(PTHREADS)
++#if USE(PTHREADS) || OS(SASOS)
+ 
+ template<typename T, CanBeGCThread canBeGCThread>
+ inline ThreadSpecific<T, canBeGCThread>::ThreadSpecific()
+@@ -174,7 +174,7 @@
+ {
+     Data* data = static_cast<Data*>(ptr);
+ 
+-#if USE(PTHREADS)
++#if USE(PTHREADS) || OS(SASOS)
+     // We want get() to keep working while data destructor works, because it can be called indirectly by the destructor.
+     // Some pthreads implementations zero out the pointer before calling destroy(), so we temporarily reset it.
+     pthread_setspecific(data->owner->m_key, ptr);
+
+--- a/Source/WTF/wtf/SafeStrerror.cpp
++++ b/Source/WTF/wtf/SafeStrerror.cpp
+@@ -32,6 +32,16 @@
+ #include <wtf/Platform.h>
+ #include <wtf/text/CString.h>
+ #include <wtf/text/MakeString.h>
++
++#if OS(SASOS)
++// Newlib hides these declarations in strict C++ mode.
++#if !__GNU_VISIBLE && __POSIX_VISIBLE < 200112
++extern "C" int strerror_r(int, char*, size_t) __asm__("__xpg_strerror_r");
++#endif
++#if __POSIX_VISIBLE < 200809
++extern "C" size_t strnlen(const char*, size_t);
++#endif
++#endif
+ 
+ namespace WTF {
+ 

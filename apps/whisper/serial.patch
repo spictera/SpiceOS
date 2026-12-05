@@ -1,0 +1,390 @@
+--- a/whisper.cpp
++++ b/whisper.cpp
+@@ -28,13 +28,10 @@
+ #include <cstdio>
+ #include <cstdarg>
+ #include <cstring>
+-#include <fstream>
+ #include <map>
+ #include <set>
+ #include <string>
+-#include <thread>
+ #include <vector>
+-#include <regex>
+ #include <random>
+ #include <functional>
+ 
+@@ -2835,22 +2832,8 @@
+     mel.data.resize(mel.n_mel * mel.n_len);
+ 
+ 
+-    {
+-        std::vector<std::thread> workers(n_threads - 1);
+-        for (int iw = 0; iw < n_threads - 1; ++iw) {
+-            workers[iw] = std::thread(
+-                    log_mel_spectrogram_worker_thread, iw + 1, std::cref(hann), samples_padded,
+-                    n_samples + stage_2_pad, frame_size, frame_step, n_threads,
+-                    std::cref(filters), std::ref(mel));
+-        }
+-
+-        // main thread
+-        log_mel_spectrogram_worker_thread(0, hann, samples_padded, n_samples + stage_2_pad, frame_size, frame_step, n_threads, filters, mel);
+-
+-        for (int iw = 0; iw < n_threads - 1; ++iw) {
+-            workers[iw].join();
+-        }
+-    }
++    log_mel_spectrogram_worker_thread(0, hann, samples_padded, n_samples + stage_2_pad,
++            frame_size, frame_step, 1, filters, mel);
+ 
+     // clamping and normalization
+     double mmax = -1e20;
+@@ -2872,79 +2855,10 @@
+ 
+     wstate.t_mel_us += ggml_time_us() - t_start_us;
+ 
+-    // Dump log_mel_spectrogram
+-    if (debug) {
+-        std::ofstream outFile("log_mel_spectrogram.json");
+-        outFile << "[";
+-        for (uint64_t i = 0; i < mel.data.size() - 1; i++) {
+-            outFile << mel.data[i] << ", ";
+-        }
+-        outFile << mel.data[mel.data.size() - 1] << "]";
+-        outFile.close();
+-    }
+-
+     return true;
+ }
+ 
+-// split text into tokens
+-//
+-// ref: https://github.com/openai/gpt-2/blob/a74da5d99abaaba920de8131d64da2862a8f213b/src/encoder.py#L53
+-//
+-// Regex (Python):
+-// r"""'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
+-//
+-// Regex (C++):
+-// R"('s|'t|'re|'ve|'m|'ll|'d| ?[[:alpha:]]+| ?[[:digit:]]+| ?[^\s[:alpha:][:digit:]]+|\s+(?!\S)|\s+)"
+-//
+-static std::vector<whisper_vocab::id> tokenize(const whisper_vocab & vocab, const std::string & text) {
+-    std::vector<std::string> words;
+-
+-    // first split the text into words
+-    {
+-        std::string str = text;
+-        std::string pat = R"('s|'t|'re|'ve|'m|'ll|'d| ?[[:alpha:]]+| ?[[:digit:]]+| ?[^\s[:alpha:][:digit:]]+|\s+(?!\S)|\s+)";
+-
+-        std::regex re(pat);
+-        std::smatch m;
+-
+-        while (std::regex_search(str, m, re)) {
+-            for (auto x : m) {
+-                words.push_back(x);
+-            }
+-            str = m.suffix();
+-        }
+-    }
+-
+-    // find the longest tokens that form the words:
+-    std::vector<whisper_vocab::id> tokens;
+-    for (const auto & word : words) {
+-        if (word.empty()) continue;
+-
+-        int i = 0;
+-        int n = word.size();
+-        while (i < n) {
+-            int j = n;
+-            bool found = false;
+-            while (j > i) {
+-                auto sub = word.substr(i, j-i);
+-                auto it = vocab.token_to_id.find(sub);
+-                if (it != vocab.token_to_id.end()) {
+-                    tokens.push_back(it->second);
+-                    i = j;
+-                    found = true;
+-                    break;
+-                }
+-                --j;
+-            }
+-            if (!found) {
+-                WHISPER_LOG_ERROR("unknown token\n");
+-                ++i;
+-            }
+-        }
+-    }
+ 
+-    return tokens;
+-}
+ 
+ //
+ // interface implementation
+@@ -3178,31 +3092,24 @@
+ struct whisper_context * whisper_init_from_file_with_params_no_state(const char * path_model, struct whisper_context_params params) {
+     WHISPER_LOG_INFO("%s: loading model from '%s'\n", __func__, path_model);
+ 
+-    auto fin = std::ifstream(path_model, std::ios::binary);
++    FILE * fin = std::fopen(path_model, "rb");
+     if (!fin) {
+         WHISPER_LOG_ERROR("%s: failed to open '%s'\n", __func__, path_model);
+         return nullptr;
+     }
+ 
++    // Batch model reads across DOS IPC, including the short vocabulary records.
++    std::setvbuf(fin, nullptr, _IOFBF, 64 * 1024);
+     whisper_model_loader loader = {};
+-
+-    loader.context = &fin;
+-
+-    loader.read = [](void * ctx, void * output, size_t read_size) {
+-        std::ifstream * fin = (std::ifstream*)ctx;
+-        fin->read((char *)output, read_size);
+-        return read_size;
++    loader.context = fin;
++    loader.read = [](void * ctx, void * output, size_t size) {
++        return std::fread(output, 1, size, static_cast<FILE *>(ctx));
+     };
+-
+     loader.eof = [](void * ctx) {
+-        std::ifstream * fin = (std::ifstream*)ctx;
+-        return fin->eof();
+-    };
+-
+-    loader.close = [](void * ctx) {
+-        std::ifstream * fin = (std::ifstream*)ctx;
+-        fin->close();
++        FILE * file = static_cast<FILE *>(ctx);
++        return std::feof(file) || std::ferror(file);
+     };
++    loader.close = [](void * ctx) { std::fclose(static_cast<FILE *>(ctx)); };
+ 
+     auto ctx = whisper_init_with_params_no_state(&loader, params);
+ 
+@@ -3507,18 +3414,11 @@
+ }
+ 
+ int whisper_tokenize(struct whisper_context * ctx, const char * text, whisper_token * tokens, int n_max_tokens) {
+-    const auto res = tokenize(ctx->vocab, text);
+-
+-    if (n_max_tokens < (int) res.size()) {
+-        WHISPER_LOG_ERROR("%s: too many resulting tokens: %d (max %d)\n", __func__, (int) res.size(), n_max_tokens);
+-        return -1;
+-    }
+-
+-    for (int i = 0; i < (int) res.size(); i++) {
+-        tokens[i] = res[i];
+-    }
+-
+-    return res.size();
++    (void)ctx;
++    (void)text;
++    (void)tokens;
++    (void)n_max_tokens;
++    return -1; // This prototype accepts audio without a text prompt.
+ }
+ 
+ int whisper_lang_max_id() {
+@@ -4312,7 +4212,7 @@
+     struct whisper_full_params result = {
+         /*.strategy          =*/ strategy,
+ 
+-        /*.n_threads         =*/ std::min(4, (int32_t) std::thread::hardware_concurrency()),
++        /*.n_threads         =*/ 1,
+         /*.n_max_text_ctx    =*/ 16384,
+         /*.offset_ms         =*/ 0,
+         /*.duration_ms       =*/ 0,
+@@ -5079,7 +4979,8 @@
+         // initial prompt
+         if (!params.prompt_tokens && params.initial_prompt) {
+             prompt_tokens.resize(1024);
+-            prompt_tokens.resize(whisper_tokenize(ctx, params.initial_prompt, prompt_tokens.data(), prompt_tokens.size()));
++            WHISPER_LOG_ERROR("SASOS Whisper: initial prompts are unavailable\n");
++            return -1;
+             params.prompt_tokens   = prompt_tokens.data();
+             params.prompt_n_tokens = prompt_tokens.size();
+         }
+@@ -5338,23 +5239,7 @@
+                         }
+                     };
+ 
+-                    const int n_threads = std::min(params.n_threads, n_decoders_cur);
+-
+-                    if (n_threads == 1) {
+-                        process();
+-                    } else {
+-                        std::vector<std::thread> threads(n_threads - 1);
+-
+-                        for (int t = 0; t < n_threads - 1; ++t) {
+-                            threads[t] = std::thread(process);
+-                        }
+-
+-                        process();
+-
+-                        for (int t = 0; t < n_threads - 1; ++t) {
+-                            threads[t].join();
+-                        }
+-                    }
++                    process();
+                 }
+ 
+                 beam_candidates.clear();
+@@ -5585,23 +5470,7 @@
+                             }
+                         };
+ 
+-                        const int n_threads = std::min(params.n_threads, n_decoders_cur);
+-
+-                        if (n_threads == 1) {
+-                            process();
+-                        } else {
+-                            std::vector<std::thread> threads(n_threads - 1);
+-
+-                            for (int t = 0; t < n_threads - 1; ++t) {
+-                                threads[t] = std::thread(process);
+-                            }
+-
+-                            process();
+-
+-                            for (int t = 0; t < n_threads - 1; ++t) {
+-                                threads[t].join();
+-                            }
+-                        }
++                        process();
+                     }
+ 
+                     state->t_sample_us += ggml_time_us() - t_start_sample_us;
+@@ -5820,113 +5689,9 @@
+         const float * samples,
+         int n_samples,
+         int n_processors) {
+-    if (n_processors == 1) {
+-        return whisper_full(ctx, params, samples, n_samples);
+-    }
+-    int ret = 0;
+-
+-    // prepare separate states for each thread
+-    std::vector<whisper_state*> states;
+-
+-    const int offset_samples = (WHISPER_SAMPLE_RATE*params.offset_ms)/1000;
+-    const int n_samples_per_processor = (n_samples - offset_samples)/n_processors;
+-
+-    // the calling thread will process the first chunk
+-    // while the other threads will process the remaining chunks
+-
+-    std::vector<std::thread> workers(n_processors - 1);
+-    for (int i = 0; i < n_processors - 1; ++i) {
+-        // create a new state for each thread
+-        states.push_back(whisper_init_state(ctx));
+-
+-        const int start_samples = offset_samples + (i + 1)*n_samples_per_processor;
+-        const int n_samples_cur = (i == n_processors - 2) ? n_samples - start_samples : n_samples_per_processor;
+-
+-        auto params_cur = params;
+-
+-        params_cur.offset_ms = 0;
+-        params_cur.print_progress = false;
+-        params_cur.print_realtime = false;
+-
+-        params_cur.new_segment_callback = nullptr;
+-        params_cur.new_segment_callback_user_data = nullptr;
+-
+-        params_cur.progress_callback = nullptr;
+-        params_cur.progress_callback_user_data = nullptr;
+-
+-        workers[i] = std::thread(whisper_full_with_state, ctx, states[i], std::move(params_cur), samples + start_samples, n_samples_cur);
+-    }
+-
+-    {
+-        auto params_cur = params;
+-
+-        // We need to disable the print real-time for this one as well, otherwise it will show only for the first chunk.
+-        params_cur.print_realtime = false;
+-
+-        // Run the first transformation using default state but only for the first chunk.
+-        ret = whisper_full_with_state(ctx, ctx->state, std::move(params_cur), samples, offset_samples + n_samples_per_processor);
+-    }
+-
+-    for (int i = 0; i < n_processors - 1; ++i) {
+-        workers[i].join();
+-    }
+-
+-    const int64_t offset_t = (int64_t) params.offset_ms/10.0;
+-
+-    // combine results into result_state->result_all from all other states
+-    for (int i = 0; i < n_processors - 1; ++i) {
+-        auto& results_i = states[i]->result_all;
+-
+-        for (auto& result : results_i) {
+-            // correct the segment timestamp taking into account the offset
+-            result.t0 += 100 * ((i + 1) * n_samples_per_processor) / WHISPER_SAMPLE_RATE + offset_t;
+-            result.t1 += 100 * ((i + 1) * n_samples_per_processor) / WHISPER_SAMPLE_RATE + offset_t;
+-
+-            // make sure that segments are not overlapping
+-            if (!ctx->state->result_all.empty()) {
+-                result.t0 = std::max(result.t0, ctx->state->result_all.back().t1);
+-            }
+-
+-            ctx->state->result_all.push_back(std::move(result));
+-
+-            // call the new_segment_callback for each segment
+-            if (params.new_segment_callback) {
+-                params.new_segment_callback(ctx, ctx->state, 1, params.new_segment_callback_user_data);
+-            }
+-        }
+-
+-        ctx->state->t_mel_us += states[i]->t_mel_us;
+-
+-        ctx->state->t_sample_us += states[i]->t_sample_us;
+-        ctx->state->t_encode_us += states[i]->t_encode_us;
+-        ctx->state->t_decode_us += states[i]->t_decode_us;
+-        ctx->state->t_batchd_us += states[i]->t_batchd_us;
+-        ctx->state->t_prompt_us += states[i]->t_prompt_us;
+-
+-        ctx->state->n_sample += states[i]->n_sample;
+-        ctx->state->n_encode += states[i]->n_encode;
+-        ctx->state->n_decode += states[i]->n_decode;
+-        ctx->state->n_batchd += states[i]->n_batchd;
+-        ctx->state->n_prompt += states[i]->n_prompt;
+-
+-        whisper_free_state(states[i]);
+-    }
+-
+-    // average the timings
+-    ctx->state->t_mel_us    /= n_processors;
+-    ctx->state->t_sample_us /= n_processors;
+-    ctx->state->t_encode_us /= n_processors;
+-    ctx->state->t_decode_us /= n_processors;
+-
+-    // print information about the audio boundaries
+-    WHISPER_LOG_WARN("\n");
+-    WHISPER_LOG_WARN("%s: the audio has been split into %d chunks at the following times:\n", __func__, n_processors);
+-    for (int i = 0; i < n_processors - 1; ++i) {
+-        WHISPER_LOG_WARN("%s: split %d - %s\n", __func__, (i + 1), to_timestamp(100*((i + 1)*n_samples_per_processor)/WHISPER_SAMPLE_RATE + offset_t).c_str());
+-    }
+-    WHISPER_LOG_WARN("%s: the transcription quality may be degraded near these boundaries\n", __func__);
+-
+-    return ret;
++    (void)n_processors;
++    params.n_threads = 1;
++    return whisper_full(ctx, params, samples, n_samples);
+ }
+ 
+ int whisper_full_n_segments_from_state(struct whisper_state * state) {
+@@ -6139,16 +5904,7 @@
+ 
+         const int64_t t0 = ggml_time_us();
+ 
+-        std::vector<std::thread> threads(k - 1);
+-        for (int32_t th = 0; th < k - 1; ++th) {
+-            threads[th] = std::thread(helper, th);
+-        }
+-
+-        helper(k - 1);
+-
+-        for (int32_t th = 0; th < k - 1; ++th) {
+-            threads[th].join();
+-        }
++        for (int th = 0; th < k; ++th) helper(th);
+ 
+         const int64_t t1 = ggml_time_us();
+ 

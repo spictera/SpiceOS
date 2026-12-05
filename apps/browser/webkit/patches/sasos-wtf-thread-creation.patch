@@ -1,0 +1,93 @@
+--- a/Source/WTF/wtf/posix/ThreadingPOSIX.cpp
++++ b/Source/WTF/wtf/posix/ThreadingPOSIX.cpp
+@@ -721,6 +721,7 @@
+ 
+ #else // OS(SASOS)
+ 
++#include <sasos/memory_page.h>
+ #include <time.h>
+ 
+ namespace WTF {
+@@ -740,6 +741,82 @@
+ {
+     Locker locker { m_mutex };
+     m_handle = handle;
++}
++
++bool Thread::establishHandle(NewThreadContext& context, StackAllocationSpecification stackSpec, QOS, SchedulingPolicy policy)
++{
++    if (policy != SchedulingPolicy::Other || stackSpec.isKind(StackAllocationSpecification::Kind::SizeAndLocation))
++        return false;
++
++    constexpr size_t defaultStack = 512 * 1024;
++    constexpr size_t alignment = EXEC_MEMORY_PAGE_SIZE;
++    size_t requested = stackSpec.isKind(StackAllocationSpecification::Kind::Default) ? defaultStack : stackSpec.sizeBytes();
++    if (!requested || requested > SIZE_MAX - (alignment - 1))
++        return false;
++    size_t rounded = (requested + alignment - 1) & ~(alignment - 1);
++
++    pthread_attr_t attributes;
++    if (pthread_attr_init(&attributes))
++        return false;
++
++    size_t minimum;
++    int error = pthread_attr_getstacksize(&attributes, &minimum);
++    if (!error)
++        error = pthread_attr_setstacksize(&attributes, std::max(rounded, minimum));
++
++    pthread_t handle;
++    if (!error) {
++        error = pthread_create(&handle, &attributes, [](void* argument) -> void* {
++            Thread::entryPoint(static_cast<NewThreadContext*>(argument));
++            return nullptr;
++        }, &context);
++    }
++    pthread_attr_destroy(&attributes);
++    if (error)
++        return false;
++
++    establishPlatformSpecificHandle(handle);
++    return true;
++}
++
++void Thread::initializeCurrentThreadInternal(const char*)
++{
++    initializeCurrentThreadEvenIfNonWTFCreated();
++}
++
++void Thread::initializeSchedulingAttributes()
++{
++}
++
++void Thread::updateSchedulingAttributes(SchedulingState) const
++{
++}
++
++void Thread::changePriority(int)
++{
++}
++
++int Thread::waitForCompletion()
++{
++    pthread_t handle;
++    {
++        Locker locker { m_mutex };
++        handle = m_handle;
++    }
++
++    int error = pthread_join(handle, nullptr);
++    if (!error) {
++        Locker locker { m_mutex };
++        didJoin();
++    }
++    return error;
++}
++
++void Thread::detach()
++{
++    Locker locker { m_mutex };
++    if (!pthread_detach(m_handle))
++        didBecomeDetached();
+ }
+ 
+ } // namespace WTF

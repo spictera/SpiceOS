@@ -1,0 +1,55 @@
+--- a/Source/JavaScriptCore/bytecode/ValueProfile.h
++++ b/Source/JavaScriptCore/bytecode/ValueProfile.h
+@@ -34,0 +35,3 @@
++#if CPU(CHERI_PURECAP)
++#include "PurecapValueProfileBucket.h"
++#endif
+@@ -57,0 +61 @@
++#if !CPU(CHERI_PURECAP)
+@@ -63,0 +68,12 @@
++#endif
++
++    JSValue sampleAt(unsigned index) const
++    {
++        ASSERT(index < totalNumberOfBuckets);
++#if CPU(CHERI_PURECAP)
++        return JSValue::decode(m_buckets[index].load());
++#else
++        return JSValue::decodeConcurrent(&m_buckets[index]);
++#endif
++    }
++
+@@ -66,0 +83,3 @@
++#if CPU(CHERI_PURECAP)
++            m_buckets[i] = EncodedJSValue::empty();
++#else
+@@ -67,0 +87 @@
++#endif
+@@ -74 +94 @@
+-            if (!!JSValue::decodeConcurrent(&m_buckets[i]))
++            if (!!sampleAt(i))
+@@ -101 +121 @@
+-            JSValue value = JSValue::decodeConcurrent(&m_buckets[i]);
++            JSValue value = sampleAt(i);
+@@ -117 +137,5 @@
+-            JSValue value = JSValue::decodeConcurrent(&m_buckets[i]);
++#if CPU(CHERI_PURECAP)
++            JSValue value = JSValue::decode(m_buckets[i].take());
++#else
++            JSValue value = sampleAt(i);
++#endif
+@@ -122,0 +147 @@
++#if !CPU(CHERI_PURECAP)
+@@ -123,0 +149 @@
++#endif
+@@ -137,0 +164,3 @@
++#if CPU(CHERI_PURECAP)
++    PurecapValueProfileBucket m_buckets[totalNumberOfBuckets];
++#else
+@@ -138,0 +168 @@
++#endif
+--- a/Source/JavaScriptCore/tools/HeapVerifier.cpp
++++ b/Source/JavaScriptCore/tools/HeapVerifier.cpp
+@@ -334 +334 @@
+-                    JSValue value = JSValue::decode(valueProfile.m_buckets[i]);
++                    JSValue value = valueProfile.sampleAt(i);

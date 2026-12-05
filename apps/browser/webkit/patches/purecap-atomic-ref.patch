@@ -1,0 +1,155 @@
+--- a/Source/WTF/wtf/Atomics.h
++++ b/Source/WTF/wtf/Atomics.h
+@@ -30,7 +30,18 @@
+ #include <wtf/StdIntExtras.h>
+ #include <wtf/StdLibExtras.h>
+ 
++#if CPU(CHERI_PURECAP) && OS(SASOS) && !defined(__cpp_lib_atomic_ref)
++#include <wtf/SasosAtomicRef.h>
++#endif
++
+ namespace WTF {
++
++template<typename T>
++#if CPU(CHERI_PURECAP) && OS(SASOS) && !defined(__cpp_lib_atomic_ref)
++using AtomicReference = SasosAtomicRef<T>;
++#else
++using AtomicReference = std::atomic_ref<T>;
++#endif
+ 
+ // Unlike C++, code using WTF's atomics may rely on multi-copy atomicity: a store, atomic or not, becomes
+ // visible to all other threads at the same time (the storing thread may see it earlier). ARM64 and x86_64
+@@ -119,7 +130,7 @@
+     if constexpr (order == MemoryOrder::FullyFenced) {
+ #if CPU(X86) || CPU(X86_64) || (CPU(ARM64) && defined(__ARM_FEATURE_ATOMICS))
+         if constexpr ((std::is_integral_v<T> || std::is_pointer_v<T> || std::is_enum_v<T>) && sizeof(T) <= sizeof(uint64_t))
+-            static_assert(std::atomic_ref<T>::is_always_lock_free);
++            static_assert(AtomicReference<T>::is_always_lock_free);
+         else
+             std::atomic_thread_fence(std::memory_order_seq_cst);
+ #else
+@@ -357,7 +368,7 @@
+ inline T atomicLoad(T* location)
+ {
+     static_assert(isValidLoadOrder(order));
+-    T result = std::atomic_ref<T>(*location).load(toStdMemoryOrder(order));
++    T result = AtomicReference<T>(*location).load(toStdMemoryOrder(order));
+     compilerFenceAfter<order>();
+     return result;
+ }
+@@ -366,7 +377,7 @@
+ inline T atomicLoadFullyFenced(T* location)
+ {
+     compilerFenceBefore<MemoryOrder::FullyFenced>();
+-    T result = std::atomic_ref<T>(*location).fetch_add(T(), toStdMemoryOrder(MemoryOrder::FullyFenced));
++    T result = AtomicReference<T>(*location).fetch_add(T(), toStdMemoryOrder(MemoryOrder::FullyFenced));
+     fenceAfterReadModifyWriteIfNecessary<MemoryOrder::FullyFenced, T>();
+     compilerFenceAfter<MemoryOrder::FullyFenced>();
+     return result;
+@@ -377,14 +388,14 @@
+ {
+     static_assert(isValidStoreOrder(order));
+     compilerFenceBefore<order>();
+-    std::atomic_ref<T>(*location).store(newValue, toStdMemoryOrder(order));
++    AtomicReference<T>(*location).store(newValue, toStdMemoryOrder(order));
+ }
+ 
+ template<typename T>
+ inline void atomicStoreFullyFenced(T* location, T newValue)
+ {
+     compilerFenceBefore<MemoryOrder::FullyFenced>();
+-    std::atomic_ref<T>(*location).exchange(newValue, toStdMemoryOrder(MemoryOrder::FullyFenced));
++    AtomicReference<T>(*location).exchange(newValue, toStdMemoryOrder(MemoryOrder::FullyFenced));
+     fenceAfterReadModifyWriteIfNecessary<MemoryOrder::FullyFenced, T>();
+     compilerFenceAfter<MemoryOrder::FullyFenced>();
+ }
+@@ -394,7 +405,7 @@
+ {
+     T expectedOrActual = expected;
+     compilerFenceBefore<order>();
+-    bool result = std::atomic_ref<T>(*location).compare_exchange_weak(expectedOrActual, newValue, toStdMemoryOrder(order));
++    bool result = AtomicReference<T>(*location).compare_exchange_weak(expectedOrActual, newValue, toStdMemoryOrder(order));
+     fenceAfterReadModifyWriteIfNecessary<order, T>();
+     compilerFenceAfter<order>();
+     return result;
+@@ -411,7 +422,7 @@
+ {
+     T expectedOrActual = expected;
+     compilerFenceBefore<order>();
+-    std::atomic_ref<T>(*location).compare_exchange_strong(expectedOrActual, newValue, toStdMemoryOrder(order));
++    AtomicReference<T>(*location).compare_exchange_strong(expectedOrActual, newValue, toStdMemoryOrder(order));
+     fenceAfterReadModifyWriteIfNecessary<order, T>();
+     compilerFenceAfter<order>();
+     return expectedOrActual;
+@@ -421,7 +432,7 @@
+ inline T atomicExchangeAdd(T* location, U operand)
+ {
+     compilerFenceBefore<order>();
+-    T result = std::atomic_ref<T>(*location).fetch_add(operand, toStdMemoryOrder(order));
++    T result = AtomicReference<T>(*location).fetch_add(operand, toStdMemoryOrder(order));
+     fenceAfterReadModifyWriteIfNecessary<order, T>();
+     compilerFenceAfter<order>();
+     return result;
+@@ -431,7 +442,7 @@
+ inline T atomicExchangeAnd(T* location, U operand)
+ {
+     compilerFenceBefore<order>();
+-    T result = std::atomic_ref<T>(*location).fetch_and(operand, toStdMemoryOrder(order));
++    T result = AtomicReference<T>(*location).fetch_and(operand, toStdMemoryOrder(order));
+     fenceAfterReadModifyWriteIfNecessary<order, T>();
+     compilerFenceAfter<order>();
+     return result;
+@@ -441,7 +452,7 @@
+ inline T atomicExchangeOr(T* location, U operand)
+ {
+     compilerFenceBefore<order>();
+-    T result = std::atomic_ref<T>(*location).fetch_or(operand, toStdMemoryOrder(order));
++    T result = AtomicReference<T>(*location).fetch_or(operand, toStdMemoryOrder(order));
+     fenceAfterReadModifyWriteIfNecessary<order, T>();
+     compilerFenceAfter<order>();
+     return result;
+@@ -451,7 +462,7 @@
+ inline T atomicExchangeSub(T* location, U operand)
+ {
+     compilerFenceBefore<order>();
+-    T result = std::atomic_ref<T>(*location).fetch_sub(operand, toStdMemoryOrder(order));
++    T result = AtomicReference<T>(*location).fetch_sub(operand, toStdMemoryOrder(order));
+     fenceAfterReadModifyWriteIfNecessary<order, T>();
+     compilerFenceAfter<order>();
+     return result;
+@@ -461,7 +472,7 @@
+ inline T atomicExchangeXor(T* location, U operand)
+ {
+     compilerFenceBefore<order>();
+-    T result = std::atomic_ref<T>(*location).fetch_xor(operand, toStdMemoryOrder(order));
++    T result = AtomicReference<T>(*location).fetch_xor(operand, toStdMemoryOrder(order));
+     fenceAfterReadModifyWriteIfNecessary<order, T>();
+     compilerFenceAfter<order>();
+     return result;
+@@ -471,7 +482,7 @@
+ inline T atomicExchange(T* location, T newValue)
+ {
+     compilerFenceBefore<order>();
+-    T result = std::atomic_ref<T>(*location).exchange(newValue, toStdMemoryOrder(order));
++    T result = AtomicReference<T>(*location).exchange(newValue, toStdMemoryOrder(order));
+     fenceAfterReadModifyWriteIfNecessary<order, T>();
+     compilerFenceAfter<order>();
+     return result;
+
+--- a/Source/WTF/wtf/Atomics.h
++++ b/Source/WTF/wtf/Atomics.h
+@@ -576,7 +576,13 @@
+ template<typename T>
+ inline T opaque(T value)
+ {
+-    asm volatile("" : "+r"(value) ::);
++#if CPU(CHERI_PURECAP)
++    // Keep the complete capability opaque to the compiler.
++    if constexpr (std::is_pointer_v<T> || std::is_same_v<T, uintptr_t> || std::is_same_v<T, intptr_t>)
++        asm volatile("" : "+C"(value) ::);
++    else
++#endif
++        asm volatile("" : "+r"(value) ::);
+     return value;
+ }
+ 

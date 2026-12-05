@@ -1,0 +1,41 @@
+--- a/stb_image.h
++++ b/stb_image.h
+@@ -1,3 +1,5 @@
++/* Local modifications: capability-preserving JPEG buffer alignment and typed
++ * null error returns. See source.json and cheri.patch. */
+ /* stb_image - v2.32 - public domain image loader - http://nothings.org/stb
+                                   no warranty implied; use at your own risk
+ 
+@@ -1157,7 +1159,7 @@
+ #endif
+ 
+ #define stbi__errpf(x,y)   ((float *)(size_t) (stbi__err(x,y)?NULL:NULL))
+-#define stbi__errpuc(x,y)  ((unsigned char *)(size_t) (stbi__err(x,y)?NULL:NULL))
++#define stbi__errpuc(x,y)  ((unsigned char *) (stbi__err(x,y)?NULL:NULL))
+ 
+ STBIDEF void stbi_image_free(void *retval_from_stbi_load)
+ {
+@@ -3403,7 +3405,11 @@
+       if (z->img_comp[i].raw_data == NULL)
+          return stbi__free_jpeg_components(z, i+1, stbi__err("outofmem", "Out of memory"));
+       // align blocks for idct using mmx/sse
++#if defined(__CHERI_PURE_CAPABILITY__)
++      z->img_comp[i].data = (stbi_uc*)__builtin_align_up(z->img_comp[i].raw_data, 16);
++#else
+       z->img_comp[i].data = (stbi_uc*) (((size_t) z->img_comp[i].raw_data + 15) & ~15);
++#endif
+       if (z->progressive) {
+          // w2, h2 are multiples of 8 (see above)
+          z->img_comp[i].coeff_w = z->img_comp[i].w2 / 8;
+@@ -3411,7 +3417,11 @@
+          z->img_comp[i].raw_coeff = stbi__malloc_mad3(z->img_comp[i].w2, z->img_comp[i].h2, sizeof(short), 15);
+          if (z->img_comp[i].raw_coeff == NULL)
+             return stbi__free_jpeg_components(z, i+1, stbi__err("outofmem", "Out of memory"));
++#if defined(__CHERI_PURE_CAPABILITY__)
++      z->img_comp[i].coeff = (short*)__builtin_align_up(z->img_comp[i].raw_coeff, 16);
++#else
+          z->img_comp[i].coeff = (short*) (((size_t) z->img_comp[i].raw_coeff + 15) & ~15);
++#endif
+          // 0 all the coeffs now so they're guaranteed to be initialized
+          memset(z->img_comp[i].coeff,0,z->img_comp[i].w2 * z->img_comp[i].h2 * sizeof(short));
+       }

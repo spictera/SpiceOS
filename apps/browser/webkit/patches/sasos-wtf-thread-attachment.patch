@@ -1,0 +1,183 @@
+--- a/Source/WTF/wtf/posix/ThreadingPOSIX.cpp
++++ b/Source/WTF/wtf/posix/ThreadingPOSIX.cpp
+@@ -33,7 +33,9 @@
+ #include "config.h"
+ #include <wtf/Threading.h>
+ 
+-#if USE(PTHREADS)
++#if USE(PTHREADS) || OS(SASOS)
++
++#if !OS(SASOS)
+ 
+ #include <errno.h>
+ #include <time.h>
+@@ -545,22 +547,6 @@
+ 
+     if (!hasExited())
+         didBecomeDetached();
+-}
+-
+-Thread& Thread::initializeCurrentTLS()
+-{
+-    // Not a WTF-created thread, Thread is not established yet.
+-    WTF::initialize();
+-#if PLATFORM(COCOA)
+-    Ref thread = adoptRef(*new Thread(defaultQOS, SchedulingPolicy::Other, pthread_main_np() ? IsMain::Yes : IsMain::No));
+-#else
+-    Ref thread = adoptRef(*new Thread(defaultQOS, SchedulingPolicy::Other));
+-#endif
+-    thread->establishPlatformSpecificHandle(pthread_self());
+-    thread->initializeInThread();
+-    initializeCurrentThreadEvenIfNonWTFCreated();
+-
+-    return initializeTLS(WTF::move(thread));
+ }
+ 
+ bool Thread::signal(int signalNumber)
+@@ -731,6 +717,53 @@
+ #endif
+ }
+ 
++} // namespace WTF
++
++#else // OS(SASOS)
++
++#include <time.h>
++
++namespace WTF {
++
++Thread::~Thread() = default;
++
++void Thread::initializePlatformThreading()
++{
++    // Exec does not use signals to suspend tasks.
++}
++
++void Thread::initializeCurrentThreadEvenIfNonWTFCreated()
++{
++}
++
++void Thread::establishPlatformSpecificHandle(pthread_t handle)
++{
++    Locker locker { m_mutex };
++    m_handle = handle;
++}
++
++} // namespace WTF
++
++#endif // OS(SASOS)
++
++namespace WTF {
++
++Thread& Thread::initializeCurrentTLS()
++{
++    // Not a WTF-created thread, Thread is not established yet.
++    WTF::initialize();
++#if PLATFORM(COCOA)
++    Ref thread = adoptRef(*new Thread(defaultQOS, SchedulingPolicy::Other, pthread_main_np() ? IsMain::Yes : IsMain::No));
++#else
++    Ref thread = adoptRef(*new Thread(defaultQOS, SchedulingPolicy::Other));
++#endif
++    thread->establishPlatformSpecificHandle(pthread_self());
++    thread->initializeInThread();
++    initializeCurrentThreadEvenIfNonWTFCreated();
++
++    return initializeTLS(WTF::move(thread));
++}
++
+ #if !HAVE(FAST_TLS)
+ void Thread::initializeTLSKey()
+ {
+@@ -744,7 +777,11 @@
+     SUPPRESS_UNCOUNTED_LOCAL auto& threadInTLS = thread.leakRef();
+ #if !HAVE(FAST_TLS)
+     ASSERT(s_key != InvalidThreadSpecificKey);
++#if OS(SASOS)
++    RELEASE_ASSERT(!pthread_setspecific(s_key, &threadInTLS));
++#else
+     threadSpecificSet(s_key, &threadInTLS);
++#endif
+ #else
+     _pthread_setspecific_direct(WTF_THREAD_DATA_KEY, &threadInTLS);
+     pthread_key_init_np(WTF_THREAD_DATA_KEY, &destructTLS);
+@@ -767,7 +804,11 @@
+     // Re-setting the value for key causes another destructTLS() call after all other thread-specific destructors were called.
+ #if !HAVE(FAST_TLS)
+     ASSERT(s_key != InvalidThreadSpecificKey);
++#if OS(SASOS)
++    RELEASE_ASSERT(!pthread_setspecific(s_key, thread));
++#else
+     threadSpecificSet(s_key, thread);
++#endif
+ #else
+     _pthread_setspecific_direct(WTF_THREAD_DATA_KEY, thread);
+     pthread_key_init_np(WTF_THREAD_DATA_KEY, &destructTLS);
+@@ -778,6 +819,7 @@
+     thread->m_clientData = nullptr;
+ }
+ 
++#if !OS(SASOS)
+ Mutex::~Mutex()
+ {
+     int result = pthread_mutex_destroy(&m_mutex);
+@@ -861,6 +903,8 @@
+     ASSERT_UNUSED(result, !result);
+ }
+ 
++#endif // !OS(SASOS)
++
+ void Thread::yield()
+ {
+ #if OS(DARWIN)
+@@ -875,4 +919,4 @@
+ 
+ } // namespace WTF
+ 
+-#endif // USE(PTHREADS)
++#endif // USE(PTHREADS) || OS(SASOS)
+--- a/Source/WTF/wtf/WTFConfig.cpp
++++ b/Source/WTF/wtf/WTFConfig.cpp
+@@ -178,7 +178,9 @@
+         g_wtfConfig.lowestAccessibleAddress = roundDownToMultipleOf(onePage, std::max<uintptr_t>(onePage, address));
+     }();
+     g_wtfConfig.highestAccessibleAddress = static_cast<uintptr_t>((1ULL << OS_CONSTANT(EFFECTIVE_ADDRESS_WIDTH)) - 1);
++#if !OS(SASOS)
+     SignalHandlers::initialize();
++#endif
+ 
+     [[maybe_unused]] uint8_t* reservedConfigBytes = reinterpret_cast_ptr<uint8_t*>(WebConfig::g_config);
+ 
+@@ -191,7 +193,9 @@
+ {
+     static std::once_flag once;
+     std::call_once(once, [] {
++#if !OS(SASOS)
+         SignalHandlers::finalize();
++#endif
+         if (!g_wtfConfig.disabledFreezingForTesting)
+             Config::permanentlyFreeze();
+     });
+--- a/Source/WTF/wtf/Threading.h
++++ b/Source/WTF/wtf/Threading.h
+@@ -462,7 +462,9 @@
+     // WRT JavaScriptCore:
+     //    Thread::initializeTLSKey() is initially called from initialize(), ensuring
+     //    this is initially called in a std::call_once locked context.
+-#if !HAVE(FAST_TLS) && !OS(WINDOWS)
++#if OS(SASOS)
++    WTF::initialize();
++#elif !HAVE(FAST_TLS) && !OS(WINDOWS)
+     if (Thread::s_key == InvalidThreadSpecificKey) [[unlikely]]
+         WTF::initialize();
+ #endif
+--- a/Source/WTF/wtf/PlatformHave.h
++++ b/Source/WTF/wtf/PlatformHave.h
+@@ -429,7 +429,7 @@
+ #define HAVE_HSTS_STORAGE_PATH 1
+ #endif
+ 
+-#if !OS(WINDOWS) && !OS(QNX)
++#if !OS(WINDOWS) && !OS(QNX) && !OS(SASOS)
+ #define HAVE_STACK_BOUNDS_FOR_NEW_THREAD 1
+ #endif
+ 

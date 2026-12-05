@@ -1,0 +1,18 @@
+--- a/Source/JavaScriptCore/heap/PreciseAllocation.h
++++ b/Source/JavaScriptCore/heap/PreciseAllocation.h
+@@ -157,7 +157,15 @@
+ 
+     static constexpr unsigned alignment = MarkedBlock::atomSize;
+     static constexpr unsigned halfAlignment = alignment / 2;
++#if CPU(CHERI_PURECAP)
++    // The typed JSObjectWithButterfly header spans four 16-byte atoms, so two
++    // half-aligned allocations share a cache line only if the adjustment
++    // covers at least one whole header. MarkedBlock::atomSize stays 16 to keep
++    // JSCell::atomSize's invariant; the precise-allocation pair widens instead.
++    static constexpr unsigned cacheLineAdjustment = 4 * halfAlignment;
++#else
+     static constexpr unsigned cacheLineAdjustment = 2 * halfAlignment;
++#endif
+ 
+     // The header size must be packed to full alignment size. Because the cell start address
+     // always begins immediately after the header, this allows isAlignedForPreciseAllocation()

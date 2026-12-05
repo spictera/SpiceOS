@@ -1,0 +1,71 @@
+diff --git a/cutils.h b/cutils.h
+index d441bba..1bd8aad 100644
+--- a/cutils.h
++++ b/cutils.h
+@@ -63,8 +63,10 @@ extern "C" {
+ #endif
+ #if !defined(_WIN32) && !defined(EMSCRIPTEN) && !defined(__wasi__) && !defined(__DJGPP)
+ #include <errno.h>
++#if !defined(QJS_SASOS)
+ #include <pthread.h>
+ #endif
++#endif
+ #if !defined(_WIN32)
+ #include <limits.h>
+ #include <unistd.h>
+@@ -638,7 +640,7 @@ static inline int js_exepath(char* buffer, size_t* size);
+ 
+ /* Cross-platform threading APIs. */
+ 
+-#if defined(EMSCRIPTEN) || defined(__wasi__) || defined(__DJGPP)
++#if defined(QJS_SASOS) || defined(EMSCRIPTEN) || defined(__wasi__) || defined(__DJGPP)
+ 
+ #define JS_HAVE_THREADS 0
+ 
+diff --git a/libregexp.c b/libregexp.c
+index 49c474c..5594004 100644
+--- a/libregexp.c
++++ b/libregexp.c
+@@ -2775,8 +2775,8 @@ typedef union {
+     uint8_t *ptr;
+     intptr_t val; /* for bp, the low BP_SHIFT bits store REExecStateEnum */
+     struct {
+-        uintptr_t val : sizeof(uintptr_t) * 8 - BP_TYPE_BITS;
+-        uintptr_t type : BP_TYPE_BITS;
++        size_t val : sizeof(size_t) * 8 - BP_TYPE_BITS;
++        size_t type : BP_TYPE_BITS;
+     } bp;
+ } StackElem;
+ 
+diff --git a/quickjs.c b/quickjs.c
+index 8cbc85e..1f4d560 100644
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -72,7 +72,7 @@
+ // atomic_store etc. are completely busted in recent versions of tcc;
+ // somehow the compiler forgets to load |ptr| into %rdi when calling
+ // the __atomic_*() helpers in its lib/stdatomic.c and lib/atomic.S
+-#if !defined(__TINYC__) && !defined(EMSCRIPTEN) && !defined(__wasi__) && !__STDC_NO_ATOMICS__ && !defined(__DJGPP)
++#if !defined(QJS_SASOS) && !defined(__TINYC__) && !defined(EMSCRIPTEN) && !defined(__wasi__) && !__STDC_NO_ATOMICS__ && !defined(__DJGPP)
+ #include "quickjs-c-atomics.h"
+ #define CONFIG_ATOMICS
+ #endif
+@@ -263,13 +263,17 @@ typedef struct JSMallocState {
+    mimalloc, ...) sees roughly one request per arena refill instead of one per
+    object. */
+ 
++#if defined(__CHERI_PURE_CAPABILITY__)
++#define JS_ARENA_ALIGN             16
++#else
+ #define JS_ARENA_ALIGN             8
++#endif
+ #define JS_ARENA_SIZE              4096
+ #define JS_ARENA_BLOCK_SIZE_COUNT  31
+ #define JS_ARENA_MAX_SMALL_SIZE    512
+ #define JS_ARENA_FREE_NIL          0xffff
+ 
+-#if defined(__SANITIZE_ADDRESS__) || defined(FORCE_GC_AT_MALLOC)
++#if defined(__SANITIZE_ADDRESS__) || defined(FORCE_GC_AT_MALLOC) || defined(__CHERI_PURE_CAPABILITY__)
+ /* Route every allocation through the backing malloc so each block is seen
+    individually: ASan can then poison a freed block, and a GC-stress build
+    (FORCE_GC_AT_MALLOC) exposes prematurely-freed objects instead of the pool

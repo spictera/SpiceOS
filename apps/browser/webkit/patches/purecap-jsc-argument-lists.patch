@@ -1,0 +1,75 @@
+--- a/Source/JavaScriptCore/runtime/ArgList.h
++++ b/Source/JavaScriptCore/runtime/ArgList.h
+@@ -25 +25,8 @@
++#if CPU(CHERI_PURECAP)
++#include <JavaScriptCore/JSExportMacros.h>
++#include <wtf/OverflowHandler.h>
++#include <wtf/TZoneMalloc.h>
++#else
+ #include <JavaScriptCore/MarkedVector.h>
++#endif
++
+@@ -30,0 +38,6 @@
++#if CPU(CHERI_PURECAP)
++template<typename T, size_t inlineCapacity, class OverflowHandler> class MarkedVector;
++template<size_t inlineCapacity> class MarkedArgumentBufferWithSize;
++using MarkedArgumentBuffer = MarkedArgumentBufferWithSize<8>;
++#endif
++
+@@ -34,0 +35,5 @@
++#if CPU(CHERI_PURECAP)
++    using DataPointer = const EncodedJSValue*;
++#else
++    using DataPointer = EncodedJSValue*;
++#endif
+@@ -37,0 +43,16 @@
++#if CPU(CHERI_PURECAP)
++    ArgList(CallFrame* callFrame)
++        : ArgList(callFrame, 0)
++    {
++    }
++
++    ArgList(CallFrame* callFrame, int startingFrom)
++    {
++        auto args = callFrame->argumentsForArgList();
++        if (startingFrom < 0 || static_cast<size_t>(startingFrom) >= args.size())
++            return;
++        auto tail = args.subspan(static_cast<size_t>(startingFrom));
++        m_args = tail.data();
++        m_argCount = static_cast<unsigned>(tail.size());
++    }
++#else
+@@ -50,0 +72,2 @@
++#endif
++
+@@ -58 +81 @@
+-    ArgList(EncodedJSValue* args, unsigned count)
++    ArgList(DataPointer args, unsigned count)
+@@ -76 +99 @@
+-    EncodedJSValue* data() const { return m_args; }
++    DataPointer data() const { return m_args; }
+@@ -79 +102 @@
+-    EncodedJSValue* m_args { nullptr };
++    DataPointer m_args { nullptr };
+--- a/Source/JavaScriptCore/interpreter/ProtoCallFrame.h
++++ b/Source/JavaScriptCore/interpreter/ProtoCallFrame.h
+@@ -54 +54,6 @@
+-    EncodedJSValue* args;
++#if CPU(CHERI_PURECAP)
++    using ArgumentPointer = const EncodedJSValue*;
++#else
++    using ArgumentPointer = EncodedJSValue*;
++#endif
++    ArgumentPointer args;
+@@ -57 +62 @@
+-    inline void init(CodeBlock*, JSGlobalObject*, JSObject*, JSValue, JSCell* context, int, EncodedJSValue* otherArgs = nullptr);
++    inline void init(CodeBlock*, JSGlobalObject*, JSObject*, JSValue, JSCell* context, int, ArgumentPointer otherArgs = nullptr);
+@@ -90,0 +96 @@
++#if !CPU(CHERI_PURECAP)
+@@ -95,0 +102 @@
++#endif
+--- a/Source/JavaScriptCore/interpreter/ProtoCallFrameInlines.h
++++ b/Source/JavaScriptCore/interpreter/ProtoCallFrameInlines.h
+@@ -33 +33 @@
+-inline void ProtoCallFrame::init(CodeBlock* codeBlock, JSGlobalObject* globalObject, JSObject* callee, JSValue thisValue, JSCell* context, int argCountIncludingThis, EncodedJSValue* otherArgs)
++inline void ProtoCallFrame::init(CodeBlock* codeBlock, JSGlobalObject* globalObject, JSObject* callee, JSValue thisValue, JSCell* context, int argCountIncludingThis, ArgumentPointer otherArgs)

@@ -1,0 +1,464 @@
+--- a/Source/WTF/wtf/BitVector.h
++++ b/Source/WTF/wtf/BitVector.h
+@@ -70,6 +70,11 @@
+ // please consider using WTF::BitSet instead.
+ class BitVector final {
+     WTF_DEPRECATED_MAKE_FAST_ALLOCATED(BitVector);
++#if CPU(CHERI_PURECAP)
++    using Word = uint64_t;
++#else
++    using Word = uintptr_t;
++#endif
+ public: 
+     BitVector()
+         : m_bitsOrPointer(makeInlineBits(0))
+@@ -90,6 +95,9 @@
+ 
+     BitVector(BitVector&& other)
+         : m_bitsOrPointer(std::exchange(other.m_bitsOrPointer, makeInlineBits(0)))
++#if CPU(CHERI_PURECAP)
++        , m_outOfLine(std::exchange(other.m_outOfLine, nullptr))
++#endif
+     {
+     }
+ 
+@@ -107,9 +115,8 @@
+     
+     ~BitVector()
+     {
+-        if (isInline())
+-            return;
+-        OutOfLineBits::destroy(outOfLineBits());
++        if (!isInline() && !isEmptyOrDeletedValue())
++            OutOfLineBits::destroy(outOfLineBits());
+     }
+     
+     BitVector& operator=(const BitVector& other)
+@@ -133,6 +140,9 @@
+             OutOfLineBits::destroy(outOfLineBits());
+ 
+         m_bitsOrPointer = std::exchange(other.m_bitsOrPointer, makeInlineBits(0));
++#if CPU(CHERI_PURECAP)
++        m_outOfLine = std::exchange(other.m_outOfLine, nullptr);
++#endif
+         return *this;
+     }
+ 
+@@ -158,14 +168,14 @@
+     bool quickGet(size_t bit) const
+     {
+         ASSERT_WITH_SECURITY_IMPLICATION(bit < size());
+-        return !!(words()[bit / bitsInPointer()] & (static_cast<uintptr_t>(1) << (bit & (bitsInPointer() - 1))));
++        return !!(words()[bit / bitsInWord()] & (static_cast<Word>(1) << (bit & (bitsInWord() - 1))));
+     }
+     
+     bool quickSet(size_t bit)
+     {
+         ASSERT_WITH_SECURITY_IMPLICATION(bit < size());
+-        uintptr_t& word = words()[bit / bitsInPointer()];
+-        uintptr_t mask = static_cast<uintptr_t>(1) << (bit & (bitsInPointer() - 1));
++        Word& word = words()[bit / bitsInWord()];
++        Word mask = static_cast<Word>(1) << (bit & (bitsInWord() - 1));
+         bool result = !!(word & mask);
+         word |= mask;
+         return result;
+@@ -174,8 +184,8 @@
+     bool quickClear(size_t bit)
+     {
+         ASSERT_WITH_SECURITY_IMPLICATION(bit < size());
+-        uintptr_t& word = words()[bit / bitsInPointer()];
+-        uintptr_t mask = static_cast<uintptr_t>(1) << (bit & (bitsInPointer() - 1));
++        Word& word = words()[bit / bitsInWord()];
++        Word mask = static_cast<Word>(1) << (bit & (bitsInWord() - 1));
+         bool result = !!(word & mask);
+         word &= ~mask;
+         return result;
+@@ -265,7 +275,7 @@
+             return;
+         }
+         m_bitsOrPointer &= ~other.m_bitsOrPointer;
+-        m_bitsOrPointer |= (static_cast<uintptr_t>(1) << maxInlineBits());
++        m_bitsOrPointer |= (static_cast<Word>(1) << maxInlineBits());
+         ASSERT(isInline());
+     }
+     
+@@ -336,12 +346,12 @@
+         // This is a very simple hash. Just xor together the words that hold the various
+         // bits and then compute the hash. This makes it very easy to deal with bitvectors
+         // that have a lot of trailing zero's.
+-        uintptr_t value;
++        Word value;
+         if (isInline())
+             value = cleanseInlineBits(m_bitsOrPointer);
+         else
+             value = hashSlowCase();
+-        return IntHash<uintptr_t>::hash(value);
++        return IntHash<Word>::hash(value);
+     }
+     
+     class iterator {
+@@ -403,14 +413,14 @@
+     friend class JSC::CachedBitVector;
+     friend class FixedBitVector;
+ 
+-    static constexpr unsigned bitsInPointer()
+-    {
+-        return sizeof(void*) << 3;
++    static constexpr unsigned bitsInWord()
++    {
++        return sizeof(Word) * CHAR_BIT;
+     }
+ 
+     static constexpr unsigned maxInlineBits()
+     {
+-        return bitsInPointer() - 1;
++        return bitsInWord() - 1;
+     }
+ 
+     static constexpr size_t byteCount(size_t bitCount)
+@@ -418,15 +428,15 @@
+         return (bitCount + 7) >> 3;
+     }
+ 
+-    static uintptr_t makeInlineBits(uintptr_t bits)
+-    {
+-        ASSERT(!(bits & (static_cast<uintptr_t>(1) << maxInlineBits())));
+-        return bits | (static_cast<uintptr_t>(1) << maxInlineBits());
+-    }
+-    
+-    static uintptr_t cleanseInlineBits(uintptr_t bits)
+-    {
+-        return bits & ~(static_cast<uintptr_t>(1) << maxInlineBits());
++    static Word makeInlineBits(Word bits)
++    {
++        ASSERT(!(bits & (static_cast<Word>(1) << maxInlineBits())));
++        return bits | (static_cast<Word>(1) << maxInlineBits());
++    }
++    
++    static Word cleanseInlineBits(Word bits)
++    {
++        return bits & ~(static_cast<Word>(1) << maxInlineBits());
+     }
+ 
+     size_t findBitFast(size_t startIndex, bool value) const
+@@ -441,18 +451,18 @@
+         
+         // value = true: casts to 1, then xors to 0, then negates to 0.
+         // value = false: casts to 0, then xors to 1, then negates to -1 (i.e. all one bits).
+-        uintptr_t skipValue = -(static_cast<uintptr_t>(value) ^ 1);
+-        
+-        size_t wordIndex = startIndex / bitsInPointer();
+-        size_t startIndexInWord = startIndex - wordIndex * bitsInPointer();
++        Word skipValue = -(static_cast<Word>(value) ^ 1);
++        
++        size_t wordIndex = startIndex / bitsInWord();
++        size_t startIndexInWord = startIndex - wordIndex * bitsInWord();
+         
+         auto words = bits->wordsSpan();
+         while (wordIndex < words.size()) {
+-            uintptr_t word = words[wordIndex];
++            Word word = words[wordIndex];
+             if (word != skipValue) {
+                 size_t index = startIndexInWord;
+-                if (findBitInWord(word, index, bitsInPointer(), value))
+-                    return wordIndex * bitsInPointer() + index;
++                if (findBitInWord(word, index, bitsInWord(), value))
++                    return wordIndex * bitsInWord() + index;
+             }
+             
+             ++wordIndex;
+@@ -475,12 +485,12 @@
+     class OutOfLineBits {
+     public:
+         size_t numBits() const { return m_numBits; }
+-        size_t numWords() const { return (m_numBits + bitsInPointer() - 1) / bitsInPointer(); }
++        size_t numWords() const { return (m_numBits + bitsInWord() - 1) / bitsInWord(); }
+ 
+         std::span<const uint8_t> byteSpan() const LIFETIME_BOUND { return unsafeMakeSpan(reinterpret_cast<const uint8_t*>(m_words), byteCount(numBits())); }
+         std::span<uint8_t> byteSpan() LIFETIME_BOUND { return unsafeMakeSpan(reinterpret_cast<uint8_t*>(m_words), byteCount(numBits())); }
+-        std::span<const uintptr_t> wordsSpan() const LIFETIME_BOUND { return unsafeMakeSpan(m_words, numWords()); }
+-        std::span<uintptr_t> wordsSpan() LIFETIME_BOUND { return unsafeMakeSpan(m_words, numWords()); }
++        std::span<const Word> wordsSpan() const LIFETIME_BOUND { return unsafeMakeSpan(m_words, numWords()); }
++        std::span<Word> wordsSpan() LIFETIME_BOUND { return unsafeMakeSpan(m_words, numWords()); }
+ 
+         static WTF_EXPORT_PRIVATE OutOfLineBits* create(size_t numBits);
+         
+@@ -493,13 +503,37 @@
+         }
+ 
+         size_t m_numBits;
+-        uintptr_t m_words[0];
++        Word m_words[0];
+     };
+     
+     bool isInline() const { return m_bitsOrPointer >> maxInlineBits(); }
+     
++#if CPU(CHERI_PURECAP)
++    const OutOfLineBits* outOfLineBits() const { return m_outOfLine; }
++    OutOfLineBits* outOfLineBits() { return m_outOfLine; }
++#else
+     const OutOfLineBits* outOfLineBits() const { return std::bit_cast<const OutOfLineBits*>(m_bitsOrPointer << 1); }
+     OutOfLineBits* outOfLineBits() { return std::bit_cast<OutOfLineBits*>(m_bitsOrPointer << 1); }
++#endif
++
++    void setOutOfLineBits(OutOfLineBits* bits)
++    {
++#if CPU(CHERI_PURECAP)
++        // Values 0 and 1 remain the empty and deleted table sentinels.
++        m_bitsOrPointer = 2;
++        m_outOfLine = bits;
++#else
++        m_bitsOrPointer = std::bit_cast<Word>(bits) >> 1;
++#endif
++    }
++
++    void setInlineOrSentinel(Word value)
++    {
++        m_bitsOrPointer = value;
++#if CPU(CHERI_PURECAP)
++        m_outOfLine = nullptr;
++#endif
++    }
+     
+     WTF_EXPORT_PRIVATE void resizeOutOfLine(size_t numBits, size_t shiftInWords = 0);
+     WTF_EXPORT_PRIVATE void setSlow(const BitVector& other);
+@@ -514,16 +548,16 @@
+     WTF_EXPORT_PRIVATE bool equalsSlowCase(const BitVector& other) const;
+     bool equalsSlowCaseFast(const BitVector& other) const;
+     NODELETE bool equalsSlowCaseSimple(const BitVector& other) const;
+-    NODELETE WTF_EXPORT_PRIVATE uintptr_t hashSlowCase() const;
+-    
+-    std::span<uintptr_t> words() LIFETIME_BOUND
++    NODELETE WTF_EXPORT_PRIVATE Word hashSlowCase() const;
++    
++    std::span<Word> words() LIFETIME_BOUND
+     {
+         if (isInline())
+             return singleElementSpan(m_bitsOrPointer);
+         return outOfLineBits()->wordsSpan();
+     }
+ 
+-    std::span<const uintptr_t> words() const LIFETIME_BOUND
++    std::span<const Word> words() const LIFETIME_BOUND
+     {
+         if (isInline())
+             return singleElementSpan(m_bitsOrPointer);
+@@ -533,13 +567,16 @@
+     std::span<uint8_t> byteSpan() LIFETIME_BOUND { return asMutableByteSpan(words()).first(byteCount(size())); }
+     std::span<const uint8_t> byteSpan() const LIFETIME_BOUND { return asByteSpan(words()).first(byteCount(size())); }
+ 
+-    uintptr_t m_bitsOrPointer;
++    Word m_bitsOrPointer;
++#if CPU(CHERI_PURECAP)
++    OutOfLineBits* m_outOfLine { nullptr };
++#endif
+ };
+ 
+ template<typename Func>
+ ALWAYS_INLINE constexpr void BitVector::forEachSetBit(NOESCAPE const Func& func) const
+ {
+-    const uintptr_t copiedInline = cleanseInlineBits(m_bitsOrPointer);
++    const BitVector::Word copiedInline = cleanseInlineBits(m_bitsOrPointer);
+     auto words = isInline() ? singleElementSpan(copiedInline) : outOfLineBits()->wordsSpan();
+     WTF::forEachSetBit(words, func);
+ }
+@@ -547,7 +584,7 @@
+ template<typename Func>
+ ALWAYS_INLINE constexpr void BitVector::forEachSetBit(size_t startIndex, NOESCAPE const Func& func) const
+ {
+-    const uintptr_t copiedInline = cleanseInlineBits(m_bitsOrPointer);
++    const BitVector::Word copiedInline = cleanseInlineBits(m_bitsOrPointer);
+     auto words = isInline() ? singleElementSpan(copiedInline) : outOfLineBits()->wordsSpan();
+     WTF::forEachSetBit(words, startIndex, func);
+ }
+--- a/Source/WTF/wtf/BitVector.cpp
++++ b/Source/WTF/wtf/BitVector.cpp
+@@ -40,17 +40,17 @@
+ 
+ void BitVector::setSlow(const BitVector& other)
+ {
+-    uintptr_t newBitsOrPointer;
+-    if (other.isInline() || other.isEmptyOrDeletedValue())
+-        newBitsOrPointer = other.m_bitsOrPointer;
+-    else {
+-        OutOfLineBits* newOutOfLineBits = OutOfLineBits::create(other.size());
++    OutOfLineBits* newOutOfLineBits = nullptr;
++    if (!other.isInline() && !other.isEmptyOrDeletedValue()) {
++        newOutOfLineBits = OutOfLineBits::create(other.size());
+         memcpySpan(newOutOfLineBits->byteSpan(), other.byteSpan());
+-        newBitsOrPointer = std::bit_cast<uintptr_t>(newOutOfLineBits) >> 1;
+     }
+     if (!isInline() && !isEmptyOrDeletedValue())
+         OutOfLineBits::destroy(outOfLineBits());
+-    m_bitsOrPointer = newBitsOrPointer;
++    if (newOutOfLineBits)
++        setOutOfLineBits(newOutOfLineBits);
++    else
++        setInlineOrSentinel(other.m_bitsOrPointer);
+ }
+ 
+ void BitVector::resize(size_t numBits)
+@@ -60,7 +60,7 @@
+             return;
+     
+         OutOfLineBits* myOutOfLineBits = outOfLineBits();
+-        m_bitsOrPointer = makeInlineBits(myOutOfLineBits->wordsSpan().front());
++        setInlineOrSentinel(makeInlineBits(cleanseInlineBits(myOutOfLineBits->wordsSpan().front())));
+         OutOfLineBits::destroy(myOutOfLineBits);
+         return;
+     }
+@@ -78,8 +78,8 @@
+ 
+ auto BitVector::OutOfLineBits::create(size_t numBits) -> OutOfLineBits*
+ {
+-    numBits = roundUpToMultipleOf<bitsInPointer()>(numBits);
+-    size_t size = sizeof(OutOfLineBits) + sizeof(uintptr_t) * (numBits / bitsInPointer());
++    numBits = roundUpToMultipleOf<bitsInWord()>(numBits);
++    size_t size = sizeof(OutOfLineBits) + sizeof(Word) * (numBits / bitsInWord());
+     return new (NotNull, BitVectorMalloc::malloc(size)) OutOfLineBits(numBits);
+ }
+ 
+@@ -91,8 +91,8 @@
+ void BitVector::shiftRightByMultipleOf64(size_t shiftInBits)
+ {
+     RELEASE_ASSERT(!(shiftInBits % 64));
+-    static_assert(!(8 % sizeof(void*)), "BitVector::shiftRightByMultipleOf64 assumes that word size is a divisor of 64");
+-    size_t shiftInWords = shiftInBits / (8 * sizeof(void*));
++    static_assert(!(64 % bitsInWord()), "BitVector::shiftRightByMultipleOf64 assumes that word size is a divisor of 64");
++    size_t shiftInWords = shiftInBits / bitsInWord();
+     size_t numBits = size() + shiftInBits;
+     resizeOutOfLine(numBits, shiftInWords);
+ }
+@@ -105,7 +105,7 @@
+     if (isInline()) {
+         zeroSpan(newWords.first(shiftInWords));
+         // Make sure that all of the bits are zero in case we do a no-op resize.
+-        newWords[shiftInWords] = m_bitsOrPointer & ~(static_cast<uintptr_t>(1) << maxInlineBits());
++        newWords[shiftInWords] = m_bitsOrPointer & ~(static_cast<Word>(1) << maxInlineBits());
+         zeroSpan(newWords.subspan(shiftInWords + 1));
+     } else {
+         auto oldWords = outOfLineBits()->wordsSpan();
+@@ -117,7 +117,7 @@
+             memcpySpan(newWords, oldWords.first(newOutOfLineBits->numWords()));
+         OutOfLineBits::destroy(outOfLineBits());
+     }
+-    m_bitsOrPointer = std::bit_cast<uintptr_t>(newOutOfLineBits) >> 1;
++    setOutOfLineBits(newOutOfLineBits);
+ }
+ 
+ void BitVector::mergeSlow(const BitVector& other)
+@@ -151,7 +151,7 @@
+     if (isInline()) {
+         ASSERT_WITH_SECURITY_IMPLICATION(!other.isInline());
+         m_bitsOrPointer &= other.outOfLineBits()->wordsSpan().front();
+-        m_bitsOrPointer |= (static_cast<uintptr_t>(1) << maxInlineBits());
++        m_bitsOrPointer |= (static_cast<Word>(1) << maxInlineBits());
+         ASSERT(isInline());
+         return;
+     }
+@@ -177,7 +177,7 @@
+     if (isInline()) {
+         ASSERT_WITH_SECURITY_IMPLICATION(!other.isInline());
+         m_bitsOrPointer &= ~other.outOfLineBits()->wordsSpan().front();
+-        m_bitsOrPointer |= (static_cast<uintptr_t>(1) << maxInlineBits());
++        m_bitsOrPointer |= (static_cast<Word>(1) << maxInlineBits());
+         ASSERT(isInline());
+         return;
+     }
+@@ -212,7 +212,7 @@
+         return character;
+     };
+ 
+-    using UnitType = std::conditional_t<sizeof(uintptr_t) == sizeof(uint32_t), uint32_t, uint64_t>;
++    using UnitType = std::conditional_t<sizeof(Word) == sizeof(uint32_t), uint32_t, uint64_t>;
+     auto span = spanReinterpretCast<const UnitType>(outOfLineBits()->wordsSpan());
+     return SIMD::find(span, vectorMatch, scalarMatch) == std::to_address(span.end());
+ }
+@@ -235,7 +235,7 @@
+     size_t myNumWords = myWords.size();
+     size_t otherNumWords = otherWords.size();
+     
+-    std::span<const uintptr_t> extraBits;
++    std::span<const Word> extraBits;
+     if (myNumWords < otherNumWords) {
+         extraBits = otherWords.subspan(myNumWords);
+         otherWords = otherWords.first(myNumWords);
+@@ -260,10 +260,10 @@
+     return true;
+ }
+ 
+-uintptr_t BitVector::hashSlowCase() const
+-{
+-    ASSERT_WITH_SECURITY_IMPLICATION(!isInline());
+-    uintptr_t result = 0;
++BitVector::Word BitVector::hashSlowCase() const
++{
++    ASSERT_WITH_SECURITY_IMPLICATION(!isInline());
++    Word result = 0;
+     for (auto word : outOfLineBits()->wordsSpan())
+         result ^= word;
+     return result;
+--- a/Source/WTF/wtf/FixedBitVector.h
++++ b/Source/WTF/wtf/FixedBitVector.h
+@@ -38,7 +38,7 @@
+ // FIXME: This should be `: private BitVector`.
+ class FixedBitVector final {
+     WTF_DEPRECATED_MAKE_FAST_ALLOCATED(FixedBitVector);
+-    using WordType = decltype(BitVector::m_bitsOrPointer);
++    using WordType = BitVector::Word;
+ 
+ public:
+     FixedBitVector() = default;
+--- a/Source/WTF/wtf/HashFunctions.h
++++ b/Source/WTF/wtf/HashFunctions.h
+@@ -69,7 +69,15 @@
+     }
+ 
+     template<typename T> struct IntHash {
+-        static unsigned hash(T key) { return intHash(static_cast<typename SizedUnsignedTrait<sizeof(T)>::Type>(key)); }
++        static unsigned hash(T key)
++        {
++#if CPU(CHERI_PURECAP)
++            if constexpr (std::is_same_v<T, uintptr_t> || std::is_same_v<T, intptr_t>)
++                return intHash(static_cast<uint64_t>(key));
++            else
++#endif
++                return intHash(static_cast<typename SizedUnsignedTrait<sizeof(T)>::Type>(key));
++        }
+         static bool equal(T a, T b) { return a == b; }
+         static constexpr bool safeToCompareToEmptyOrDeleted = true;
+     };
+@@ -89,6 +97,15 @@
+ 
+     // pointer identity hash function
+ 
++    template<typename T> inline unsigned pointerHash(T* key)
++    {
++#if CPU(CHERI_PURECAP)
++        return intHash(static_cast<uint64_t>(__builtin_cheri_address_get(key)));
++#else
++        return IntHash<uintptr_t>::hash(reinterpret_cast<uintptr_t>(key));
++#endif
++    }
++
+     template<typename T, bool isSmartPointer> 
+     struct PtrHashBase;
+ 
+@@ -96,7 +113,7 @@
+     struct PtrHashBase<T, false /* isSmartPtr */> {
+         typedef T PtrType; 
+ 
+-        static unsigned hash(PtrType key) { return IntHash<uintptr_t>::hash(reinterpret_cast<uintptr_t>(key)); }
++        static unsigned hash(PtrType key) { return pointerHash(key); }
+         static bool equal(PtrType a, PtrType b) { return a == b; }
+         static constexpr bool safeToCompareToEmptyOrDeleted = true;
+     };
+@@ -106,7 +123,7 @@
+         typedef typename GetPtrHelper<T>::PtrType PtrType;
+         typedef typename GetPtrHelper<T>::UnderlyingType UnderlyingType;
+ 
+-        static unsigned hash(std::add_const_t<UnderlyingType>* key) { return IntHash<uintptr_t>::hash(reinterpret_cast<uintptr_t>(key)); }
++        static unsigned hash(std::add_const_t<UnderlyingType>* key) { return pointerHash(key); }
+         static bool equal(std::add_const_t<UnderlyingType>* a, std::add_const_t<UnderlyingType>* b) { return a == b; }
+         static constexpr bool safeToCompareToEmptyOrDeleted = true;
+ 

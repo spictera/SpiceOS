@@ -1,0 +1,73 @@
+--- a/Source/JavaScriptCore/bytecode/PropertyCondition.h
++++ b/Source/JavaScriptCore/bytecode/PropertyCondition.h
+@@ -53,2 +53,3 @@
+     {
++#if !CPU(CHERI_PURECAP)
+ WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
+@@ -56,2 +57,3 @@
+ WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
++#endif
+     }
+@@ -60,3 +62,7 @@
+         : m_header(nullptr, Absence)
+-    {
++#if CPU(CHERI_PURECAP)
++        , u(nullptr)
++#endif
++    {
++#if !CPU(CHERI_PURECAP)
+ WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
+@@ -64,2 +70,3 @@
+ WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
++#endif
+     }
+@@ -150,3 +157,8 @@
+         result.m_header = Header(uid, Equivalence);
++#if CPU(CHERI_PURECAP)
++        // Construct the nontrivially default-constructible member before copying it.
++        result.u = Payload(JSValue::encode(value));
++#else
+         result.u.equivalence.value = JSValue::encode(value);
++#endif
+         return result;
+@@ -239,3 +251,7 @@
+         case Equivalence:
++#if CPU(CHERI_PURECAP)
++            result ^= hashRequiredValue(requiredValue());
++#else
+             result ^= EncodedJSValueHash::hash(u.equivalence.value);
++#endif
+             break;
+@@ -264,3 +280,7 @@
+         case Equivalence:
++#if CPU(CHERI_PURECAP)
++            return requiredValue() == other.requiredValue();
++#else
+             return u.equivalence.value == other.u.equivalence.value;
++#endif
+         case HasStaticProperty:
+@@ -375,3 +395,24 @@
+     Header m_header;
++#if CPU(CHERI_PURECAP)
++    static unsigned hashRequiredValue(JSValue value)
++    {
++        uint64_t payload = 0;
++        if (value.isCell())
++            payload = __builtin_cheri_address_get(value.asCell());
++        else if (value.isInt32())
++            payload = static_cast<uint32_t>(value.asInt32());
++        else if (value.isDouble())
++            payload = std::bit_cast<uint64_t>(value.asDouble());
++        else if (value.isBoolean())
++            payload = value.asBoolean();
++        return WTF::intHash(payload) ^ static_cast<unsigned>(JSValue::encode(value).kind());
++    }
++
++    union Payload {
++        Payload() : presence { 0, 0 } { }
++        explicit Payload(JSObject* value) : prototype { value } { }
++        explicit Payload(EncodedJSValue value) : equivalence { value } { }
++#else
+     union {
++#endif
+         struct {

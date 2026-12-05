@@ -1,0 +1,940 @@
+#pragma once
+
+#include "PurecapBytecodeOperand.h"
+#include "PurecapStackVisitor.h"
+#include "ProtoCallFrame.h"
+#include <wtf/SasosStackSnapshot.h>
+#include "Bytecodes.h"
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <limits>
+
+namespace JSC::LLInt {
+
+static_assert(NUMBER_OF_BYTECODE_IDS <= 256);
+
+enum class PurecapOpcode : uint8_t {
+#define SASOS_BYTECODE_ID(name, length) name,
+	FOR_EACH_BYTECODE_ID(SASOS_BYTECODE_ID)
+#undef SASOS_BYTECODE_ID
+};
+
+enum class PurecapExecutionStatus { 
+	Returned, 
+	FrameUnavailable, 
+	Truncated, 
+	UnsupportedOpcode, 
+	InvalidOperand, 
+	UnsupportedValueType, 
+	MissingReturn,
+	InvalidBranchTarget,
+	InstructionLimit,
+	Interrupted,
+	CallFailed,
+	Threw,
+	InvalidExceptionHandler,
+	ExceptionUnavailable,
+	CallDepthLimit
+};
+
+struct PurecapExecutionResult {
+	PurecapExecutionStatus status;
+	size_t offset;
+	// Returned values and uncaught thrown values share the payload field.
+	std::optional<JSValue> value;
+};
+
+struct PurecapOutOfLineJump {
+	size_t instructionOffset;
+	int32_t displacement;
+};
+
+struct PurecapConstantRoots {
+	std::span<const Register> values;
+	const PurecapConstantRoots* caller { nullptr };
+};
+
+// Valid only during the safepoint callback. The view can enumerate roots but
+// cannot update them or expose the interpreter's mutable frame slots.
+class PurecapExecutionRoots final {
+public:
+	PurecapExecutionRoots(PurecapFrameStack& stack, const PurecapConstantRoots& constants)
+		: m_stack(stack)
+		, m_constants(constants)
+	{
+	}
+	PurecapExecutionRoots(const PurecapExecutionRoots&) = delete;
+	PurecapExecutionRoots& operator=(const PurecapExecutionRoots&) = delete;
+
+	template<class Visitor> PurecapWalkResult visit(Visitor&& visitor) const
+	{
+		auto result = StackVisitor::visitValueCells(m_stack,
+			[&](JSCell* cell, const CallFrame&, size_t, StackVisitor::ValueSlot, size_t) {
+				return visitor(cell);
+			});
+		if (result != PurecapWalkResult::Complete)
+			return result;
+		for (auto* pool = &m_constants; pool; pool = pool->caller) {
+			for (const auto& constant : pool->values) {
+				if (auto* cell = JSValue::encode(constant.jsValue()).cellForTracing()) {
+					if (!visitor(cell))
+						return PurecapWalkResult::Stopped;
+				}
+			}
+		}
+		return PurecapWalkResult::Complete;
+	}
+
+private:
+	PurecapFrameStack& m_stack;
+	const PurecapConstantRoots& m_constants;
+};
+
+struct PurecapSafepoint {
+	// Return false to interrupt before executing the instruction at nextOffset.
+	bool (*callback)(void* context, size_t nextOffset, const PurecapExecutionRoots&) { nullptr };
+	void* context { nullptr };
+};
+
+// The embedding probe resolves the callee and may return no value on failure.
+// The callee frame is valid only for the duration of the callback.
+struct PurecapHostCall {
+	std::optional<JSValue> (*callback)(void* context, const CallFrame&) { nullptr };
+	void* context { nullptr };
+};
+
+struct PurecapExceptionHandler {
+	size_t start;
+	size_t end;
+	size_t target;
+};
+
+struct PurecapBytecodeFunction {
+	std::span<const uint8_t> code;
+	std::span<const Register> constants;
+	std::span<const PurecapOutOfLineJump> outOfLineJumps;
+	size_t locals { 0 };
+	size_t variables { 0 };
+	std::span<const PurecapExceptionHandler> handlers { };
+	size_t formalParametersIncludingThis { 0 };
+};
+
+struct PurecapBytecodeCalls {
+	// Bodies and constant pools must remain alive for the whole dispatch.
+	const PurecapBytecodeFunction* (*resolve)(void* context, JSCell*) { nullptr };
+	void* context { nullptr };
+	// Optional probe-side provider for the opaque cell consumed by op_catch.
+	JSCell* (*makeException)(void* context, JSValue thrownValue) { nullptr };
+};
+
+inline bool isPurecapExecutionValue(const std::optional<JSValue>& value)
+{
+	if (!value)
+		return false;
+	auto kind = JSValue::encode(*value).kind();
+	return kind != EncodedJSValue::Kind::Empty && kind != EncodedJSValue::Kind::Deleted
+		&& kind != EncodedJSValue::Kind::StrongFreeListLink
+		&& kind != EncodedJSValue::Kind::Scribbled
+		&& kind != EncodedJSValue::Kind::NativeCallee;
+}
+
+inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
+	const PurecapBytecodeFunction& function, size_t& instructionBudget,
+	PurecapSafepoint safepoint, PurecapHostCall hostCall, PurecapBytecodeCalls bytecodeCalls,
+	const PurecapConstantRoots* callerConstants)
+{
+	auto [code, constants, outOfLineJumps, locals, variables, handlers, formalParametersIncludingThis] = function;
+	const PurecapConstantRoots roots { constants, callerConstants };
+	using Status = PurecapExecutionStatus;
+	using Operand = PurecapBytecodeOperand;
+	using Width = Operand::Width;
+	using Opcode = PurecapOpcode;
+	constexpr std::array<unsigned, NUMBER_OF_BYTECODE_IDS> lengths = {
+#define SASOS_BYTECODE_LENGTH(name, length) length,
+		FOR_EACH_BYTECODE_ID(SASOS_BYTECODE_LENGTH)
+#undef SASOS_BYTECODE_LENGTH
+	};
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_enter)] == 0);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_nop)] == 0);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_jmp)] == 1);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_jtrue)] == 2);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_jfalse)] == 2);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_loop_hint)] == 0);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_check_traps)] == 0);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_jless)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_jbelow)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_jbeloweq)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_below)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_beloweq)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_jlesseq)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_jgreater)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_jgreatereq)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_jnless)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_jnlesseq)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_jngreater)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_jngreatereq)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_add)] == 5);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_sub)] == 5);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_mul)] == 5);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_div)] == 5);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_mod)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_pow)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_bitand)] == 5);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_bitor)] == 5);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_bitxor)] == 5);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_lshift)] == 4);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_rshift)] == 4);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_urshift)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_bitnot)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_inc)] == 2);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_dec)] == 2);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_negate)] == 4);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_to_number)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_to_numeric)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_unsigned)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_argument_count)] == 1);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_get_argument)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_not)] == 2);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_eq)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_neq)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_jeq)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_jneq)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_jstricteq)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_jnstricteq)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_eq_null)] == 2);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_neq_null)] == 2);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_jeq_null)] == 2);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_jneq_null)] == 2);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_is_undefined_or_null)] == 2);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_is_boolean)] == 2);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_is_number)] == 2);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_is_empty)] == 2);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_typeof_is_undefined)] == 2);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_typeof_is_object)] == 2);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_typeof_is_function)] == 2);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_is_object)] == 2);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_is_callable)] == 2);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_is_constructor)] == 2);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_jundefined_or_null)] == 2);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_jnundefined_or_null)] == 2);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_stricteq)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_nstricteq)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_less)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_lesseq)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_greater)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_greatereq)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_mov)] == 2);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_ret)] == 1);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_throw)] == 1);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_catch)] == 3);
+	static_assert(lengths[static_cast<unsigned>(Opcode::op_call)] == 6);
+
+	// Match CodeBlock's instruction-offset keys with a sorted, unique table.
+	for (size_t i = 0; i < outOfLineJumps.size(); ++i) {
+		size_t offset = outOfLineJumps[i].instructionOffset;
+		if (offset >= code.size() || (i && outOfLineJumps[i - 1].instructionOffset >= offset))
+			return { Status::InvalidBranchTarget, offset, std::nullopt };
+	}
+
+	for (const auto& handler : handlers) {
+		if (handler.start >= handler.end || handler.end > code.size() || handler.target >= code.size())
+			return { Status::InvalidExceptionHandler, handler.target, std::nullopt };
+	}
+
+	if (variables > locals)
+		return { Status::FrameUnavailable, 0, std::nullopt };
+	auto& frame = *stack.top();
+	if (!code.empty() && code.size() - 1 > (UINT32_MAX >> BytecodeIndex::checkpointShift))
+		return { Status::FrameUnavailable, 0, std::nullopt };
+	auto publishOffset = [&](size_t offset) {
+		if (offset < code.size())
+			frame.recordBytecodeOffset(offset);
+	};
+	auto pollSafepoint = [&](size_t nextOffset) {
+		publishOffset(nextOffset);
+		return !safepoint.callback || safepoint.callback(safepoint.context, nextOffset,
+			PurecapExecutionRoots(stack, roots));
+	};
+	if (!code.empty() && instructionBudget && !pollSafepoint(0))
+		return { Status::Interrupted, 0, std::nullopt };
+
+	auto primitiveTruthiness = [](JSValue value) -> std::optional<bool> {
+		if (value.isCell())
+			return std::nullopt;
+		if (value.isNumber()) {
+			double number = value.asNumber();
+			return number != 0.0 && !__builtin_isnan(number);
+		}
+		return value.isTrue();
+	};
+
+	auto numberToInt32 = [](double number) -> int32_t {
+		uint64_t bits = std::bit_cast<uint64_t>(number);
+		constexpr int fractionBits = 52;
+		int exponent = static_cast<int>((bits >> fractionBits) & 0x7ff) - 1023;
+		// Fractions below one truncate to zero. With at least 32 trailing
+		// zero bits, the low word is zero. This also covers NaN and infinity.
+		if (exponent < 0 || exponent >= fractionBits + 32)
+			return 0;
+		constexpr uint64_t implicitBit = uint64_t { 1 } << fractionBits;
+		uint64_t significand = (bits & (implicitBit - 1)) | implicitBit;
+		uint32_t magnitude = static_cast<uint32_t>(exponent < fractionBits
+			? significand >> (fractionBits - exponent) : significand << (exponent - fractionBits));
+		return static_cast<int32_t>(bits >> 63 ? 0u - magnitude : magnitude);
+	};
+	auto primitiveNumber = [](JSValue value) -> std::optional<double> {
+		if (value.isNumber())
+			return value.asNumber();
+		if (value.isBoolean())
+			return value.asBoolean() ? 1.0 : 0.0;
+		if (value.isNull())
+			return 0.0;
+		if (value.isUndefined())
+			return std::numeric_limits<double>::quiet_NaN();
+		return std::nullopt;
+	};
+
+	auto primitiveEqual = [&](JSValue left, JSValue right, bool loose) -> std::optional<bool> {
+		if (left.isCell() || right.isCell())
+			return std::nullopt;
+		if (left.isNumber() && right.isNumber())
+			return left.asNumber() == right.asNumber();
+		if (loose) {
+			if (left.isUndefinedOrNull() && right.isUndefinedOrNull())
+				return true;
+			if ((left.isNumber() && right.isBoolean()) || (left.isBoolean() && right.isNumber()))
+				return *primitiveNumber(left) == *primitiveNumber(right);
+		}
+		return left == right;
+	};
+
+	struct Instruction {
+		Opcode opcode;
+		Width width;
+		size_t payload;
+		size_t end;
+	};
+	auto decodeInstruction = [&](size_t pc, Status& failure) -> std::optional<Instruction> 
+	{
+		auto opcode = static_cast<Opcode>(code[pc++]);
+		Width width = Width::Narrow;
+		if (opcode == Opcode::op_wide16 || opcode == Opcode::op_wide32) 
+		{
+			width = opcode == Opcode::op_wide16 ? Width::Wide16 : Width::Wide32;
+			if (pc == code.size()) 
+			{
+				failure = Status::Truncated;
+				return std::nullopt;
+			}
+			opcode = static_cast<Opcode>(code[pc++]);
+		}
+		auto id = static_cast<unsigned>(opcode);
+		if (id >= lengths.size() || opcode == Opcode::op_wide16 || opcode == Opcode::op_wide32) 
+		{
+			failure = Status::UnsupportedOpcode;
+			return std::nullopt;
+		}
+		size_t payloadBytes = lengths[id] * static_cast<size_t>(width);
+		if (payloadBytes > code.size() - pc) 
+		{
+			failure = Status::Truncated;
+			return std::nullopt;
+		}
+		return Instruction { opcode, width, pc, pc + payloadBytes };
+	};
+
+	size_t pc = 0;
+	std::optional<JSValue> pendingException;
+	auto routeException = [&](PurecapExecutionResult thrown, size_t offset) -> std::optional<PurecapExecutionResult> {
+		for (const auto& handler : handlers) {
+			// Pinned CodeBlock tables list inner handlers first and use half-open ranges.
+			if (offset < handler.start || offset >= handler.end)
+				continue;
+			size_t boundary = 0;
+			Status failure;
+			while (boundary < handler.target) {
+				auto decoded = decodeInstruction(boundary, failure);
+				if (!decoded)
+					return PurecapExecutionResult { Status::InvalidExceptionHandler, handler.target, std::nullopt };
+				boundary = decoded->end;
+			}
+			auto target = decodeInstruction(handler.target, failure);
+			if (boundary != handler.target || !target || target->opcode != Opcode::op_catch)
+				return PurecapExecutionResult { Status::InvalidExceptionHandler, handler.target, std::nullopt };
+			pendingException = thrown.value;
+			pc = handler.target;
+			return std::nullopt;
+		}
+		return thrown;
+	};
+
+	while (pc < code.size()) 
+	{
+		size_t start = pc;
+		publishOffset(start);
+		if (!instructionBudget)
+			return { Status::InstructionLimit, start, std::nullopt };
+		--instructionBudget;
+		Status decodeFailure;
+		auto instruction = decodeInstruction(start, decodeFailure);
+		if (!instruction)
+			return { decodeFailure, start, std::nullopt };
+		auto [opcode, width, payload, end] = *instruction;
+		size_t operandBytes = static_cast<size_t>(width);
+		pc = end;
+
+		if (opcode == Opcode::op_enter) 
+		{
+			// The isolated frame has no scope slot or native callee saves.
+			if (start || width != Width::Narrow)
+				return { Status::UnsupportedOpcode, start, std::nullopt };
+			for (size_t i = 0; i < variables; ++i)
+				frame.setLocal(i, jsUndefined());
+			continue;
+		}
+		if (opcode == Opcode::op_nop || opcode == Opcode::op_loop_hint)
+			continue;
+
+		if (opcode == Opcode::op_check_traps) {
+			if (!pollSafepoint(start))
+				return { Status::Interrupted, start, std::nullopt };
+			continue;
+		}
+
+		if (opcode == Opcode::op_catch) {
+			if (!pendingException)
+				return { Status::InvalidExceptionHandler, start, std::nullopt };
+			auto exception = Operand::decode(code.subspan(payload, operandBytes), width);
+			auto thrownValue = Operand::decode(code.subspan(payload + operandBytes, operandBytes), width);
+			auto exceptionSlot = exception ? exception->frameSlot() : std::nullopt;
+			auto thrownValueSlot = thrownValue ? thrownValue->frameSlot() : std::nullopt;
+			if (!exceptionSlot || !thrownValueSlot
+				|| !frame.canWriteValueRegister(*exceptionSlot) || !frame.canWriteValueRegister(*thrownValueSlot))
+				return { Status::InvalidOperand, start, std::nullopt };
+			auto* cell = bytecodeCalls.makeException ? bytecodeCalls.makeException(bytecodeCalls.context, *pendingException) : nullptr;
+			auto encoded = EncodedJSValue::tryCell(cell);
+			if (!encoded)
+				return { Status::ExceptionUnavailable, start, std::nullopt };
+			if (!frame.writeCatchRegisters(*exceptionSlot, *thrownValueSlot, JSValue::decode(*encoded), *pendingException))
+				return { Status::InvalidOperand, start, std::nullopt };
+			pendingException.reset();
+			continue;
+		}
+
+		if (opcode == Opcode::op_call) {
+			if (!hostCall.callback && !bytecodeCalls.resolve)
+				return { Status::UnsupportedOpcode, start, std::nullopt };
+			auto operandAt = [&](size_t index) { return code.subspan(payload + index * operandBytes, operandBytes); };
+			auto unsignedOperand = [&](size_t index) {
+				uint32_t value = 0;
+				for (size_t i = 0; i < operandBytes; ++i)
+					value |= static_cast<uint32_t>(operandAt(index)[i]) << (i * 8);
+				return value;
+			};
+			auto destination = Operand::decode(operandAt(0), width);
+			auto source = Operand::decode(operandAt(1), width);
+			auto callee = source ? source->read(frame, constants) : std::nullopt;
+			uint32_t argc = unsignedOperand(2);
+			uint32_t argv = unsignedOperand(3);
+			int64_t thisSlot = CallFrame::thisArgumentOffset() - static_cast<int64_t>(argv);
+			if (!destination || !destination->canWrite(frame) || !isPurecapExecutionValue(callee)
+				|| !argc || thisSlot < INT32_MIN || thisSlot >= 0
+				|| thisSlot + argc > 0 || static_cast<uint64_t>(-thisSlot) > frame.localCount())
+				return { Status::InvalidOperand, start, std::nullopt };
+			if (!callee->isCell())
+				return { Status::UnsupportedValueType, start, std::nullopt };
+
+			constexpr size_t maximumFrames = 16;
+			if (stack.size() >= maximumFrames)
+				return { Status::CallDepthLimit, start, std::nullopt };
+
+			auto* target = bytecodeCalls.resolve ? bytecodeCalls.resolve(bytecodeCalls.context, callee->asCell()) : nullptr;
+			if (!target && !hostCall.callback)
+				return { Status::CallFailed, start, std::nullopt };
+			size_t capacity = target ? std::max<size_t>(argc, target->formalParametersIncludingThis) : argc;
+			auto* pending = stack.reserveCallee(*callee, capacity, target ? target->locals : 0);
+			if (!pending)
+				return { Status::FrameUnavailable, start, std::nullopt };
+			pending->setArgumentCountIncludingThis(argc);
+			for (uint32_t i = 0; i < argc; ++i) {
+				auto value = frame.readValueRegister(static_cast<int>(thisSlot + i));
+				if (!isPurecapExecutionValue(value)) {
+					stack.discardCallee();
+					return { Status::InvalidOperand, start, std::nullopt };
+				}
+				if (i)
+					pending->setArgument(i - 1, *value);
+				else
+					pending->setThisValue(*value);
+			}
+			if (!stack.commitCallee())
+				return { Status::FrameUnavailable, start, std::nullopt };
+			PurecapExecutionResult result { Status::Interrupted, start, std::nullopt };
+			if (target)
+				result = executePurecapFrame(stack, *target, instructionBudget, safepoint, hostCall, bytecodeCalls, &roots);
+			else if (pollSafepoint(start)) {
+				result.value = hostCall.callback(hostCall.context, *pending);
+				result.status = Status::Returned;
+			}
+			stack.pop();
+			if (result.status == Status::Threw) {
+				if (auto failure = routeException(result, start))
+					return *failure;
+				continue;
+			}
+			if (result.status != Status::Returned)
+				return result;
+			if (!isPurecapExecutionValue(result.value))
+				return { Status::CallFailed, start, std::nullopt };
+			if (!destination->write(frame, *result.value))
+				return { Status::InvalidOperand, start, std::nullopt };
+			continue;
+		}
+
+		bool (*compareNumbers)(double, double) = nullptr;
+		bool relationalBranch = true;
+		switch (opcode) {
+		case Opcode::op_less:
+			relationalBranch = false;
+			[[fallthrough]];
+		case Opcode::op_jless:
+			compareNumbers = [](double left, double right) { return left < right; };
+			break;
+		case Opcode::op_lesseq:
+			relationalBranch = false;
+			[[fallthrough]];
+		case Opcode::op_jlesseq:
+			compareNumbers = [](double left, double right) { return left <= right; };
+			break;
+		case Opcode::op_greater:
+			relationalBranch = false;
+			[[fallthrough]];
+		case Opcode::op_jgreater:
+			compareNumbers = [](double left, double right) { return left > right; };
+			break;
+		case Opcode::op_greatereq:
+			relationalBranch = false;
+			[[fallthrough]];
+		case Opcode::op_jgreatereq:
+			compareNumbers = [](double left, double right) { return left >= right; };
+			break;
+		case Opcode::op_jnless:
+			compareNumbers = [](double left, double right) { return !(left < right); };
+			break;
+		case Opcode::op_jnlesseq:
+			compareNumbers = [](double left, double right) { return !(left <= right); };
+			break;
+		case Opcode::op_jngreater:
+			compareNumbers = [](double left, double right) { return !(left > right); };
+			break;
+		case Opcode::op_jngreatereq:
+			compareNumbers = [](double left, double right) { return !(left >= right); };
+			break;
+		default:
+			break;
+		}
+		bool unsignedBranch = opcode == Opcode::op_jbelow || opcode == Opcode::op_jbeloweq;
+		bool unsignedComparison = unsignedBranch || opcode == Opcode::op_below || opcode == Opcode::op_beloweq;
+		auto compare = [&](JSValue left, JSValue right) -> std::optional<bool> {
+			if (unsignedComparison) {
+				if (!left.isInt32() || !right.isInt32())
+					return std::nullopt;
+				auto lhs = static_cast<uint32_t>(left.asInt32());
+				auto rhs = static_cast<uint32_t>(right.asInt32());
+				bool inclusive = opcode == Opcode::op_beloweq || opcode == Opcode::op_jbeloweq;
+				return inclusive ? lhs <= rhs : lhs < rhs;
+			}
+			auto lhs = primitiveNumber(left);
+			auto rhs = primitiveNumber(right);
+			if (!lhs || !rhs)
+				return std::nullopt;
+			return compareNumbers(*lhs, *rhs);
+		};
+		bool strictEqualityBranch = opcode == Opcode::op_jstricteq || opcode == Opcode::op_jnstricteq;
+		bool equalityBranch = strictEqualityBranch || opcode == Opcode::op_jeq || opcode == Opcode::op_jneq;
+		bool nullEqualityBranch = opcode == Opcode::op_jeq_null || opcode == Opcode::op_jneq_null;
+		bool nullishBranch = opcode == Opcode::op_jundefined_or_null || opcode == Opcode::op_jnundefined_or_null;
+		if ((compareNumbers && relationalBranch) || unsignedBranch || equalityBranch || nullEqualityBranch || nullishBranch
+			|| opcode == Opcode::op_jmp || opcode == Opcode::op_jtrue || opcode == Opcode::op_jfalse) {
+			auto readOperand = [&](size_t offset) {
+				auto operand = Operand::decode(code.subspan(offset, operandBytes), width);
+				return operand ? operand->read(frame, constants) : std::nullopt;
+			};
+			size_t labelOffset = payload;
+			if (nullishBranch) {
+				auto value = readOperand(payload);
+				if (!isPurecapExecutionValue(value))
+					return { Status::InvalidOperand, start, std::nullopt };
+				if (value->isUndefinedOrNull() != (opcode == Opcode::op_jundefined_or_null))
+					continue;
+				labelOffset += operandBytes;
+			} else if (equalityBranch || nullEqualityBranch) {
+				auto left = readOperand(payload);
+				auto right = nullEqualityBranch ? std::optional<JSValue>(jsNull()) : readOperand(payload + operandBytes);
+				if (!isPurecapExecutionValue(left) || !isPurecapExecutionValue(right))
+					return { Status::InvalidOperand, start, std::nullopt };
+				auto equal = primitiveEqual(*left, *right, !strictEqualityBranch);
+				if (!equal)
+					return { Status::UnsupportedValueType, start, std::nullopt };
+				bool branchOnEquality = opcode == Opcode::op_jeq || opcode == Opcode::op_jeq_null
+					|| opcode == Opcode::op_jstricteq;
+				if (*equal != branchOnEquality)
+					continue;
+				labelOffset += (nullEqualityBranch ? 1 : 2) * operandBytes;
+			} else if (compareNumbers || unsignedBranch) {
+				auto left = readOperand(payload);
+				auto right = readOperand(payload + operandBytes);
+				if (!isPurecapExecutionValue(left) || !isPurecapExecutionValue(right))
+					return { Status::InvalidOperand, start, std::nullopt };
+				auto comparison = compare(*left, *right);
+				if (!comparison)
+					return { Status::UnsupportedValueType, start, std::nullopt };
+				if (!*comparison)
+					continue;
+				labelOffset += 2 * operandBytes;
+			} else if (opcode != Opcode::op_jmp) {
+				auto condition = readOperand(payload);
+				if (!isPurecapExecutionValue(condition))
+					return { Status::InvalidOperand, start, std::nullopt };
+				auto truthy = primitiveTruthiness(*condition);
+				if (!truthy)
+					return { Status::UnsupportedValueType, start, std::nullopt };
+				if (*truthy != (opcode == Opcode::op_jtrue))
+					continue;
+				labelOffset += operandBytes;
+			}
+
+			int64_t displacement = *Operand::decodeSigned(code.subspan(labelOffset, operandBytes), width);
+			if (!displacement) {
+				auto entry = std::lower_bound(outOfLineJumps.begin(), outOfLineJumps.end(), start,
+					[](const PurecapOutOfLineJump& jump, size_t offset) { return jump.instructionOffset < offset; });
+				if (entry == outOfLineJumps.end() || entry->instructionOffset != start)
+					return { Status::InvalidBranchTarget, start, std::nullopt };
+				displacement = entry->displacement;
+			}
+			if ((displacement < 0 && static_cast<uint64_t>(-displacement) > start)
+				|| (displacement > 0 && static_cast<uint64_t>(displacement) >= code.size() - start))
+				return { Status::InvalidBranchTarget, start, std::nullopt };
+			size_t target = displacement < 0 ? start - static_cast<size_t>(-displacement)
+				: start + static_cast<size_t>(displacement);
+
+			// Walk complete instructions to reject targets inside operands or wide prefixes.
+			size_t boundary = displacement > 0 ? end : displacement < 0 ? 0 : start;
+			while (boundary < target) 
+			{
+				auto skipped = decodeInstruction(boundary, decodeFailure);
+				if (!skipped)
+					return { Status::InvalidBranchTarget, start, std::nullopt };
+				boundary = skipped->end;
+			}
+			if (boundary != target || static_cast<Opcode>(code[target]) == Opcode::op_enter)
+				return { Status::InvalidBranchTarget, start, std::nullopt };
+			if (target <= start && instructionBudget && !pollSafepoint(target))
+				return { Status::Interrupted, target, std::nullopt };
+			pc = target;
+			continue;
+		}
+		switch (opcode) 
+		{
+			case Opcode::op_mov:
+			case Opcode::op_ret:
+			case Opcode::op_throw:
+			case Opcode::op_add:
+			case Opcode::op_sub:
+			case Opcode::op_mul:
+			case Opcode::op_div:
+			case Opcode::op_mod:
+			case Opcode::op_pow:
+			case Opcode::op_bitand:
+			case Opcode::op_bitor:
+			case Opcode::op_bitxor:
+			case Opcode::op_lshift:
+			case Opcode::op_rshift:
+			case Opcode::op_urshift:
+			case Opcode::op_inc:
+			case Opcode::op_dec:
+			case Opcode::op_negate:
+			case Opcode::op_bitnot:
+			case Opcode::op_to_number:
+			case Opcode::op_to_numeric:
+			case Opcode::op_unsigned:
+			case Opcode::op_argument_count:
+			case Opcode::op_get_argument:
+			case Opcode::op_not:
+			case Opcode::op_eq:
+			case Opcode::op_neq:
+			case Opcode::op_eq_null:
+			case Opcode::op_neq_null:
+			case Opcode::op_is_undefined_or_null:
+			case Opcode::op_is_boolean:
+			case Opcode::op_is_number:
+			case Opcode::op_is_empty:
+			case Opcode::op_typeof_is_undefined:
+			case Opcode::op_typeof_is_object:
+			case Opcode::op_typeof_is_function:
+			case Opcode::op_is_object:
+			case Opcode::op_is_callable:
+			case Opcode::op_is_constructor:
+			case Opcode::op_stricteq:
+			case Opcode::op_nstricteq:
+			case Opcode::op_less:
+			case Opcode::op_below:
+			case Opcode::op_beloweq:
+			case Opcode::op_lesseq:
+			case Opcode::op_greater:
+			case Opcode::op_greatereq:
+				break;
+			default:
+				return { Status::UnsupportedOpcode, start, std::nullopt };
+		}
+
+		auto first = Operand::decode(code.subspan(payload, operandBytes), width);
+		if (!first)
+			return { Status::InvalidOperand, start, std::nullopt };
+		if (opcode == Opcode::op_argument_count || opcode == Opcode::op_get_argument) {
+			auto value = jsNumber(frame.argumentCount());
+			if (opcode == Opcode::op_get_argument) {
+				auto index = Operand::decodeSigned(code.subspan(payload + operandBytes, operandBytes), width);
+				if (!index || *index < 0)
+					return { Status::InvalidOperand, start, std::nullopt };
+				value = *index ? frame.getArgumentUnsafe(static_cast<size_t>(*index) - 1)
+					: frame.thisValue().value_or(JSValue());
+			}
+			if (!isPurecapExecutionValue(value) || !first->write(frame, value))
+				return { Status::InvalidOperand, start, std::nullopt };
+			continue;
+		}
+		if (opcode == Opcode::op_ret || opcode == Opcode::op_throw)
+		{
+			auto value = first->read(frame, constants);
+			if (!isPurecapExecutionValue(value))
+				return { Status::InvalidOperand, start, std::nullopt };
+			if (opcode == Opcode::op_ret)
+				return { Status::Returned, start, value };
+			if (auto failure = routeException({ Status::Threw, start, value }, start))
+				return *failure;
+			continue;
+		}
+
+		bool updatesInPlace = opcode == Opcode::op_inc || opcode == Opcode::op_dec;
+		auto source = updatesInPlace ? first : Operand::decode(code.subspan(payload + operandBytes, operandBytes), width);
+		auto value = source ? source->read(frame, constants) : std::nullopt;
+		bool testingEmptySlot = opcode == Opcode::op_is_empty && value && value->isEmpty();
+		if (!testingEmptySlot && !isPurecapExecutionValue(value))
+			return { Status::InvalidOperand, start, std::nullopt };
+		switch (opcode)
+		{
+			case Opcode::op_mov:
+				break;
+			case Opcode::op_is_undefined_or_null:
+				value = jsBoolean(value->isUndefinedOrNull());
+				break;
+			case Opcode::op_is_boolean:
+				value = jsBoolean(value->isBoolean());
+				break;
+			case Opcode::op_is_number:
+				value = jsBoolean(value->isNumber());
+				break;
+			case Opcode::op_is_empty:
+				value = jsBoolean(value->isEmpty());
+				break;
+			case Opcode::op_typeof_is_undefined:
+			case Opcode::op_typeof_is_object:
+			case Opcode::op_typeof_is_function:
+			case Opcode::op_is_object:
+			case Opcode::op_is_callable:
+			case Opcode::op_is_constructor:
+				// Cell predicates require live JSCell metadata and VM context.
+				if (value->isCell())
+					return { Status::UnsupportedValueType, start, std::nullopt };
+				value = jsBoolean((opcode == Opcode::op_typeof_is_undefined && value->isUndefined())
+					|| (opcode == Opcode::op_typeof_is_object && value->isNull()));
+				break;
+			case Opcode::op_eq_null:
+			case Opcode::op_neq_null: {
+				auto equal = primitiveEqual(*value, jsNull(), true);
+				if (!equal)
+					return { Status::UnsupportedValueType, start, std::nullopt };
+				value = jsBoolean(*equal == (opcode == Opcode::op_eq_null));
+				break;
+			}
+			case Opcode::op_not: {
+				auto truthy = primitiveTruthiness(*value);
+				if (!truthy)
+					return { Status::UnsupportedValueType, start, std::nullopt };
+				value = jsBoolean(!*truthy);
+				break;
+			}
+			case Opcode::op_inc:
+			case Opcode::op_dec:
+			case Opcode::op_negate:
+			case Opcode::op_bitnot:
+			case Opcode::op_to_number:
+			case Opcode::op_unsigned:
+			case Opcode::op_to_numeric: {
+				auto number = primitiveNumber(*value);
+				if (!number)
+					return { Status::UnsupportedValueType, start, std::nullopt };
+				if (opcode == Opcode::op_negate)
+					value = jsNumber(-*number);
+				else if (opcode == Opcode::op_bitnot)
+					value = JSValue(~numberToInt32(*number));
+				else if (opcode == Opcode::op_unsigned)
+					value = jsNumber(static_cast<uint32_t>(numberToInt32(*number)));
+				else if (updatesInPlace)
+					value = jsNumber(*number + (opcode == Opcode::op_inc ? 1.0 : -1.0));
+				else if (!value->isNumber())
+					value = jsNumber(*number);
+				break;
+			}
+			default: {
+				auto rhs = Operand::decode(code.subspan(payload + 2 * operandBytes, operandBytes), width);
+				auto right = rhs ? rhs->read(frame, constants) : std::nullopt;
+				if (!isPurecapExecutionValue(right))
+					return { Status::InvalidOperand, start, std::nullopt };
+				bool looseEquality = opcode == Opcode::op_eq || opcode == Opcode::op_neq;
+				if (looseEquality || opcode == Opcode::op_stricteq || opcode == Opcode::op_nstricteq) {
+					auto equal = primitiveEqual(*value, *right, looseEquality);
+					if (!equal)
+						return { Status::UnsupportedValueType, start, std::nullopt };
+					value = jsBoolean(*equal == (opcode == Opcode::op_eq || opcode == Opcode::op_stricteq));
+					break;
+				}
+				if (compareNumbers || unsignedComparison) {
+					auto comparison = compare(*value, *right);
+					if (!comparison)
+						return { Status::UnsupportedValueType, start, std::nullopt };
+					value = jsBoolean(*comparison);
+					break;
+				}
+				auto leftNumber = primitiveNumber(*value);
+				auto rightNumber = primitiveNumber(*right);
+				if (!leftNumber || !rightNumber)
+					return { Status::UnsupportedValueType, start, std::nullopt };
+				// Arithmetic profile indices and type hints are decoded as part of
+				// the instruction length. This path does not update VM profiles.
+				switch (opcode) 
+				{
+					case Opcode::op_add:
+						value = jsNumber(*leftNumber + *rightNumber);
+						break;
+					case Opcode::op_sub:
+						value = jsNumber(*leftNumber - *rightNumber);
+						break;
+					case Opcode::op_mul:
+						value = jsNumber(*leftNumber * *rightNumber);
+						break;
+					case Opcode::op_div:
+						value = jsNumber(*leftNumber / *rightNumber);
+						break;
+					case Opcode::op_mod:
+						value = jsNumber(std::fmod(*leftNumber, *rightNumber));
+						break;
+					case Opcode::op_pow:
+						// JavaScript and libm differ for 1 ** NaN and (±1) ** Infinity.
+						if (std::isnan(*rightNumber)
+							|| (std::abs(*leftNumber) == 1 && std::isinf(*rightNumber)))
+							value = jsNumber(std::numeric_limits<double>::quiet_NaN());
+						else
+							value = jsNumber(std::pow(*leftNumber, *rightNumber));
+						break;
+					case Opcode::op_bitand:
+						value = JSValue(numberToInt32(*leftNumber) & numberToInt32(*rightNumber));
+						break;
+					case Opcode::op_bitor:
+						value = JSValue(numberToInt32(*leftNumber) | numberToInt32(*rightNumber));
+						break;
+					case Opcode::op_bitxor:
+						value = JSValue(numberToInt32(*leftNumber) ^ numberToInt32(*rightNumber));
+						break;
+					case Opcode::op_lshift:
+						value = JSValue(static_cast<int32_t>(static_cast<uint32_t>(numberToInt32(*leftNumber)) << (numberToInt32(*rightNumber) & 31)));
+						break;
+					case Opcode::op_rshift:
+						value = JSValue(numberToInt32(*leftNumber) >> (numberToInt32(*rightNumber) & 31));
+						break;
+					case Opcode::op_urshift:
+						value = jsNumber(static_cast<double>(static_cast<uint32_t>(numberToInt32(*leftNumber)) >> (numberToInt32(*rightNumber) & 31)));
+						break;
+					default:
+						return { Status::UnsupportedOpcode, start, std::nullopt };
+				}
+				break;
+			}
+		}
+		if (!first->write(frame, *value))
+			return { Status::InvalidOperand, start, std::nullopt };
+	}
+	return { Status::MissingReturn, pc, std::nullopt };
+}
+
+// The prototype's actual arguments are borrowed only while creating the root frame.
+inline bool pushPurecapProtoFrame(PurecapFrameStack& stack, const ProtoCallFrame& proto, size_t locals,
+	size_t formalParametersIncludingThis = 0)
+{
+	auto count = proto.argumentCountIncludingThis();
+	if (count <= 0 || static_cast<uint32_t>(count) > proto.paddedArgCount)
+		return false;
+
+	std::span<const EncodedJSValue> arguments;
+	size_t argumentCount = static_cast<size_t>(count - 1);
+	if (argumentCount) {
+		constexpr size_t permissions = __CHERI_CAP_PERMISSION_PERMIT_LOAD__ | __CHERI_CAP_PERMISSION_PERMIT_LOAD_CAPABILITY__;
+		if (argumentCount > SIZE_MAX / sizeof(EncodedJSValue)
+			|| __builtin_cheri_address_get(proto.args) % alignof(EncodedJSValue)
+			|| !WTF::sasosSnapshotCanAccess(proto.args, argumentCount * sizeof(EncodedJSValue), permissions))
+			return false;
+		arguments = { proto.args, argumentCount };
+	}
+	size_t capacity = std::max<size_t>(proto.paddedArgCount, formalParametersIncludingThis);
+	return stack.pushEntry(proto.calleeValueForEntry(), proto.thisValue(), arguments, capacity, locals, proto.codeBlock());
+}
+
+inline PurecapExecutionResult executePurecapProtoCall(const ProtoCallFrame& proto,
+	const PurecapBytecodeFunction& function, size_t instructionBudget = 100'000,
+	PurecapSafepoint safepoint = {}, PurecapHostCall hostCall = {}, PurecapBytecodeCalls bytecodeCalls = {},
+	CallFrame** publishedTop = nullptr)
+{
+	if ((publishedTop && *publishedTop) || function.variables > function.locals)
+		return { PurecapExecutionStatus::FrameUnavailable, 0, std::nullopt };
+	PurecapFrameStack stack(publishedTop);
+	if (!pushPurecapProtoFrame(stack, proto, function.locals, function.formalParametersIncludingThis))
+		return { PurecapExecutionStatus::FrameUnavailable, 0, std::nullopt };
+	return executePurecapFrame(stack, function, instructionBudget, safepoint, hostCall, bytecodeCalls, nullptr);
+}
+
+inline PurecapExecutionResult executePurecapProtoHostCall(const ProtoCallFrame& proto,
+	PurecapHostCall hostCall, CallFrame** publishedTop = nullptr)
+{
+	if (!hostCall.callback || proto.codeBlock())
+		return { PurecapExecutionStatus::CallFailed, 0, std::nullopt };
+	if (publishedTop && *publishedTop)
+		return { PurecapExecutionStatus::FrameUnavailable, 0, std::nullopt };
+
+	PurecapFrameStack stack(publishedTop);
+	if (!pushPurecapProtoFrame(stack, proto, 0))
+		return { PurecapExecutionStatus::FrameUnavailable, 0, std::nullopt };
+	auto result = hostCall.callback(hostCall.context, *stack.top());
+	if (!isPurecapExecutionValue(result))
+		return { PurecapExecutionStatus::CallFailed, 0, std::nullopt };
+	return { PurecapExecutionStatus::Returned, 0, result };
+}
+
+// An isolated entry and dispatch path using pinned JavaScriptCore bytecodes.
+inline PurecapExecutionResult executePurecapSlice(std::span<const uint8_t> code,
+	std::span<const JSValue> argumentsIncludingThis, size_t locals, std::span<const Register> constants,
+	size_t variables = 0, size_t instructionBudget = 100'000,
+	std::span<const PurecapOutOfLineJump> outOfLineJumps = {}, PurecapSafepoint safepoint = {},
+	PurecapHostCall hostCall = {}, PurecapBytecodeCalls bytecodeCalls = {},
+	std::span<const PurecapExceptionHandler> handlers = {})
+{
+	PurecapFrameStack stack;
+	if (variables > locals || !stack.push(jsUndefined(), argumentsIncludingThis, locals))
+		return { PurecapExecutionStatus::FrameUnavailable, 0, std::nullopt };
+	return executePurecapFrame(stack, { code, constants, outOfLineJumps, locals, variables, handlers },
+		instructionBudget, safepoint, hostCall, bytecodeCalls, nullptr);
+}
+
+}

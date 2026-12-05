@@ -1,0 +1,183 @@
+--- a/Source/WTF/wtf/ThreadSafeWeakPtr.h
++++ b/Source/WTF/wtf/ThreadSafeWeakPtr.h
+@@ -39,6 +39,18 @@
+ template<typename> class ThreadSafeWeakHashSet;
+ template<typename, DestructionThread> class ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr;
+ 
++#if OS(SASOS) && CPU(CHERI_PURECAP)
++using ThreadSafeWeakControlLock = std::mutex;
++using ThreadSafeWeakStorageLock = std::mutex;
++using ThreadSafeWeakControlLocker = std::lock_guard<ThreadSafeWeakControlLock>;
++using ThreadSafeWeakStorageLocker = std::lock_guard<ThreadSafeWeakStorageLock>;
++#else
++using ThreadSafeWeakControlLock = WordLock;
++using ThreadSafeWeakStorageLock = Lock;
++using ThreadSafeWeakControlLocker = Locker<ThreadSafeWeakControlLock>;
++using ThreadSafeWeakStorageLocker = Locker<ThreadSafeWeakStorageLock>;
++#endif
++
+ class ThreadSafeWeakPtrControlBlock {
+     WTF_MAKE_NONCOPYABLE(ThreadSafeWeakPtrControlBlock);
+     WTF_DEPRECATED_MAKE_FAST_ALLOCATED(ThreadSafeWeakPtrControlBlock);
+@@ -47,7 +59,7 @@
+ 
+     ThreadSafeWeakPtrControlBlock* weakRef()
+     {
+-        Locker locker { m_lock };
++        ThreadSafeWeakControlLocker locker { m_lock };
+         ++m_weakReferenceCount;
+         return this;
+     }
+@@ -57,7 +69,7 @@
+     {
+         bool shouldDeleteControlBlock { false };
+         {
+-            Locker locker { m_lock };
++            ThreadSafeWeakControlLocker locker { m_lock };
+             ASSERT_WITH_SECURITY_IMPLICATION(m_weakReferenceCount);
+             if (!--m_weakReferenceCount && !m_strongReferenceCount)
+                 shouldDeleteControlBlock = true;
+@@ -68,7 +80,7 @@
+ 
+     void strongRef() const
+     {
+-        Locker locker { m_lock };
++        ThreadSafeWeakControlLocker locker { m_lock };
+         ASSERT_WITH_SECURITY_IMPLICATION(m_strongReferenceCount);
+         ++m_strongReferenceCount;
+     }
+@@ -78,7 +90,7 @@
+     {
+         SUPPRESS_UNCOUNTED_LOCAL T* object;
+         {
+-            Locker locker { m_lock };
++            ThreadSafeWeakControlLocker locker { m_lock };
+             ASSERT_WITH_SECURITY_IMPLICATION(m_strongReferenceCount);
+             if (--m_strongReferenceCount) [[likely]]
+                 return;
+@@ -102,7 +114,7 @@
+             bool hasOtherWeakRefs;
+             {
+                 // We retained ourselves above.
+-                Locker locker { m_lock };
++                ThreadSafeWeakControlLocker locker { m_lock };
+                 m_strongReferenceCount = 0;
+                 hasOtherWeakRefs = --m_weakReferenceCount;
+                 // release the lock here so we don't do it in Locker's destructor after we've already called delete.
+@@ -157,7 +169,7 @@
+     template<typename U>
+     ObjectOffset objectOffset(const U* maybeInteriorPointer) const
+     {
+-        Locker locker { m_lock };
++        ThreadSafeWeakControlLocker locker { m_lock };
+         if (!m_object)
+             return 0;
+         ptrdiff_t offset = reinterpret_cast<const uint8_t*>(maybeInteriorPointer) - static_cast<const uint8_t*>(m_object);
+@@ -175,24 +187,24 @@
+     // to the underlying object could release it's reference and start deletion.
+     bool objectHasStartedDeletion() const
+     {
+-        Locker locker { m_lock };
++        ThreadSafeWeakControlLocker locker { m_lock };
+         return !m_object;
+     }
+     uint32_t weakRefCount() const
+     {
+-        Locker locker { m_lock };
++        ThreadSafeWeakControlLocker locker { m_lock };
+         return m_weakReferenceCount;
+     }
+ 
+     uint32_t refCount() const
+     {
+-        Locker locker { m_lock };
++        ThreadSafeWeakControlLocker locker { m_lock };
+         return m_strongReferenceCount;
+     }
+ 
+     bool hasOneRef() const
+     {
+-        Locker locker { m_lock };
++        ThreadSafeWeakControlLocker locker { m_lock };
+         return m_strongReferenceCount == 1;
+     }
+ 
+@@ -208,7 +220,7 @@
+     // Returns the object with its strong reference count incremented, or null if the object has started deletion.
+     void* refObjectIfAlive() const
+     {
+-        Locker locker { m_lock };
++        ThreadSafeWeakControlLocker locker { m_lock };
+         if (!m_object)
+             return nullptr;
+         // Calling the RefPtr constructor would call strongRef() and deadlock.
+@@ -216,7 +228,7 @@
+         return m_object;
+     }
+ 
+-    mutable WordLock m_lock;
++    mutable ThreadSafeWeakControlLock m_lock;
+     mutable uint32_t m_strongReferenceCount WTF_GUARDED_BY_LOCK(m_lock) { 1 };
+     mutable uint32_t m_weakReferenceCount WTF_GUARDED_BY_LOCK(m_lock) { 0 };
+     mutable void* m_object WTF_GUARDED_BY_LOCK(m_lock) { nullptr };
+@@ -256,7 +268,7 @@
+     template<typename T>
+     RefPtr<T> makeStrongReferenceIfPossible() const
+     {
+-        Locker locker { m_lock };
++        ThreadSafeWeakStorageLocker locker { m_lock };
+         if (!m_controlBlock)
+             return nullptr;
+         return m_controlBlock->makeStrongReferenceIfPossible<T>(m_objectOffset);
+@@ -276,7 +288,7 @@
+         ThreadSafeWeakPtrControlBlock* controlBlock;
+         ObjectOffset objectOffset;
+         {
+-            Locker locker { other.m_lock };
++            ThreadSafeWeakStorageLocker locker { other.m_lock };
+             controlBlock = other.m_controlBlock;
+             objectOffset = other.m_objectOffset;
+             if (controlBlock)
+@@ -290,7 +302,7 @@
+         ThreadSafeWeakPtrControlBlock* controlBlock;
+         ObjectOffset objectOffset;
+         {
+-            Locker locker { other.m_lock };
++            ThreadSafeWeakStorageLocker locker { other.m_lock };
+             controlBlock = std::exchange(other.m_controlBlock, nullptr);
+             objectOffset = std::exchange(other.m_objectOffset, 0);
+         }
+@@ -302,7 +314,7 @@
+     {
+         ThreadSafeWeakPtrControlBlock* previous;
+         {
+-            Locker locker { m_lock };
++            ThreadSafeWeakStorageLocker locker { m_lock };
+             previous = std::exchange(m_controlBlock, controlBlock);
+             m_objectOffset = objectOffset;
+         }
+@@ -312,9 +324,14 @@
+ 
+     ThreadSafeWeakPtrControlBlock* m_controlBlock WTF_GUARDED_BY_LOCK(m_lock) { nullptr };
+     ObjectOffset m_objectOffset WTF_GUARDED_BY_LOCK(m_lock) { 0 };
+-    mutable Lock m_lock;
++    mutable ThreadSafeWeakStorageLock m_lock;
+ };
+ 
++#if OS(SASOS) && CPU(CHERI_PURECAP)
++} // namespace WTF
++#include <wtf/SasosThreadSafeWeakRefCounted.h>
++namespace WTF {
++#else
+ template<typename T, DestructionThread destructionThread = DestructionThread::Any>
+ class ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr {
+     WTF_MAKE_NONCOPYABLE(ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr);
+@@ -453,6 +470,8 @@
+     mutable Atomic<uintptr_t> m_bits { refIncrement + strongOnlyFlag };
+ } SWIFT_RETURNED_AS_UNRETAINED_BY_DEFAULT BASE_CLASS_SWIFT_SHARED_REFERENCE(.ref, .deref);
+ 
++#endif
++
+ template<typename T>
+ class ThreadSafeWeakPtr {
+ public:

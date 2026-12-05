@@ -1,0 +1,52 @@
+--- a/Source/WTF/wtf/zmij/zmij.cc.h
++++ b/Source/WTF/wtf/zmij/zmij.cc.h
+@@ -129,6 +129,13 @@
+ #  define ZMIJ_ASM(x) asm x
+ #else
+ #  define ZMIJ_ASM(x)
++#endif
++
++// Keep capability pointers in the target's capability register class.
++#if defined(__CHERI_PURE_CAPABILITY__)
++#  define ZMIJ_ASM_POINTER(value) ZMIJ_ASM(("" : "+C"(value)))
++#else
++#  define ZMIJ_ASM_POINTER(value) ZMIJ_ASM(("" : "+r"(value)))
+ #endif
+ 
+ // Declares struct members that must live in memory on ARM64 but are encoded as
+@@ -414,7 +421,7 @@
+     // The caller passes -e - 1 as dec_exp, so ~dec_exp recovers e. Picking the
+     // base so that e itself is the index lets both loads share sxtw addressing.
+     const uint64_t* p = data + num_pow10s + dec_exp_min;
+-    if (!zmij::detail::is_constant_evaluated()) ZMIJ_ASM(("" : "+r"(p)));
++    if (!zmij::detail::is_constant_evaluated()) ZMIJ_ASM_POINTER(p);
+     return {p[~dec_exp], p[~dec_exp + num_pow10s]};
+   }
+ };
+@@ -906,7 +913,7 @@
+   }
+ 
+   const auto* d = &static_data;
+-  ZMIJ_ASM(("" : "+r"(d)));  // Load constants from memory.
++  ZMIJ_ASM_POINTER(d);  // Load constants from memory.
+ 
+ #if ZMIJ_USE_NEON
+   uint64_t abcd_efgh_64 =
+@@ -1717,7 +1724,7 @@
+   buffer += traits::is_negative(bits);
+ 
+   const auto* d = &static_data;
+-  ZMIJ_ASM(("" : "+r"(d)));  // Load constants from memory.
++  ZMIJ_ASM_POINTER(d);  // Load constants from memory.
+   uint64_t threshold = traits::num_bits == 64 ? d->threshold : uint64_t(1e7);
+ 
+   shortest_decimal dec;
+@@ -1778,7 +1785,7 @@
+     // Materialize the base early so the entry address is `base + idx*32`;
+     // otherwise Clang folds the offset in and adds a cycle to the idx chain.
+     const auto* fixed_layouts = &d->fixed_layouts;
+-    if (ZMIJ_AARCH64) ZMIJ_ASM(("" : "+r"(fixed_layouts)));
++    if (ZMIJ_AARCH64) ZMIJ_ASM_POINTER(fixed_layouts);
+ 
+     fixed_layout_table::entry scratch;
+     const auto& layout = fixed_layouts->get(dec_exp, scratch);

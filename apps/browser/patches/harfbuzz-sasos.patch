@@ -1,0 +1,46 @@
+diff --git a/src/hb-null.hh b/src/hb-null.hh
+index 3588f6a..8ea3364 100644
+--- a/src/hb-null.hh
++++ b/src/hb-null.hh
+@@ -37,7 +37,7 @@
+ 
+ /* Global nul-content Null pool.  Enlarge as necessary. */
+ 
+-#define HB_NULL_POOL_SIZE 640
++#define HB_NULL_POOL_SIZE (sizeof(void *) > 8 ? 2048 : 640)
+ 
+ template <typename T, typename>
+ struct _hb_has_min_size : hb_false_type {};
+@@ -103,7 +103,7 @@ using hb_min_size = _hb_min_size<T, void>;
+  * Null()
+  */
+ 
+-extern HB_INTERNAL
++alignas(void *) extern HB_INTERNAL
+ uint64_t const _hb_NullPool[(HB_NULL_POOL_SIZE + sizeof (uint64_t) - 1) / sizeof (uint64_t)];
+ 
+ /* Generic nul-content Null objects. */
+@@ -168,7 +168,7 @@ struct NullHelper
+  * for correct operation. It only exist to catch and divert program logic bugs instead of
+  * causing bad memory access. So, races there are not actually introducing incorrectness
+  * in the code. Has ~12kb binary size overhead to have it, also clang build fails with it. */
+-extern HB_INTERNAL
++alignas(void *) extern HB_INTERNAL
+ /*thread_local*/ uint64_t _hb_CrapPool[(HB_NULL_POOL_SIZE + sizeof (uint64_t) - 1) / sizeof (uint64_t)];
+ 
+ /* CRAP pool: Common Region for Access Protection. */
+diff --git a/src/hb-static.cc b/src/hb-static.cc
+index 9867d34..135400a 100644
+--- a/src/hb-static.cc
++++ b/src/hb-static.cc
+@@ -48,8 +48,8 @@
+ 
+ #include "hb-ot-name-language-static.hh"
+ 
+-uint64_t const _hb_NullPool[(HB_NULL_POOL_SIZE + sizeof (uint64_t) - 1) / sizeof (uint64_t)] = {};
+-/*thread_local*/ uint64_t _hb_CrapPool[(HB_NULL_POOL_SIZE + sizeof (uint64_t) - 1) / sizeof (uint64_t)] = {};
++alignas(void *) uint64_t const _hb_NullPool[(HB_NULL_POOL_SIZE + sizeof (uint64_t) - 1) / sizeof (uint64_t)] = {};
++alignas(void *) /*thread_local*/ uint64_t _hb_CrapPool[(HB_NULL_POOL_SIZE + sizeof (uint64_t) - 1) / sizeof (uint64_t)] = {};
+ 
+ DEFINE_NULL_NAMESPACE_BYTES (OT, Index) =  {0xFF,0xFF};
+ DEFINE_NULL_NAMESPACE_BYTES (OT, VarIdx) =  {0xFF,0xFF,0xFF,0xFF};

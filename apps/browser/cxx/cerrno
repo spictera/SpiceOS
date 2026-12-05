@@ -1,0 +1,4 @@
+#ifndef BROWSER_CXX_CERRNO
+#define BROWSER_CXX_CERRNO
+#include "../compat/errno.h"
+#endif

@@ -1,0 +1,20 @@
+--- a/Source/JavaScriptCore/offlineasm/cloop.rb
++++ b/Source/JavaScriptCore/offlineasm/cloop.rb
+@@ -277,6 +277,17 @@
+         end
+     end
+     def pointerExpr
++        # C++ pointer arithmetic has no machine addressing-mode restriction.
++        # Keep larger capability/value strides local to this backend: the
++        # shared BaseIndex still rejects them for native assembly targets.
++        stride = scale.value
++        if [16, 32, 128].include?(stride)
++            expression = "#{base.clValue(:int8Ptr)} + (#{index.clValue} * #{stride})"
++            expression += " + #{offset.clValue}" unless offset.value == 0
++            return expression
++        end
++        # Retain both the existing output and validation for other scales.
++
+         if offset.value == 0
+             "#{base.clValue(:int8Ptr)} + (#{index.clValue} << #{scaleShift})"
+         else

@@ -1,0 +1,22 @@
+--- a/Source/JavaScriptCore/llint/LowLevelInterpreter.cpp
++++ b/Source/JavaScriptCore/llint/LowLevelInterpreter.cpp
+@@ -139,6 +139,7 @@
+ 
+ // The emulated register is always 64 bits wide so it can hold an EncodedJSValue,
+ // even on 32-bit targets where pointers occupy only the low half.
++#if !CPU(CHERI_PURECAP)
+ class CLoopRegister {
+ public:
+     ALWAYS_INLINE intptr_t i() const { return static_cast<intptr_t>(m_value); };
+@@ -450,6 +451,11 @@
+ } // Interpreter::llintCLoopExecute()
+ 
+ } // namespace JSC
++#else // CPU(CHERI_PURECAP)
++// The conventional loop assumes word-sized encoded values and integer
++// pointers. The staged typed entry in LLIntCLoop.h is the only entry.
++} // namespace JSC
++#endif // !CPU(CHERI_PURECAP)
+ 
+ WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
+ 

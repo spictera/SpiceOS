@@ -1,0 +1,5 @@
+#ifndef BROWSER_CXX_CSTDIO
+#define BROWSER_CXX_CSTDIO
+#include "../compat/stdio.h"
+namespace std {using ::FILE;using ::fpos_t;using ::printf;using ::fprintf;using ::snprintf;using ::sprintf;using ::vsnprintf;using ::vsprintf;using ::vprintf;using ::vfprintf;using ::sscanf;using ::fopen;using ::fclose;using ::fread;using ::fwrite;using ::fseek;using ::ftell;using ::fflush;using ::ferror;using ::feof;using ::fgetc;using ::fputc;using ::fgets;using ::fputs;}
+#endif

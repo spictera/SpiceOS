@@ -1,0 +1,111 @@
+--- a/Source/JavaScriptCore/runtime/NativeFunction.h
++++ b/Source/JavaScriptCore/runtime/NativeFunction.h
+@@ -27,0 +28 @@
++#include <JavaScriptCore/EncodedValueDescriptor.h>
+@@ -36,2 +36,0 @@
+-
+-typedef int64_t EncodedJSValue;
+--- a/Source/JavaScriptCore/runtime/Operations.h
++++ b/Source/JavaScriptCore/runtime/Operations.h
+@@ -23,0 +24 @@
++#include <JavaScriptCore/EncodedValueDescriptor.h>
+@@ -41,2 +41,0 @@
+-
+-typedef int64_t EncodedJSValue;
+--- a/Source/JavaScriptCore/llint/LLIntThunks.h
++++ b/Source/JavaScriptCore/llint/LLIntThunks.h
+@@ -28,0 +29 @@
++#include <JavaScriptCore/EncodedValueDescriptor.h>
+@@ -38 +38,0 @@
+-typedef int64_t EncodedJSValue;
+--- a/Source/JavaScriptCore/interpreter/ProtoCallFrame.h
++++ b/Source/JavaScriptCore/interpreter/ProtoCallFrame.h
+@@ -30 +29,0 @@
+-#include <JavaScriptCore/StackAlignment.h>
+@@ -32,0 +32,4 @@
++
++#if !CPU(CHERI_PURECAP)
++#include <JavaScriptCore/StackAlignment.h>
++#endif
+@@ -44,0 +48,7 @@
++#if CPU(CHERI_PURECAP)
++private:
++    CodeBlock* m_codeBlock { nullptr };
++    JSObject* m_callee { nullptr };
++    int m_argumentCountIncludingThis { 1 };
++public:
++#else
+@@ -50,0 +61 @@
++#endif
+@@ -53 +63,0 @@
+-    uint32_t paddedArgCount;
+@@ -55,0 +66,3 @@
++    uint32_t paddedArgCount { 1 };
++    ArgumentPointer args { nullptr };
++    JSGlobalObject* globalObject { nullptr };
+@@ -58 +71 @@
+-#endif
++    uint32_t paddedArgCount;
+@@ -60,0 +74 @@
++#endif
+@@ -73,0 +88,8 @@
++#if CPU(CHERI_PURECAP)
++    int argumentCountIncludingThis() const { return m_argumentCountIncludingThis; }
++    void setArgumentCountIncludingThis(int count)
++    {
++        RELEASE_ASSERT(count > 0);
++        m_argumentCountIncludingThis = count;
++    }
++#else
+@@ -74,0 +97,2 @@
++    void setArgumentCountIncludingThis(int count) { argCountAndCodeOriginValue.lowWord() = count; }
++#endif
+@@ -76 +99,0 @@
+-    void setArgumentCountIncludingThis(int count) { argCountAndCodeOriginValue.lowWord() = count; }
+@@ -78,0 +102 @@
++#if !CPU(CHERI_PURECAP)
+@@ -79,0 +104 @@
++#endif
+@@ -92,0 +118,3 @@
++#if CPU(CHERI_PURECAP)
++        RELEASE_ASSERT(args && argumentIndex < static_cast<size_t>(argumentCount()));
++#else
+@@ -93,0 +122 @@
++#endif
+--- a/Source/JavaScriptCore/interpreter/ProtoCallFrameInlines.h
++++ b/Source/JavaScriptCore/interpreter/ProtoCallFrameInlines.h
+@@ -28,0 +29 @@
++#if !CPU(CHERI_PURECAP)
+@@ -29,0 +31 @@
++#endif
+@@ -43,0 +46 @@
++#if !CPU(CHERI_PURECAP)
+@@ -44,0 +48,2 @@
++    this->clearCurrentVPC();
++#endif
+@@ -46 +50,0 @@
+-    this->clearCurrentVPC();
+@@ -51,0 +56,3 @@
++#if CPU(CHERI_PURECAP)
++    return m_callee;
++#else
+@@ -52,0 +60 @@
++#endif
+@@ -56,0 +65,3 @@
++#if CPU(CHERI_PURECAP)
++    m_callee = callee;
++#else
+@@ -57,0 +69 @@
++#endif
+@@ -61,0 +74,3 @@
++#if CPU(CHERI_PURECAP)
++    return m_codeBlock;
++#else
+@@ -62,0 +78 @@
++#endif
+@@ -66,0 +83,3 @@
++#if CPU(CHERI_PURECAP)
++    m_codeBlock = codeBlock;
++#else
+@@ -67,0 +87 @@
++#endif

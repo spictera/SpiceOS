@@ -1,0 +1,50 @@
+--- a/Source/JavaScriptCore/runtime/StackAlignment.h
++++ b/Source/JavaScriptCore/runtime/StackAlignment.h
+@@ -26,10 +26,27 @@
+ #pragma once
+ 
++#include <JavaScriptCore/JSCJSValue.h>
++
++#if !CPU(CHERI_PURECAP)
+ #include <JavaScriptCore/CallFrame.h>
+-#include <JavaScriptCore/JSCJSValue.h>
+ #include <wtf/MathExtras.h>
++#endif
+ 
+ namespace JSC {
+ 
++#if CPU(CHERI_PURECAP)
++// Managed arguments and locals occupy separately aligned typed slots.
++constexpr unsigned stackAlignmentBytes() { return alignof(EncodedJSValue); }
++static_assert(sizeof(EncodedJSValue) % stackAlignmentBytes() == 0);
++constexpr unsigned stackAlignmentRegisters() { return 1; }
++constexpr unsigned roundArgumentCountToAlignFrame(unsigned argumentCount) { return argumentCount; }
++constexpr unsigned roundLocalRegisterCountForFramePointerOffset(unsigned localCount) { return localCount; }
++constexpr unsigned logStackAlignmentRegisters() { return 0; }
++
++inline bool isStackAligned(const void* pointer)
++{
++    return !(__builtin_cheri_address_get(pointer) % stackAlignmentBytes());
++}
++#else
+ // NB. Different platforms may have different requirements here. But 16 bytes is very common.
+ constexpr unsigned stackAlignmentBytes() { return 16; }
+@@ -74,3 +91,5 @@
+ }
+ 
++#endif
++
+ } // namespace JSC
+--- a/Source/JavaScriptCore/runtime/CommonSlowPaths.h
++++ b/Source/JavaScriptCore/runtime/CommonSlowPaths.h
+@@ -56,7 +56,7 @@
+     if (static_cast<unsigned>(argumentCountIncludingThis) >= codeBlock->numParameters())
+         return 0;
+-    int alignedFrameSize = WTF::roundUpToMultipleOf(stackAlignmentRegisters(), argumentCountIncludingThis + CallFrame::headerSizeInRegisters);
+-    int alignedFrameSizeForParameters = WTF::roundUpToMultipleOf(stackAlignmentRegisters(), codeBlock->numParameters() + CallFrame::headerSizeInRegisters);
+-    return alignedFrameSizeForParameters - alignedFrameSize;
++    unsigned alignedArgumentCount = roundArgumentCountToAlignFrame(argumentCountIncludingThis);
++    unsigned alignedParameterCount = roundArgumentCountToAlignFrame(codeBlock->numParameters());
++    return alignedParameterCount - alignedArgumentCount;
+ }
+ 

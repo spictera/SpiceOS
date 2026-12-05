@@ -1,0 +1,47 @@
+--- a/Source/JavaScriptCore/wasm/WasmIndexOrName.h
++++ b/Source/JavaScriptCore/wasm/WasmIndexOrName.h
+@@ -51,0 +52 @@
++#if !CPU(CHERI_PURECAP)
+@@ -52,0 +54 @@
++#endif
+@@ -58,0 +61,3 @@
++#if CPU(CHERI_PURECAP)
++        return m_kind == Kind::Empty;
++#else
+@@ -59,0 +65 @@
++#endif
+@@ -63,0 +70,3 @@
++#if CPU(CHERI_PURECAP)
++        return m_kind == Kind::Index;
++#else
+@@ -64,0 +74 @@
++#endif
+@@ -74,0 +85,3 @@
++#if CPU(CHERI_PURECAP)
++        return m_indexName.index;
++#else
+@@ -75,0 +89 @@
++#endif
+@@ -100,0 +115,4 @@
++#if CPU(CHERI_PURECAP)
++    enum class Kind : uint8_t { Empty, Index, Name };
++    Kind m_kind { Kind::Empty };
++#endif
+--- a/Source/JavaScriptCore/wasm/WasmIndexOrName.cpp
++++ b/Source/JavaScriptCore/wasm/WasmIndexOrName.cpp
+@@ -35,0 +36,9 @@
++#if CPU(CHERI_PURECAP)
++    if (name.first) {
++        m_indexName.name = name.first;
++        m_kind = Kind::Name;
++    } else {
++        m_indexName.index = index;
++        m_kind = Kind::Index;
++    }
++#else
+@@ -42,0 +52 @@
++#endif
+--- a/Source/JavaScriptCore/jit/JITCode.h
++++ b/Source/JavaScriptCore/jit/JITCode.h
+@@ -40,0 +41 @@
++class RegisterAtOffsetList;

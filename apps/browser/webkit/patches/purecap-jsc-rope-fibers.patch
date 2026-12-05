@@ -1,0 +1,230 @@
+--- a/Source/JavaScriptCore/runtime/JSString.h
++++ b/Source/JavaScriptCore/runtime/JSString.h
+@@ -40,0 +41,4 @@
++#endif
++
++#if !CPU(ADDRESS64) || CPU(CHERI_PURECAP)
++#include "RopeStringFibers.h"
+@@ -139,0 +144 @@
++#if !CPU(CHERI_PURECAP)
+@@ -144,0 +150,2 @@
++#endif
++
+@@ -147,0 +155,3 @@
++#if CPU(CHERI_PURECAP)
++        return m_flatValue;
++#else
+@@ -148,0 +159 @@
++#endif
+@@ -165,0 +177,4 @@
++#if CPU(CHERI_PURECAP)
++        m_flatValue = String(WTF::move(value));
++        publishFlatValue();
++#else
+@@ -166,0 +182 @@
++#endif
+@@ -170,0 +187 @@
++#if !CPU(CHERI_PURECAP)
+@@ -172 +189,5 @@
+-    {
++#endif
++    {
++#if CPU(CHERI_PURECAP)
++        m_fiberSnapshot.publish(isRopeInPointer);
++#endif
+@@ -260,0 +282,3 @@
++#if CPU(CHERI_PURECAP)
++    static constexpr ptrdiff_t offsetOfValue() { return OBJECT_OFFSETOF(JSString, m_fiberSnapshot); }
++#else
+@@ -261,0 +286 @@
++#endif
+@@ -271 +296 @@
+-        return m_fiber & isRopeInPointer;
++        return fiberHasFlag(fiberConcurrently(), isRopeInPointer);
+@@ -323,0 +349,20 @@
++    static bool fiberHasFlag(uintptr_t fiber, uintptr_t flag)
++    {
++#if CPU(CHERI_PURECAP)
++        return ropeFiberFlags(fiber) & static_cast<unsigned>(flag);
++#else
++        return fiber & flag;
++#endif
++    }
++
++#if CPU(CHERI_PURECAP)
++    uintptr_t fiberConcurrently() const { return m_fiberSnapshot.load(); }
++
++    void publishFlatValue() const
++    {
++        m_fiberSnapshot.publish(std::bit_cast<uintptr_t>(m_flatValue.impl()));
++    }
++
++    mutable String m_flatValue;
++    mutable RopeStringSnapshot m_fiberSnapshot;
++#else
+@@ -326,0 +372 @@
++#endif
+@@ -382 +428 @@
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+@@ -433,37 +479 @@
+-    class CompactFibers {
+-    public:
+-        JSString* fiber1() const
+-        {
+-            return m_fiber1;
+-        }
+-        void initializeFiber1(JSString* fiber)
+-        {
+-            m_fiber1 = fiber;
+-        }
+-
+-        JSString* fiber2() const
+-        {
+-            return m_fiber2;
+-        }
+-        void initializeFiber2(JSString* fiber)
+-        {
+-            m_fiber2 = fiber;
+-        }
+-
+-        unsigned length() const { return m_length; }
+-        void initializeLength(unsigned length)
+-        {
+-            m_length = length;
+-        }
+-
+-        static constexpr ptrdiff_t offsetOfLength() { return OBJECT_OFFSETOF(CompactFibers, m_length); }
+-        static constexpr ptrdiff_t offsetOfFiber1() { return OBJECT_OFFSETOF(CompactFibers, m_fiber1); }
+-        static constexpr ptrdiff_t offsetOfFiber2() { return OBJECT_OFFSETOF(CompactFibers, m_fiber2); }
+-
+-    private:
+-        friend class LLIntOffsetsExtractor;
+-
+-        uint32_t m_length { 0 };
+-        JSString* m_fiber1 { nullptr };
+-        JSString* m_fiber2 { nullptr };
+-    };
++    using CompactFibers = RopeStringFibers;
+@@ -562,0 +573,6 @@
++#if CPU(CHERI_PURECAP)
++        auto fiber = fiberConcurrently();
++        unsigned flags = ropeFiberFlags(fiber);
++        unsigned bit = static_cast<unsigned>(is8BitInPointer);
++        m_fiberSnapshot.publish(ropeFiberWithFlags(fiber, flag ? flags | bit : flags & ~bit));
++#else
+@@ -566,0 +583 @@
++#endif
+@@ -570,0 +588,6 @@
++#if CPU(CHERI_PURECAP)
++        auto fiber = fiberConcurrently();
++        unsigned flags = ropeFiberFlags(fiber);
++        unsigned bit = static_cast<unsigned>(isSubstringInPointer);
++        m_fiberSnapshot.publish(ropeFiberWithFlags(fiber, flag ? flags | bit : flags & ~bit));
++#else
+@@ -574,0 +598 @@
++#endif
+@@ -591,0 +616,4 @@
++#if CPU(CHERI_PURECAP)
++        // Publish length and secondary fibers after initializing them.
++        m_fiberSnapshot.publish(fiberConcurrently());
++#endif
+@@ -603,0 +632,4 @@
++#if CPU(CHERI_PURECAP)
++        // Publish length and secondary fibers after initializing them.
++        m_fiberSnapshot.publish(fiberConcurrently());
++#endif
+@@ -616,0 +649,4 @@
++#if CPU(CHERI_PURECAP)
++        // Publish length and secondary fibers after initializing them.
++        m_fiberSnapshot.publish(fiberConcurrently());
++#endif
+@@ -629,0 +666,4 @@
++#if CPU(CHERI_PURECAP)
++        // Publish length and secondary fibers after initializing them.
++        m_fiberSnapshot.publish(fiberConcurrently());
++#endif
+@@ -645 +685 @@
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+@@ -701,0 +742,9 @@
++    static JSString* fiber0FromSnapshot(uintptr_t fiber)
++    {
++#if CPU(CHERI_PURECAP)
++        return ropeFiberWithoutFlags(fiber);
++#else
++        return std::bit_cast<JSString*>(fiber & stringMask);
++#endif
++    }
++
+@@ -704 +753 @@
+-        return std::bit_cast<JSString*>(m_fiber & stringMask);
++        return fiber0FromSnapshot(fiberConcurrently());
+@@ -735,0 +785,4 @@
++#if CPU(CHERI_PURECAP)
++        ASSERT(!ropeFiberFlags(pointer));
++        m_fiberSnapshot.publish(ropeFiberWithFlags(pointer, ropeFiberFlags(fiberConcurrently())));
++#else
+@@ -737,0 +791 @@
++#endif
+@@ -758,0 +813,3 @@
++#if CPU(CHERI_PURECAP)
++        m_compactFibers.initializeSubstringOffset(offset);
++#else
+@@ -759,0 +817 @@
++#endif
+@@ -763,0 +822,3 @@
++#if CPU(CHERI_PURECAP)
++        return m_compactFibers.substringOffset();
++#else
+@@ -764,0 +826 @@
++#endif
+@@ -793 +855 @@
+-    if (pointer & isRopeInPointer) {
++    if (fiberHasFlag(pointer, isRopeInPointer)) {
+@@ -796 +858 @@
+-        return pointer & JSRopeString::is8BitInPointer;
++        return fiberHasFlag(pointer, JSRopeString::is8BitInPointer);
+@@ -807 +869 @@
+-    if (pointer & isRopeInPointer)
++    if (fiberHasFlag(pointer, isRopeInPointer))
+@@ -815 +877 @@
+-    return std::bit_cast<StringImpl*>(m_fiber);
++    return std::bit_cast<StringImpl*>(fiberConcurrently());
+@@ -821 +883 @@
+-    if (pointer & isRopeInPointer)
++    if (fiberHasFlag(pointer, isRopeInPointer))
+@@ -890,0 +953,3 @@
++#if CPU(CHERI_PURECAP)
++    publishFlatValue();
++#endif
+@@ -1260 +1325 @@
+-    return fiberConcurrently() & JSRopeString::isSubstringInPointer;
++    return fiberHasFlag(fiberConcurrently(), JSRopeString::isSubstringInPointer);
+--- a/Source/JavaScriptCore/runtime/JSString.cpp
++++ b/Source/JavaScriptCore/runtime/JSString.cpp
+@@ -73,2 +73,2 @@
+-    if (pointer & isRopeInPointer) {
+-        if (pointer & JSRopeString::isSubstringInPointer)
++    if (fiberHasFlag(pointer, isRopeInPointer)) {
++        if (fiberHasFlag(pointer, JSRopeString::isSubstringInPointer))
+@@ -98 +98 @@
+-    if (pointer & isRopeInPointer)
++    if (fiberHasFlag(pointer, isRopeInPointer))
+@@ -111,2 +111,2 @@
+-    if (pointer & isRopeInPointer) {
+-        if (pointer & JSRopeString::isSubstringInPointer) {
++    if (fiberHasFlag(pointer, isRopeInPointer)) {
++        if (fiberHasFlag(pointer, JSRopeString::isSubstringInPointer)) {
+@@ -120 +120 @@
+-                fiber = std::bit_cast<JSString*>(pointer & JSRopeString::stringMask);
++                fiber = JSRopeString::fiber0FromSnapshot(pointer);
+--- a/Source/JavaScriptCore/runtime/JSStringInlines.h
++++ b/Source/JavaScriptCore/runtime/JSStringInlines.h
+@@ -388,0 +389,4 @@
++#if CPU(CHERI_PURECAP)
++    m_flatValue = WTF::move(string);
++    publishFlatValue();
++#else
+@@ -390,0 +395 @@
++#endif

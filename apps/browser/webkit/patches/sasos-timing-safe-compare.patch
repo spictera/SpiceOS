@@ -1,0 +1,17 @@
+--- a/Source/WTF/wtf/CryptographicUtilities.h
++++ b/Source/WTF/wtf/CryptographicUtilities.h
+@@ -30,6 +30,14 @@
+ #include <wtf/Assertions.h>
+ #include <wtf/Platform.h>
+ 
++#if OS(SASOS) && HAVE(TIMINGSAFE_BCMP)
++#include <string.h>
++#if !__BSD_VISIBLE
++// Newlib exports this function even when strict C++ hides its BSD declarations.
++extern "C" int timingsafe_bcmp(const void*, const void*, size_t);
++#endif
++#endif
++
+ namespace WTF {
+ 
+ // Returns zero if arrays are equal, and non-zero otherwise. Execution time does not depend on array contents.

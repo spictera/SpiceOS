@@ -1,0 +1,44 @@
+#ifndef SASOS_VOICE_CONTROL_H
+#define SASOS_VOICE_CONTROL_H
+
+enum VoiceMode { VOICE_OFF, VOICE_SPEECH, VOICE_CLAPS };
+
+enum VoiceEvent {
+	VOICE_READY = 1,
+	VOICE_WAKE,
+	VOICE_OPEN_BROWSER,
+	VOICE_IDLE,
+	VOICE_UNAVAILABLE,
+	VOICE_DOUBLE_CLAP,
+	VOICE_MODEL_UNAVAILABLE,
+	VOICE_MIC_QUIET,
+	VOICE_MIC_SOUND,
+	VOICE_MIC_SILENT,
+	VOICE_FIRST_CLAP,
+	VOICE_VOLUME_UP,
+	VOICE_VOLUME_DOWN,
+	VOICE_MUTE,
+	VOICE_UNMUTE,
+	VOICE_PLAY_PAUSE,
+	VOICE_COMMAND_MISSED,
+	VOICE_DECODING,
+	VOICE_WAKE_MISSED,
+	VOICE_START_GESTURES,
+	VOICE_STOP_GESTURES,
+	VOICE_SWIPE_LEFT,
+	VOICE_SWIPE_RIGHT,
+	VOICE_SWIPE_UP,
+	VOICE_SWIPE_DOWN,
+	VOICE_HOST_UNAVAILABLE,
+	VOICE_RETRY_COMMAND,
+	VOICE_OPEN_NOTEPAD
+};
+
+/* In-process Workbench launch ABI. The program entry receives argc == 0 and
+ * argv pointing to this static host descriptor. Callbacks run on the worker. */
+typedef struct {
+	int (*enabled)(void); /* Returns a VoiceMode. */
+	void (*notify)(enum VoiceEvent);
+} VoiceHost;
+
+#endif

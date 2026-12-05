@@ -1,0 +1,102 @@
+--- a/Source/JavaScriptCore/interpreter/CalleeBits.h
++++ b/Source/JavaScriptCore/interpreter/CalleeBits.h
+@@ -27,5 +27,7 @@
+ 
+ #include <JavaScriptCore/JSCJSValue.h>
++#if !CPU(CHERI_PURECAP)
+ #include <wtf/AccessibleAddress.h>
++#endif
+ #include <wtf/StdLibExtras.h>
+ 
+@@ -38,4 +40,62 @@
+ public:
+     constexpr CalleeBits() = default;
++#if CPU(CHERI_PURECAP)
++    CalleeBits(NativeCallee* callee) : m_value(encodeNativeCallee(callee)) { }
++
++    CalleeBits& operator=(JSCell* cell)
++    {
++        m_value = encodeJSCallee(cell);
++        return *this;
++    }
++
++    CalleeBits& operator=(NativeCallee* callee)
++    {
++        m_value = encodeNativeCallee(callee);
++        return *this;
++    }
++
++    static constexpr CalleeBits nullCallee() { return {}; }
++    static EncodedJSValue encodeJSCallee(const JSCell* cell) { return JSValue::encode(JSValue(cell)); }
++    static EncodedJSValue encodeNativeCallee(NativeCallee* callee)
++    {
++        if (!callee)
++            return EncodedJSValue::empty();
++        auto encoded = EncodedJSValue::tryNativeCallee(callee);
++        RELEASE_ASSERT(encoded);
++        return *encoded;
++    }
++
++    EncodedJSValue encodedBits() const { return m_value; }
++    bool isNativeCallee() const { return m_value.kind() == EncodedJSValue::Kind::NativeCallee; }
++    bool isCell() const { return !isNativeCallee(); }
++
++    JSCell* asCell() const
++    {
++        RELEASE_ASSERT(isCell());
++        return m_value.cellForTracing();
++    }
++
++    NativeCallee* asNativeCallee() const
++    {
++        RELEASE_ASSERT(isNativeCallee());
++        return m_value.nativeCallee();
++    }
++
++    void* rawPtr() const
++    {
++        if (isNativeCallee())
++            return asNativeCallee();
++        return asCell();
++    }
++
++    explicit operator bool() const { return m_value.kind() != EncodedJSValue::Kind::Empty; }
++    bool operator==(const CalleeBits& other) const
++    {
++        return m_value.kind() == other.m_value.kind() && rawPtr() == other.rawPtr();
++    }
++
++private:
++    EncodedJSValue m_value;
++#else
+     CalleeBits(int64_t value)
+         : m_ptr { reinterpret_cast<void*>(value) }
+@@ -123,4 +183,5 @@
+ private:
+     void* m_ptr { nullptr };
++#endif
+ };
+ 
+--- a/Source/JavaScriptCore/interpreter/CachedCall.h
++++ b/Source/JavaScriptCore/interpreter/CachedCall.h
+@@ -62,5 +62,9 @@
+     {
+         ASSERT(m_valid);
++#if CPU(CHERI_PURECAP)
++        return uncheckedDowncast<JSFunction>(m_protoCallFrame.callee());
++#else
+         return uncheckedDowncast<JSFunction>(m_protoCallFrame.calleeValue.unboxedCell());
++#endif
+     }
+     FunctionExecutable* functionExecutable() { return m_functionExecutable; }
+--- a/Source/JavaScriptCore/bytecode/InlineCallFrame.h
++++ b/Source/JavaScriptCore/bytecode/InlineCallFrame.h
+@@ -240,6 +240,8 @@
+     }
+ 
++#if !CPU(CHERI_PURECAP)
+     ptrdiff_t callerFrameOffset() const { return stackOffset * sizeof(Register) + CallFrame::callerFrameOffset(); }
+     ptrdiff_t returnPCOffset() const { return stackOffset * sizeof(Register) + CallFrame::returnPCOffset(); }
++#endif
+ 
+     bool isInStrictContext() const { return baselineCodeBlock->ownerExecutable()->isInStrictContext(); }

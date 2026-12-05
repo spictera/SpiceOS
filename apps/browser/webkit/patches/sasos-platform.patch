@@ -1,0 +1,14 @@
+--- a/Source/WTF/wtf/PlatformOS.h
++++ b/Source/WTF/wtf/PlatformOS.h
+@@ -46,6 +46,11 @@
+ 
+ /* ==== OS() - underlying operating system; only to be used for mandated low-level services like
+    virtual memory, not to choose a GUI toolkit ==== */
++
++/* SASOS is a native Exec platform, not a Unix/POSIX compatibility target. */
++#if defined(__SASOS__)
++#define WTF_OS_SASOS 1
++#endif
+ 
+ /* OS(AIX) - AIX */
+ #if defined(_AIX)

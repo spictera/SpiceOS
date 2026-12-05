@@ -1,0 +1,122 @@
+--- a/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.h
++++ b/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.h
+@@ -87,5 +87,5 @@
+         RegisterID* thisRegister() { return m_argv[0].get(); }
+         RegisterID* argumentRegister(unsigned i) { return m_argv[i + 1].get(); }
+-        unsigned stackOffset() { return -m_argv[0]->index() + CallFrame::headerSizeInRegisters; }
++        unsigned stackOffset() { return -m_argv[0]->index() + CallFrame::thisArgumentOffset(); }
+         unsigned argumentCountIncludingThis() { return m_argv.size(); }
+         ArgumentsNode* argumentsNode() { return m_argumentsNode; }
+--- a/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.cpp
++++ b/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.cpp
+@@ -42,4 +42,7 @@
+ #include "JSAsyncGenerator.h"
+ #include "JSBigInt.h"
++#if CPU(CHERI_PURECAP)
++#include "MarkedVector.h"
++#endif
+ #include "JSCInlines.h"
+ #include "JSCellButterfly.h"
+@@ -3741,6 +3741,6 @@
+ {
+     // Reserve space for call frame. Mirrors emitIteratorOpen.
+-    Vector<RefPtr<RegisterID>, CallFrame::headerSizeInRegisters, UnsafeVectorOverflow> callFrame;
+-    for (int i = 0; i < CallFrame::headerSizeInRegisters; ++i)
++    Vector<RefPtr<RegisterID>, CallFrame::thisArgumentOffset(), UnsafeVectorOverflow> callFrame;
++    for (int i = 0; i < CallFrame::thisArgumentOffset(); ++i)
+         callFrame.append(newTemporary());
+ 
+@@ -3773,6 +3773,6 @@
+     // branch of op_async_iterator_next makes a real next.call(iterator), so numCalleeLocals must
+     // cover the callee frame header sitting below argv.
+-    Vector<RefPtr<RegisterID>, CallFrame::headerSizeInRegisters, UnsafeVectorOverflow> callFrame;
+-    for (int i = 0; i < CallFrame::headerSizeInRegisters; ++i)
++    Vector<RefPtr<RegisterID>, CallFrame::thisArgumentOffset(), UnsafeVectorOverflow> callFrame;
++    for (int i = 0; i < CallFrame::thisArgumentOffset(); ++i)
+         callFrame.append(newTemporary());
+ 
+@@ -3927,6 +3927,6 @@
+     
+     // Reserve space for call frame.
+-    Vector<RefPtr<RegisterID>, CallFrame::headerSizeInRegisters, UnsafeVectorOverflow> callFrame;
+-    for (int i = 0; i < CallFrame::headerSizeInRegisters; ++i)
++    Vector<RefPtr<RegisterID>, CallFrame::thisArgumentOffset(), UnsafeVectorOverflow> callFrame;
++    for (int i = 0; i < CallFrame::thisArgumentOffset(); ++i)
+         callFrame.append(newTemporary());
+ 
+@@ -4149,6 +4149,6 @@
+ 
+     // Reserve space for call frame.
+-    Vector<RefPtr<RegisterID>, CallFrame::headerSizeInRegisters, UnsafeVectorOverflow> callFrame;
+-    for (int i = 0; i < CallFrame::headerSizeInRegisters; ++i)
++    Vector<RefPtr<RegisterID>, CallFrame::thisArgumentOffset(), UnsafeVectorOverflow> callFrame;
++    for (int i = 0; i < CallFrame::thisArgumentOffset(); ++i)
+         callFrame.append(newTemporary());
+ 
+@@ -5510,6 +5510,6 @@
+ {
+     // Reserve space for call frame.
+-    Vector<RefPtr<RegisterID>, CallFrame::headerSizeInRegisters, UnsafeVectorOverflow> callFrame;
+-    for (int i = 0; i < CallFrame::headerSizeInRegisters; ++i)
++    Vector<RefPtr<RegisterID>, CallFrame::thisArgumentOffset(), UnsafeVectorOverflow> callFrame;
++    for (int i = 0; i < CallFrame::thisArgumentOffset(); ++i)
+         callFrame.append(newTemporary());
+ 
+@@ -5524,6 +5524,6 @@
+ {
+     // Reserve space for call frame.
+-    Vector<RefPtr<RegisterID>, CallFrame::headerSizeInRegisters, UnsafeVectorOverflow> callFrame;
+-    for (int i = 0; i < CallFrame::headerSizeInRegisters; ++i)
++    Vector<RefPtr<RegisterID>, CallFrame::thisArgumentOffset(), UnsafeVectorOverflow> callFrame;
++    for (int i = 0; i < CallFrame::thisArgumentOffset(); ++i)
+         callFrame.append(newTemporary());
+ 
+--- a/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp
++++ b/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp
+@@ -1278,8 +1278,8 @@
+     }
+ 
+-    static_assert(stackAlignmentRegisters() == 2);
++    static_assert(stackAlignmentRegisters() <= 2);
+     size_t argvSize = argumentCountIncludingThis;
+     ASSERT(argvSize >= 1);
+-    if ((CallFrame::headerSizeInRegisters + argvSize) % stackAlignmentRegisters())
++    if ((CallFrame::thisArgumentOffset() + argvSize) % stackAlignmentRegisters())
+         ++argvSize;
+     argvSize += 1; // For stackOffset adjustment case.
+@@ -1294,5 +1294,5 @@
+ 
+     // We initialize 0 based on offset. And adjust m_argv based on that.
+-    if ((-m_allocatedRegisters[1]->index() + CallFrame::headerSizeInRegisters) % stackAlignmentRegisters()) {
++    if ((-m_allocatedRegisters[1]->index() + CallFrame::thisArgumentOffset()) % stackAlignmentRegisters()) {
+         m_allocatedRegisters[0] = generator.newTemporary();
+         m_argv = m_allocatedRegisters.mutableSpan().first(argumentCountIncludingThis);
+--- a/Source/JavaScriptCore/bytecode/BytecodeOperandsForCheckpoint.h
++++ b/Source/JavaScriptCore/bytecode/BytecodeOperandsForCheckpoint.h
+@@ -150,13 +150,13 @@
+     if constexpr (Bytecode::opcodeID == op_iterator_open) {
+         ASSERT(checkpointIndex == OpIteratorOpen::symbolCall);
+-        return CallFrame::headerSizeInRegisters - bytecode.m_iterable.offset();
++        return CallFrame::thisArgumentOffset() - bytecode.m_iterable.offset();
+     } else if constexpr (Bytecode::opcodeID == op_async_iterator_open) {
+         ASSERT(checkpointIndex == OpAsyncIteratorOpen::symbolCall);
+-        return CallFrame::headerSizeInRegisters - bytecode.m_iterable.offset();
++        return CallFrame::thisArgumentOffset() - bytecode.m_iterable.offset();
+     } else if constexpr (Bytecode::opcodeID == op_iterator_next) {
+         ASSERT(checkpointIndex == OpIteratorNext::computeNext);
+-        return CallFrame::headerSizeInRegisters - bytecode.m_iterator.offset();
++        return CallFrame::thisArgumentOffset() - bytecode.m_iterator.offset();
+     } else if constexpr (Bytecode::opcodeID == op_async_iterator_next) {
+-        return CallFrame::headerSizeInRegisters - bytecode.m_iterator.offset();
++        return CallFrame::thisArgumentOffset() - bytecode.m_iterator.offset();
+     } else
+         return bytecode.m_argv;
+--- a/Source/JavaScriptCore/interpreter/CallFrame.h
++++ b/Source/JavaScriptCore/interpreter/CallFrame.h
+@@ -335,5 +335,5 @@
+ 
+         inline JSValue getArgumentUnsafe(size_t argIndex) const; // Defined in CallFrameInlines.h
+-        static int thisArgumentOffset() { return argumentOffsetIncludingThis(0); }
++        static constexpr int thisArgumentOffset() { return argumentOffsetIncludingThis(0); }
+         inline JSValue thisValue() const; // Defined in CallFrameInlines.h
+         inline void setThisValue(JSValue); // Defined in CallFrameInlines.h

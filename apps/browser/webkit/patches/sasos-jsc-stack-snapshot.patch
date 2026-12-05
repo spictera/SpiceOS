@@ -1,0 +1,61 @@
+--- a/Source/JavaScriptCore/heap/MachineStackMarker.cpp
++++ b/Source/JavaScriptCore/heap/MachineStackMarker.cpp
+@@ -27,6 +27,9 @@
+ #include <wtf/BitVector.h>
+ #include <wtf/PageBlock.h>
+ #include <wtf/StdLibExtras.h>
++#if OS(SASOS) && CPU(CHERI_PURECAP)
++#include <wtf/SasosStackSnapshot.h>
++#endif
+ #include <wtf/TZoneMallocInlines.h>
+ 
+ WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
+@@ -52,6 +55,7 @@
+     conservativeRoots.add(conductingMutatorState.stackTop, conductingMutatorState.stackOrigin, jitStubRoutines, codeBlocks);
+ }
+ 
++#if !(OS(SASOS) && CPU(CHERI_PURECAP))
+ NODELETE static inline int osRedZoneAdjustment()
+ {
+     int redZoneAdjustment = 0;
+@@ -72,9 +76,16 @@
+ #endif
+     return redZoneAdjustment;
+ }
++#endif
+ 
+ NODELETE static std::pair<void*, size_t> captureStack(Thread& thread, void* stackTop)
+ {
++#if OS(SASOS) && CPU(CHERI_PURECAP)
++    void* begin = nullptr;
++    size_t size = 0;
++    RELEASE_ASSERT(WTF::sasosStackSnapshotRange(thread.stack().end(), thread.stack().origin(), stackTop, begin, size));
++    return { begin, size };
++#else
+     char* begin = reinterpret_cast_ptr<char*>(thread.stack().origin());
+     char* end = std::bit_cast<char*>(WTF::roundUpToMultipleOf<sizeof(void*)>(reinterpret_cast<uintptr_t>(stackTop)));
+     ASSERT(begin >= end);
+@@ -87,11 +98,15 @@
+ 
+     std::swap(begin, endWithRedZone);
+     return std::make_pair(begin, endWithRedZone - begin);
++#endif
+ }
+ 
+ SUPPRESS_ASAN
+ NODELETE static void copyMemory(void* dst, const void* src, size_t size)
+ {
++#if OS(SASOS) && CPU(CHERI_PURECAP)
++    RELEASE_ASSERT(WTF::sasosCopyStackSnapshot(dst, src, size));
++#else
+     size_t dstAsSize = reinterpret_cast<size_t>(dst);
+     size_t srcAsSize = reinterpret_cast<size_t>(src);
+     RELEASE_ASSERT(dstAsSize == WTF::roundUpToMultipleOf<sizeof(CPURegister)>(dstAsSize));
+@@ -103,6 +118,7 @@
+     size /= sizeof(CPURegister);
+     while (size--)
+         *dstPtr++ = *srcPtr++;
++#endif
+ }
+     
+ 

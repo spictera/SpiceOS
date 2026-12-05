@@ -1,0 +1,15 @@
+--- a/Source/JavaScriptCore/interpreter/StackVisitor.h
++++ b/Source/JavaScriptCore/interpreter/StackVisitor.h
+@@ -26,0 +27,9 @@
++#include <wtf/Platform.h>
++#if CPU(CHERI_PURECAP)
++#if defined(JSC_PURECAP_FRAME_EXPERIMENT) && defined(JSC_PURECAP_REGISTER_EXPERIMENT) && defined(JSC_PURECAP_JSVALUE_EXPERIMENT) && defined(JSC_PURECAP_VALUE_EXPERIMENT)
++#include "PurecapStackVisitor.h"
++#else
++#error "Purecap managed frame walking requires the frame experiment"
++#endif
++#else
++
+@@ -225,0 +235,2 @@
++
++#endif // CPU(CHERI_PURECAP)

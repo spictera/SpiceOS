@@ -1,0 +1,94 @@
+--- a/Source/JavaScriptCore/API/APICallbackFunction.h
++++ b/Source/JavaScriptCore/API/APICallbackFunction.h
+@@ -48,9 +48,16 @@
+     auto scope = DECLARE_THROW_SCOPE(vm);
+     JSContextRef execRef = toRef(globalObject);
+     JSObjectRef functionRef = toRef(callFrame->jsCallee());
++    #if CPU(CHERI_PURECAP)
++    auto thisValue = callFrame->thisValue();
++    if (!thisValue) [[unlikely]]
++        return throwVMTypeError(globalObject, scope, "Callback called with no `this` value."_s);
++    JSObjectRef thisObjRef = toRef(uncheckedDowncast<JSObject>(thisValue->toThis(globalObject, ECMAMode::sloppy())));
++#else
+     JSObjectRef thisObjRef = toRef(uncheckedDowncast<JSObject>(callFrame->thisValue().toThis(globalObject, ECMAMode::sloppy())));
++#endif
+ 
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+     auto argumentsSpan = Integrity::audit(callFrame->argumentsSpan());
+     JSValueRef* argumentsSpanData = std::bit_cast<JSValueRef*>(argumentsSpan.data());
+ #else
+@@ -101,7 +108,7 @@
+             RETURN_IF_EXCEPTION(scope, { });
+         }
+ 
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+         auto argumentsSpan = Integrity::audit(callFrame->argumentsSpan());
+         JSValueRef* argumentsSpanData = std::bit_cast<JSValueRef*>(argumentsSpan.data());
+ #else
+--- a/Source/JavaScriptCore/API/JSBase.cpp
++++ b/Source/JavaScriptCore/API/JSBase.cpp
+@@ -182,7 +182,9 @@
+     GCActivityCallback::s_shouldCreateGCTimer = false;
+ }
+ 
+-#if !OS(DARWIN) && !OS(WINDOWS)
++#if !OS(DARWIN) && !OS(WINDOWS) && USE(PTHREADS)
++// WTF only owns thread-suspend signal configuration with POSIX pthreads;
++// SASOS uses the Exec thread adapter and has no corresponding field.
+ bool JSConfigureSignalForGC(int signal)
+ {
+     if (g_wtfConfig.isThreadSuspendResumeSignalConfigured)
+--- a/Source/JavaScriptCore/API/JSCallbackObjectFunctions.h
++++ b/Source/JavaScriptCore/API/JSCallbackObjectFunctions.h
+@@ -234,10 +234,20 @@
+     VM& vm = getVM(globalObject);
+     auto scope = DECLARE_THROW_SCOPE(vm);
+ 
++#if CPU(CHERI_PURECAP)
++    auto thisValue = callFrame->thisValue();
++    JSCallbackObject* thisObject = thisValue ? dynamicDowncast<JSCallbackObject>(*thisValue) : nullptr;
++#else
+     JSCallbackObject* thisObject = dynamicDowncast<JSCallbackObject>(callFrame->thisValue());
++#endif
+     if (!thisObject)
+         return throwVMTypeError(globalObject, scope, "JSCallbackObject[Symbol.toPrimitive] method called on incompatible |this| value."_s);
++    #if CPU(CHERI_PURECAP)
++    auto firstArgument = callFrame->argument(0);
++    PreferredPrimitiveType hint = firstArgument ? toPreferredPrimitiveType(globalObject, *firstArgument) : PreferredPrimitiveType::PreferNumber;
++#else
+     PreferredPrimitiveType hint = toPreferredPrimitiveType(globalObject, callFrame->argument(0));
++#endif
+     RETURN_IF_EXCEPTION(scope, { });
+ 
+     JSContextRef ctx = toRef(globalObject);
+@@ -481,7 +491,7 @@
+     
+     for (JSClassRef jsClass = uncheckedDowncast<JSCallbackObject<Parent>>(constructor)->classRef(); jsClass; jsClass = jsClass->parentClass) {
+         if (JSObjectCallAsConstructorCallback callAsConstructor = jsClass->callAsConstructor) {
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+             auto argumentsSpan = Integrity::audit(callFrame->argumentsSpan());
+             JSValueRef* argumentsSpanData = std::bit_cast<JSValueRef*>(argumentsSpan.data());
+ #else
+@@ -563,11 +573,18 @@
+ 
+     JSContextRef execRef = toRef(globalObject);
+     JSObjectRef functionRef = toRef(callFrame->jsCallee());
++    #if CPU(CHERI_PURECAP)
++    auto thisValue = callFrame->thisValue();
++    if (!thisValue) [[unlikely]]
++        return throwVMTypeError(globalObject, scope, "Callback called with no `this` value."_s);
++    JSObjectRef thisObjRef = toRef(uncheckedDowncast<JSObject>(thisValue->toThis(globalObject, ECMAMode::sloppy())));
++#else
+     JSObjectRef thisObjRef = toRef(uncheckedDowncast<JSObject>(callFrame->thisValue().toThis(globalObject, ECMAMode::sloppy())));
++#endif
+     
+     for (JSClassRef jsClass = uncheckedDowncast<JSCallbackObject<Parent>>(toJS(functionRef))->classRef(); jsClass; jsClass = jsClass->parentClass) {
+         if (JSObjectCallAsFunctionCallback callAsFunction = jsClass->callAsFunction) {
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+             auto argumentsSpan = Integrity::audit(callFrame->argumentsSpan());
+             JSValueRef* argumentsSpanData = std::bit_cast<JSValueRef*>(argumentsSpan.data());
+ #else

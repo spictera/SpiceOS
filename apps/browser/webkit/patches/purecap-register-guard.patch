@@ -1,0 +1,15 @@
+--- a/Source/JavaScriptCore/interpreter/Register.h
++++ b/Source/JavaScriptCore/interpreter/Register.h
+@@ -29,0 +30,9 @@
++#include <wtf/Platform.h>
++#if CPU(CHERI_PURECAP)
++#if defined(JSC_PURECAP_VALUE_EXPERIMENT) && defined(JSC_PURECAP_JSVALUE_EXPERIMENT) && defined(JSC_PURECAP_REGISTER_EXPERIMENT)
++#include "PurecapRegister.h"
++#else
++#error "Purecap interpreter Register and CallFrame slots are not migrated"
++#endif
++#else
++
+@@ -200,0 +210,2 @@
++
++#endif // CPU(CHERI_PURECAP)

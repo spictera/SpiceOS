@@ -1,0 +1,45 @@
+--- a/Source/JavaScriptCore/runtime/JSCJSValue.cpp
++++ b/Source/JavaScriptCore/runtime/JSCJSValue.cpp
+@@ -29,4 +29,7 @@
+ #include "GetterSetter.h"
+ #include "JSBigIntInlines.h"
++#if CPU(CHERI_PURECAP)
++#include "MarkedVector.h"
++#endif
+ #include "JSCInlines.h"
+ #include "NumberObject.h"
+@@ -242,6 +245,10 @@
+     dumpInContextAssumingStructure(out, context, isCell() ? asCell()->structure() : nullptr);
+ #else
++#if CPU(CHERI_PURECAP)
++    dumpInContextAssumingStructure(out, context, isCell() ? asCell()->structure() : nullptr);
++#else
+     dumpInContextAssumingStructure(
+         out, context, (!!*this && isCell() && JSValue::encode(*this) != poisonedDeadOSRExitValue) ? asCell()->structure() : nullptr);
++#endif
+ #endif
+ }
+@@ -253,11 +260,13 @@
+         out.print("<JSValue()>");
+ #if !CPU(CHERI_PURECAP)
++#if !CPU(CHERI_PURECAP)
+     else if (JSValue::encode(*this) == poisonedDeadOSRExitValue)
+         out.print("<DeadOSRExitValue>");
++#endif
+ #endif
+     else if (isInt32())
+         out.printf("Int32: %d", asInt32());
+     else if (isDouble()) {
+-        out.printf("Double: %lld, %lf", (long long)reinterpretDoubleToInt64(asDouble()), asDouble());
++        out.printf("Double: %lld, %lf", (long long)std::bit_cast<int64_t>(asDouble()), asDouble());
+     } else if (isCell()) {
+         if (structure->classInfoForCells()->isSubClassOf(JSString::info())) {
+@@ -317,6 +326,8 @@
+         out.print("<JSValue()>");
+ #if !CPU(CHERI_PURECAP)
++#if !CPU(CHERI_PURECAP)
+     else if (JSValue::encode(*this) == poisonedDeadOSRExitValue)
+         out.print("<DeadOSRExitValue>");
++#endif
+ #endif
+     else if (isInt32())

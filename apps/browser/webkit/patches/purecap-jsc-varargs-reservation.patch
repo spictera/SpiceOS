@@ -1,0 +1,106 @@
+--- a/Source/JavaScriptCore/interpreter/InterpreterInlines.h
++++ b/Source/JavaScriptCore/interpreter/InterpreterInlines.h
+@@ -55,4 +55,8 @@
+ inline CallFrame* calleeFrameForVarargs(CallFrame* callFrame, unsigned numUsedStackSlots, unsigned argumentCountIncludingThis)
+ {
++#if CPU(CHERI_PURECAP)
++    UNUSED_PARAM(numUsedStackSlots);
++    return callFrame->reserveVarargsCallee(argumentCountIncludingThis);
++#else
+     // We want the new frame to be allocated on a stack aligned offset with a stack
+     // aligned size. Align the size here.
+@@ -66,4 +70,5 @@
+         numUsedStackSlots + argumentCountIncludingThis + CallFrame::headerSizeInRegisters);
+     return CallFrame::create(callFrame->registers() - paddedCalleeFrameOffset);
++#endif
+ }
+ 
+--- a/Source/JavaScriptCore/interpreter/Interpreter.cpp
++++ b/Source/JavaScriptCore/interpreter/Interpreter.cpp
+@@ -297,5 +297,9 @@
+     unsigned length = callFrame->argumentCount();
+     CallFrame* calleeFrame = calleeFrameForVarargs(callFrame, numUsedStackSlots, length + 1);
++#if CPU(CHERI_PURECAP)
++    if (!calleeFrame) [[unlikely]]
++#else
+     if (!vm.ensureJSStackCapacityFor(calleeFrame->registers())) [[unlikely]]
++#endif
+         throwStackOverflowError(globalObject, scope);
+ 
+@@ -310,6 +314,10 @@
+     RETURN_IF_EXCEPTION(scope, 0);
+ 
++#if CPU(CHERI_PURECAP)
++    if (length > maxArguments || !calleeFrameForVarargs(callFrame, numUsedStackSlots, length + 1)) [[unlikely]] {
++#else
+     CallFrame* calleeFrame = calleeFrameForVarargs(callFrame, numUsedStackSlots, length + 1);
+     if (length > maxArguments || !vm.ensureJSStackCapacityFor(calleeFrame->registers())) [[unlikely]] {
++#endif
+         throwStackOverflowError(globalObject, scope);
+         return 0;
+@@ -340,5 +348,9 @@
+     unsigned length = checkedLength;
+     CallFrame* calleeFrame = calleeFrameForVarargs(callFrame, numUsedStackSlots, length + 1);
+-    if (!vm.ensureJSStackCapacityFor(calleeFrame->registers())) [[unlikely]] {
++#if CPU(CHERI_PURECAP)
++    if (!calleeFrame) [[unlikely]] {
++#else
++    if (!vm.ensureJSStackCapacityFor(calleeFrame->registers())) [[unlikely]] {
++#endif
+         throwStackOverflowError(globalObject, scope);
+         return 0;
+@@ -565,5 +577,9 @@
+     unsigned length = checkedLength;
+     CallFrame* calleeFrame = calleeFrameForVarargs(callFrame, numUsedStackSlots, length + 1);
+-    if (!vm.ensureJSStackCapacityFor(calleeFrame->registers())) [[unlikely]] {
++#if CPU(CHERI_PURECAP)
++    if (!calleeFrame) [[unlikely]] {
++#else
++    if (!vm.ensureJSStackCapacityFor(calleeFrame->registers())) [[unlikely]] {
++#endif
+         throwStackOverflowError(globalObject, scope);
+         return 0;
+@@ -576,4 +592,37 @@
+ {
+     ActiveScratchBufferScope activeScratchBufferScope(ScratchBuffer::fromData(buffer), argc);
++#if CPU(CHERI_PURECAP)
++    UNUSED_PARAM(callFrame);
++    auto scope = DECLARE_THROW_SCOPE(globalObject->vm());
++    if (!newCallFrame->canReplaceArguments(length)) {
++        throwStackOverflowError(globalObject, scope);
++        return;
++    }
++    MarkedArgumentBuffer arguments;
++    arguments.fill(globalObject->vm(), length, [&](JSValue* destination) {
++        unsigned written = 0;
++        for (unsigned i = 0; i < argc; ++i) {
++            JSValue value = buffer[i];
++            if (auto* array = dynamicDowncast<JSCellButterfly>(value)) {
++                unsigned count = array->publicLength();
++                RELEASE_ASSERT(count <= length - written);
++                if (count)
++                    array->copyToArguments(globalObject, destination + written, 0, count);
++                RETURN_IF_EXCEPTION(scope, void());
++                written += count;
++            } else {
++                RELEASE_ASSERT(written < length);
++                destination[written++] = value;
++            }
++        }
++        RELEASE_ASSERT(written == length);
++    });
++    if (arguments.hasOverflowed()) {
++        throwOutOfMemoryError(globalObject, scope);
++        return;
++    }
++    RETURN_IF_EXCEPTION(scope, void());
++    RELEASE_ASSERT(newCallFrame->replaceArguments(arguments.span()));
++#else
+     VirtualRegister calleeFrameOffset(newCallFrame - callFrame);
+     JSValue* dest = std::bit_cast<JSValue*>(&callFrame->r(calleeFrameOffset + CallFrame::argumentOffset(0)));
+@@ -590,4 +639,5 @@
+ 
+     newCallFrame->setArgumentCountIncludingThis(length + 1);
++#endif
+ }
+ WTF_ALLOW_UNSAFE_BUFFER_USAGE_END

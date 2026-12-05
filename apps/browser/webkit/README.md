@@ -1,0 +1,381 @@
+# WebKit port activity
+
+Status: JSCOnly builds the WTF archive for SASOS, and a loaded QEMU probe
+has exercised its thread lifecycle and DOS file access. The purecap
+JavaScriptCore interpreter and collector are still gated. Workbench
+continues to use the existing browser.
+
+The next engine milestone is a loaded JavaScriptCore program that evaluates a
+script and survives a collection. The first WebCore milestone is software
+rendering of a local HTML/CSS page through Workbench, including input and
+viewport updates. Navigation and resource loading follow before changing the
+default browser. See [the purecap audit](PURECAP.md) for the tested boundary.
+
+`make configure-webkit-sasos` builds WTF with the staged SASOS toolchain.
+`make build-javascriptcore-sasos` also attempts the upstream JavaScriptCore
+CMake target with the purecap guards enabled. Its compiler diagnostics and
+build result are recorded in `build/runtime/newlib-purecap/webkit-cmake/`.
+
+### Resume checks (2026-11-29)
+
+- `python3 tools/test_webkit_offset_table.py` passes three host tests,
+  including a binary round trip through the real pinned offlineasm reader.
+  Replay preserves the generated configuration index and every payload, checks
+  magic framing, and adds no synthetic trailing value. The existing generated
+  table contains 1,147 entries for configuration 2287. This validates framing,
+  not the interpreter ABI or the legacy scalar substitutions in `fold_replay.py`.
+- `make build-javascriptcore-sasos` passes the staged purecap runtime build,
+  then stops at `WebKitCommon.cmake differs from pinned upstream`. The local
+  checkout currently lacks `Source/cmake`, `Source/ThirdParty`, and
+  `Tools/Scripts`; an incremental CMake rebuild independently reports missing
+  unifdef/gtest/gmock sources. Neither the checkout nor its deletions were reset.
+  Evidence: `build/runtime/newlib-purecap/webkit-resume.log` and
+  `webkit-cmake/javascriptcore-current.log` beneath that runtime directory.
+- The indexing-scale failure at `LowLevelInterpreter.asm:405` is resolved for
+  C-loop generation by `purecap-cloop-index-scale.patch`. Only the C++ backend
+  accepts the additional 16/32-byte strides; shared native-assembly validation
+  remains unchanged. `stage_webkit_cloop.py` checks the pinned original and
+  stages the patch outside the checkout. The configure/build environment selects
+  it through `RUBYLIB` and records the staged backend and patch hashes.
+- `python3 tools/test_webkit_cloop.py` passes both tests: legacy output,
+  larger strides, positive/negative offsets, invalid-scale/native rejection,
+  and complete LLInt generation using the existing target extractor. The full
+  generator check skips explicitly if Ruby or that extractor is unavailable.
+  On this host it ran without skipping and generated 44,086 lines. This is
+  generation evidence only: generated C++ still contains conventional value
+  operations and the legacy substitutions in `fold_replay.py` remain unaudited.
+  Supplying legacy tags or shrinking the purecap slot size does not establish
+  a safe executable interpreter.
+
+The browser integration target remains **LVGL chrome and input with WebCore
+software-rendered pixels**, not LVGL labels standing in for HTML rendering.
+No WebCore surface, JavaScript source evaluation, live collection, or new
+LVGL/WebKit browser has been verified yet. Require loaded script/GC tests
+before wiring WebCore into Workbench.
+
+### Isolated JSC continuation
+The missing inputs are now available in a separate, clean pinned sparse
+worktree at `build/webkit-jsc-source`. The original checkout was not reset.
+The configure helper accepts `--output` to keep its staged source, CMake cache,
+logs, and report independent of the previous build:
+
+```sh
+python3 tools/configure_webkit_sasos.py --webkit build/webkit-jsc-source \
+  --output build/runtime/newlib-purecap/webkit-jsc-isolated --build-jsc --jobs 4
+```
+
+In that directory, bootstrap, SASOS threads, ICU, WebKit configuration, and the
+fresh WTF archive build passed. Generic `FindThreads` still fails as expected;
+the explicit SASOS adapter passes instead. The first JSC archive attempt failed;
+a subsequent stable-overlay retry is recorded in `javascriptcore-retry.log`.
+That retry exposed `No magic values found`: the configure-time replay step
+ran before its generated inputs existed. The next bootstrap phase now configures
+first, builds the desired-offset and exported-header prerequisites, folds the
+replay with the target compiler, and only then links the extractor and generates
+LLInt. The generated include path is written into the toolchain before configure,
+not appended to an in-memory settings dictionary afterward.
+
+The reordered bootstrap folded 1,147 symbolic entries successfully. An explicit
+CMake generation check rebuilt the isolated extractor and produced LLIntAssembly.h
+with exit status zero; evidence is in `fold-replay.log`,
+`offset-prerequisites.log`, and `bootstrap-assembly.log`. No old extractor was
+copied into the isolated build. This verifies the formerly blocked generation
+step, not yet a complete from-empty engine build or executable interpreter.
+The helper now records LLInt generation as its own acceptance check.
+
+The full-generator regression now uses the isolated source/build pair by default
+instead of an old extractor from before checkout restoration. Override them with
+`WEBKIT_TEST_SOURCE` and `WEBKIT_TEST_BUILD` when testing another matching pair.
+All five host tests pass without skips with the repaired isolated extractor.
+Do not regenerate the shared runtime overlay while a CMake build consumes it:
+the initial attempt overlapped overlay regeneration and its transient missing
+header errors are not evidence of new engine defects.
+
+An independent target syntax check of `UnifiedSource-llint-1.cpp` records the
+real managed-entry boundary in `llint-syntax-updated.log` and the new
+`bootstrap-llint-syntax.log`. It rejects the guarded
+C-loop entry and conventional `CallerFrameAndPC`/`setCallerFrame` operations.
+
+### Current clean-build results (2026-11-30)
+
+The clean build from the pinned isolated worktree now passes CMake
+configuration, all three dependency probes except the intentionally unsupported
+generic `FindThreads` check, target flag verification, offset generation, folding
+of all 1,147 symbolic entries, and full `LLIntAssembly.h` generation. The 32-byte
+value slot reaches the opcode dispatch table, so the C-loop backend now accepts
+128-byte strides there. The JSC compile no longer reports the placeholder
+`MarkedArgumentBufferWithSize` declaration as incomplete: a small JSValue-backed
+implementation is staged by `purecap-jsc-typed-argument-buffer.patch`.
+
+This is not a runnable engine. The fresh isolated run (`webkit-clean8.log`)
+reached 144 of 144 JSC build steps and stopped at exactly two sites in
+`LowLevelInterpreter.cpp`: a 64-bit `bit_cast` into the 32-byte encoded value
+(line 165) and the deliberately undeclared `CLoop` entry (line 237). Both are
+consequences of enabling the tested operand/dispatch profiles; there are no
+other compiler errors in that log. Neither can be fixed safely by deleting the
+guard. The engine still needs a typed C-loop register and entry ABI before that
+translation unit can compile, and then a loaded script/GC test before any claim
+about evaluation.
+
+The staged typed argument buffer also has no GC registration or concurrent
+publication contract, and the browser remains Workbench with LVGL chrome rather
+than a WebCore-rendered page. WTF archive and JSC compile progress are evidence
+for buildability, not JavaScript evaluation.
+
+### Typed C-loop entry (2026-11-30)
+
+The two `LowLevelInterpreter.cpp` sites above are now addressed without changing
+`CLoopRegister`:
+
+- `purecap-cloop-typed-entry.patch` declares `JSC::LLInt::CLoop::execute` for
+  purecap as a checked wrapper around the already-tested managed dispatcher.
+  Initialization passes, a missing VM and a missing `ProtoCallFrame` are
+  asserted, not silently reinterpreted.
+- `purecap-cloop-conventional-guard.patch` stages `LowLevelInterpreter.cpp`
+  itself (it was previously absent from the overlay) and excludes the
+  conventional 64-bit loop body only when `CPU(CHERI_PURECAP)`. Non-CHERI
+  builds are byte-identical to upstream.
+
+The acceptance check now distinguishes entry behavior: the header must compile
+with the managed profiles and must still be refused when the operand profile is
+absent. The layout probe also compiles with that profile. WTF links and this
+translation unit passes a target `-fsyntax-only` check.
+
+The C++ runtime needed two fixes the engine exposed, both staged in the runtime
+tooling rather than WebKit: libc++ now builds with localization headers enabled
+and newlib's `_GNU_SOURCE` surface (WebKit's prefix header uses `<locale.h>`,
+`locale_t` and `isascii`). `_XOPEN_SOURCE` is applied only to the WebKit target,
+not the link-check probes. JavaScriptCore still has to compile and link after
+these changes; no script has been evaluated and no collector has run.
+
+### Capability-typed engine and API (2026-12-01)
+
+On this ABI `uintptr_t`/`intptr_t` are 16-byte capability integers, which caused
+several exact failures that are now staged:
+
+- `purecap-capability-hash.patch` — `DefaultHash<uintptr_t>`/`<intptr_t>` did not
+exist, and `IntHash` would have used a 16-byte unsigned type. Hashing uses the
+64-bit address, matching `PtrHash`; no other integer changes path.
+- `purecap-capability-print.patch` — an ambiguous `printInternal` for capability
+integers; out-of-line address printers are added next to the 128-bit ones.
+- `purecap-jsc-api-value-conversion.patch` — `bit_cast` from a pointer to the
+32-byte value record was invalid. Purecap uses the existing pointer/JSCell path
+that already boxes primitive API values through `toRef(vm, value)`.
+- `purecap-jsc-api-frame-and-signal.patch` — API callbacks now use the
+capability-preserving argument `Vector` fallback and handle the managed frame's
+optional `this`; `JSConfigureSignalForGC` is gated on `USE(PTHREADS)`, which is
+false for the SASOS Exec-thread adapter.
+
+Two build-correctness fixes were needed as well. Headers staged in the overlay
+were losing to real source `-I` entries, so the overlay now takes precedence,
+but only when the configured source is `build/webkit-jsc-source`. The
+conventional C-loop body in `LowLevelInterpreter.cpp` is excluded under purecap;
+non-CHERI builds are byte-identical to upstream.
+
+**Verification.** WTF links (176/176). Configuration, flag verification, offset
+generation, folding of 1,147 entries, and `LLIntAssembly.h` generation all pass.
+The target compiler now accepts `LowLevelInterpreter.cpp`, both API callback
+headers, `APICast.h`, `JSValueRef.cpp`, and `Int128`. Every JavaScriptCore
+unified unit except `UnifiedSource-API-2.cpp` compiles. The remaining
+errors (20) are all in `JSContextGetBacktrace`, which iterates the native
+`StackVisitor` and reinterprets `CallFrame*` pointers; SASOS needs the managed
+frame walk plus a JSValue-to-`JSObjectRef` conversion for it. That is the next
+concrete task.
+
+This is still not a runnable engine: no JavaScript source has been evaluated,
+no collection has run, and the browser remains Workbench with LVGL chrome.
+The call slow path now prepares its CodeBlock in a typed local and installs it
+through `setCodeBlock`, matching the existing Repatch migration. The compiler
+no longer reports `addressOfCodeBlock` at that call site. The staged runtime
+build and all five host regression tests pass after this change. A linked JSC
+archive, JavaScript evaluation, and live collection remain unverified.
+
+### Debugger and layout assumptions (2026-12-03)
+
+The debugger and the remaining width-sensitive headers are now staged. None of
+the changes remove a guard; they either read the same data through the owned
+managed frames or restate a size assumption for 32-byte typed values:
+
+- `purecap-jsc-debugger-frame.patch` builds `Debugger::EmptyTopLevelCallFrameForDebugger`
+  from a real `PurecapFrameStack` entry and walks `m_currentCallFrame` through
+  its typed caller link instead of the native `topEntryFrame`.
+- `purecap-jsc-debugger-call-frame.patch` mirrors `StackFrame` for the managed
+  chain: `functionName` prefers the object callee's calculated display name and
+  falls back to `FunctionExecutable::ecmaName`; `thisValue` unwraps the optional
+  slot; positions come from `codeBlock->lineColumnForBytecodeIndex` including an
+  override line number, instead of `StackVisitor::computeLineAndColumn`. Debugger
+  eval is origin-free and untrusted because `callerSourceOrigin` also reads the
+  walker's evaluated frame.
+- `purecap-jsc-layout-assumptions.patch` records the widened records: one inline
+  microtask argument (`QueuedTask` 64 bytes), an 80-byte `JSONCache::AtomStringSlot`,
+  a 48-byte `WeakMapBucketDataKeyValue` with a 6-word empty buffer, an
+  `EncodedJSValueHash` for weak-map keys, and a `MarkedVector.h` include in
+  `Heap.cpp`.
+- `purecap-jsc-weakblock-ownership` is not a patch: `SasosWeakBlock.h`/`.cpp`
+  replace the weak block outright. A typed `WeakImpl` is exactly one weak-block
+  header atom, so the header region is a single atom instead of two words and
+  cannot carry three ownership states in its free bits. Ownership moves to its
+  own atomic word; the atom bit words keep their upstream meaning.
+- `purecap-jsc-precise-cacheline.patch` widens
+  `PreciseAllocation::cacheLineAdjustment` to four half-alignments. The typed
+  `JSObjectWithButterfly` header spans four 16-byte atoms, so two half-aligned
+  precise allocations no longer share a cache line with the upstream two-atom
+  adjustment. `MarkedBlock::atomSize` stays 16 to keep `JSCell::atomSize`'s
+  invariant; widening the atom itself broke `LowLevelInterpreter.cpp`.
+- `purecap-jsc-llint-layout-extractor.patch` now owns
+  `LLIntOffsetsExtractor.cpp` completely for purecap: the conventional body is
+  compiled only in the `#else` branch, and the purecap branch emits the
+  frame/register/value layout section plus the replayed offset table. It has to
+  own the file because the symbolic table names members and tags that the
+  purecap headers remove.
+
+**Verification.** The runtime overlay stages all 82 patches
+(`webkit-runtime/report.json`), and the layout probe, frame, register, value,
+primitive and C-loop acceptance checks still pass. `UnifiedSource-debugger-1.cpp`
+(`Debugger.cpp` and `DebuggerCallFrame.cpp`) now passes a target `-fsyntax-only`
+check, and every JavaScriptCore unified unit except `LowLevelInterpreter.cpp`
+compiled in the run before the precise-allocation fix. That unit and a linked
+archive remain to be verified; no script has been evaluated and no collector has
+run.
+
+The layout probe previously read a stale VFS snapshot: the helper picked the
+last snapshot name instead of the newest, and a CMake build's generated
+`PurecapOffsetTableEntries.h` was resolving into the freestanding probe. The
+helper now uses the newest snapshot, and the probe defines `__has_include(x)` as
+0 so the replay emitter's include stays a CMake-build concern. Concurrent
+overlay staging is reported explicitly through a `configure-in-progress` marker
+rather than silently replacing evidence mid-build.
+
+## Source
+
+The upstream instructions at https://webkit.org/getting-the-code/ point to:
+
+```
+git clone --depth 1 --single-branch https://github.com/WebKit/WebKit.git WebKit
+```
+
+The old git://git.webkit.org endpoint stalled during initial acquisition.
+The checkout lives at the kernel root and is ignored by the parent repository.
+A shallow checkout avoids downloading the complete project history. Initial checkout revision: `78c26c626da9a882c878c9e055c1a148d093eb3c`.
+Record any revision changes before preparing platform patches.
+Do not run upstream dependency installers against the kernel sysroot.
+
+## Portability runtime first
+
+The first deliverable is a reusable SASOS application runtime/sysroot. WebKit
+should consume it rather than accumulating another browser-private libc.
+The pinned newlib feasibility experiment, experimental purecap foundation
+patch and native capability-jump/copy tests are implemented, and the patched
+candidate builds libc/libm archives. A separate Exec-backed allocator archive
+now passes host and native concurrency tests. Ordinary wrappers, per-task errno
+and normal task-exit cleanup also pass native tests. Exec-backed retargetable
+locks now replace newlib's dummy implementation and pass host/native ownership,
+recursive-depth and concurrent exclusion tests. The candidate sorting patch also
+preserves capabilities in pointer-bearing objects through qsort and both qsort_r
+interfaces, with native regression coverage; see
+[`libc/newlib/README.md`](../../../libc/newlib/README.md). DOS descriptors, real upstream stdio, monotonic/RTC clocks and single-use loaded
+application startup now have an isolated native acceptance image. The runtime
+still needs its remaining purecap audit and browser dependency validation before
+production integration. The first dependency experiment now builds the pinned
+Brotli decoder/common libraries against newlib; `make test-newlib-brotli` exercises
+them in a loaded SASOS application. This validates the runtime/dependency boundary
+and does not build WebKit or replace the current browser. Upstream newlib is not
+yet selected for the production browser. A C++23 allocation/container foundation
+now passes loaded-app tests with libc++ source headers and newlib exit handlers;
+see `make test-newlib-cxx`. The actual WTF platform-header gate
+(`make probe-webkit-runtime`) remains the unmodified baseline and rejects 16-byte
+capability pointers. A staged WTF overlay now distinguishes address/capability
+width, selects the SASOS interpreter policy, and fixes capability loss in small
+memory copies. `make test-webkit-runtime` validates this slice natively;
+`make probe-webkit-purecap` passes platform classification and an opt-in
+32-byte capability-preserving value record and primitive JSValue subset, then
+stops at unmigrated heap/GC/interpreter consumers. Native tests cover tagged states,
+numeric boundaries, capability metadata, encode/decode calls, container growth,
+slot copies and tracing extraction. An additional opt-in now supplies 32-byte value Registers and bounded typed
+frame-header/argument/local storage, with native copy and metadata tests. A fourth profile now adds owned CallFrame creation, stable LIFO frames,
+managed-chain walking and cell-valued-slot enumeration. The compiler generates
+experimental layout constants. Legacy word aliases, RegisterInlines, C-loop
+entry, native stack integration and concurrent decoding remain guarded. See [the purecap audit](PURECAP.md) for the tested
+boundary and remaining work. The foundation does not supply full libc++abi or a complete pthread platform.
+
+Useful precedents:
+
+- AROS separates Exec-only `stdc.library`, DOS-dependent `stdcio.library`, and
+  `posixc.library` for partial POSIX compatibility. This dependency split fits
+  SASOS well: https://developers.aros.org/cs/documentation/autodocs/stdc.html
+  and https://developers.aros.org/cs/documentation/autodocs/posixc.html
+- AmigaOS documents newlib and clib2 runtime choices and pthreads support:
+  https://wiki.amigaos.net/wiki/AmiWest_Lesson_1
+- MorphOS provides libnix and ixemul; its SDK sources are useful references,
+  subject to each component's license: https://morphos-team.net/sources
+- AmigaLabs describes how its WebKit work expanded into clib4 and toolchain
+  work: https://amigalabs.net/ and https://github.com/AmigaLabs/clib4
+- Newlib documents target system-call hooks, reentrancy and allocator locking:
+  https://sourceware.org/newlib/libc.html
+
+Proposed layering (SASOS design, not a claim about identical upstream designs):
+
+1. Core C runtime: one set of headers, capability-safe strings, numeric/math
+   functions, aligned Exec-backed allocation and task-local errno/reentrancy.
+   Keep application runtime state out of the freestanding kernel.
+2. Native service adapters: DOS-backed descriptors and stdio; RTC/monotonic
+   clocks; networking-backed sockets; Exec-backed thread and synchronization
+   primitives. Define handle ownership, error translation and teardown.
+3. Optional POSIX compatibility: paths, poll/select, pthread APIs and supported
+   filesystem operations. Unsupported operations must return appropriate errors,
+   rather than pretending that process IDs, fork or mmap semantics exist.
+4. C++ runtime and WebKit platform support: libc++/ABI needs, allocation,
+   threading, run loop, graphics/fonts and networking integration.
+
+### Newlib feasibility gate
+
+Build a separate riscv64 purecap application sysroot and pin a candidate newlib
+revision. First verify headers/ABI, pointer-width assumptions, varargs, setjmp,
+alignment, atomics, TLS and capability-preserving copies. Define the target hooks
+required by the chosen configuration, including file I/O, time and reentrancy.
+Do not assume a conventional `_sbrk` heap: choose either a correctly supported
+Exec-backed heap backend or a deliberate allocator replacement, with a single
+malloc/free ownership contract and working lock hooks. Avoid two mallocs in one
+image. Newlib alone does not provide the complete browser platform or pthreads.
+
+Acceptance: a native application can allocate/reallocate, format output, read a
+DOS file, report errors independently across tasks, and use monotonic time;
+concurrent allocation and CHERI pointer-copy tests pass. Then port one browser
+dependency against this sysroot before attempting JavaScriptCore. Compare the
+maintenance cost with other libc options if the purecap feasibility gate fails.
+
+## First milestones
+
+1. Complete the portability runtime feasibility gate above, then inventory WTF, bmalloc and JavaScriptCore requirements against the
+   riscv64 purecap compiler and Exec. Establish a separate cross-build/sysroot;
+   the browser's current private C/C++ compatibility headers are only a subset.
+2. Build a small WTF/JavaScriptCore executable in interpreter-only mode. Audit
+   pointer representation, tagged values, alignment, atomics and conservative GC
+   for CHERI capabilities before enabling WebCore. Existing bytewise pointer
+   copies must use the shared capability-preserving string implementation.
+3. Implement platform services: threads and synchronization, monotonic/wall time,
+   timers/event dispatch, file and resource access, Unicode and text dependencies.
+   Reuse Exec allocation through C wrappers with matching ownership and overflow
+   checks. An AllocMem macro cannot supply free/realloc size metadata.
+4. Bring up WebCore with a software rendering surface. Connect input, viewport,
+   font shaping and damage updates to Workbench/LVGL. Select and cross-build the
+   graphics/text dependencies after inspecting the chosen upstream revision.
+5. Adapt networking.service for resource loading, cancellation, redirects,
+   verified TLS, cookies and origin policy. The current GET interface alone is
+   insufficient for a complete modern browser.
+6. Gate browser replacement on native local HTML/CSS/JS rendering, navigation,
+   HTTPS, input and lifecycle tests. Then compare the existing Chromium fixtures.
+
+## Shared runtime groundwork
+
+`libc/string.c` and root `string.h` supply the kernel, networking service,
+Workbench/browser and standalone player. The same source is compiled separately
+for each executable. Do not merge or edit third-party library internals merely
+because they contain similarly named routines.
+
+Browser malloc/calloc/realloc/free already wrap Exec AllocVec/FreeVec, with aligned
+size metadata and a bounded cache. Networking calloc/free also wrap Exec but
+apply a 256 KiB per-allocation policy. Preserve that policy when introducing a
+future common allocator. AllocMem takes flags and FreeMem needs a size; they
+cannot be direct C aliases for malloc/free. Calloc must check multiplication
+overflow and clear memory; realloc must preserve the old block on failure.

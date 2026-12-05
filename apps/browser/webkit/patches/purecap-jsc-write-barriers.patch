@@ -1,0 +1,53 @@
+--- a/Source/JavaScriptCore/runtime/WriteBarrier.h
++++ b/Source/JavaScriptCore/runtime/WriteBarrier.h
+@@ -166,0 +167,3 @@
++#if CPU(CHERI_PURECAP)
++        m_value = value;
++#else
+@@ -167,0 +171 @@
++#endif
+@@ -171,0 +176,3 @@
++#if CPU(CHERI_PURECAP)
++        return m_value;
++#else
+@@ -173,4 +180,5 @@
+-    }
+-    void clear() { m_value = JSValue::encode(JSValue()); }
+-    void setUndefined() { m_value = JSValue::encode(jsUndefined()); }
+-    void setStartingValue(JSValue value) { m_value = JSValue::encode(value); }
++#endif
++    }
++    void clear() { setWithoutWriteBarrier(JSValue()); }
++    void setUndefined() { setWithoutWriteBarrier(jsUndefined()); }
++    void setStartingValue(JSValue value) { setWithoutWriteBarrier(value); }
+@@ -185,0 +194,3 @@
++#if CPU(CHERI_PURECAP)
++        return const_cast<JSValue*>(&m_value);
++#else
+@@ -186,0 +198 @@
++#endif
+@@ -192,0 +205,5 @@
++#if CPU(CHERI_PURECAP)
++    // The SASOS profile uses stop-the-world collection. A typed value also
++    // lets the legacy slot API access the actual object rather than an alias.
++    JSValue m_value;
++#else
+@@ -193,0 +211 @@
++#endif
+--- a/Source/JavaScriptCore/runtime/WriteBarrierInlines.h
++++ b/Source/JavaScriptCore/runtime/WriteBarrierInlines.h
+@@ -60,0 +61,4 @@
++#if CPU(CHERI_PURECAP)
++    RELEASE_ASSERT(!Options::useConcurrentGC() && !Options::useConcurrentJIT());
++    setWithoutWriteBarrier(value);
++#else
+@@ -61,0 +66 @@
++#endif
+--- a/Source/JavaScriptCore/runtime/Options.cpp
++++ b/Source/JavaScriptCore/runtime/Options.cpp
+@@ -853,0 +854,3 @@
++#if CPU(CHERI_PURECAP) || (!CPU(X86_64) && !CPU(ARM64))
++    Options::useConcurrentGC() = false;
++#endif
+@@ -855 +857,0 @@
+-    Options::useConcurrentGC() = false;

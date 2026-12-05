@@ -1,0 +1,98 @@
+[
+  {
+    "name": "netsurf",
+    "url": "https://github.com/netsurf-browser/netsurf.git",
+    "commit": "d06cd9d71783330729fc87fc210e48b3258c194c",
+    "linked": false
+  },
+  {
+    "name": "libhubbub",
+    "url": "https://github.com/netsurf-browser/libhubbub.git",
+    "commit": "6651b8cf87a4aa87bcdb2ff024a02659cd3f9402",
+    "linked": true
+  },
+  {
+    "name": "libparserutils",
+    "url": "https://github.com/netsurf-browser/libparserutils.git",
+    "commit": "6b0cbf086ca8eb8fe74b69f0c9ecf274eb2397ca",
+    "linked": true
+  },
+  {
+    "name": "libdom",
+    "url": "https://github.com/netsurf-browser/libdom.git",
+    "commit": "f69781e1f062444b5af3f62d431d7d94018da53b",
+    "linked": false
+  },
+  {
+    "name": "libcss",
+    "url": "https://github.com/netsurf-browser/libcss.git",
+    "commit": "2d962e647dfa83909a074307cefaa57b962f3ec2",
+    "linked": false
+  },
+  {
+    "name": "libwapcaplet",
+    "url": "https://github.com/netsurf-browser/libwapcaplet.git",
+    "commit": "c7c128d3eb3223b216c974471f82e9337fbcf4ba",
+    "linked": false
+  },
+  {
+    "name": "libnsutils",
+    "url": "https://github.com/netsurf-browser/libnsutils.git",
+    "commit": "0bd39060740b6163bd50875326654a722df97eb2",
+    "linked": false
+  },
+  {
+    "name": "uzlib",
+    "url": "https://github.com/pfalcon/uzlib.git",
+    "commit": "6d60d651a4499a64f2e5b21b4cc08d98cb84b5c1",
+    "linked": true
+  },
+  {
+    "name": "freetype",
+    "url": "https://github.com/freetype/freetype.git",
+    "commit": "0a0221a1347e2f1e07c395263540026e9a0aa7c7",
+    "linked": true
+  },
+  {
+    "name": "brotli",
+    "url": "https://github.com/google/brotli.git",
+    "commit": "db24a98aed38a16de78cc05ca15cdd8dc2a0d92d",
+    "linked": true
+  },
+  {
+    "name": "quickjs",
+    "url": "https://github.com/quickjs-ng/quickjs.git",
+    "commit": "d7215b0ad3fc2c562e8317fd9bca058fd4863804",
+    "linked": true
+  },
+  {
+    "name": "harfbuzz",
+    "url": "https://github.com/harfbuzz/harfbuzz.git",
+    "commit": "3df40d9b98d6b32f0e4288d4ecfbb158ddb3a372",
+    "linked": true
+  },
+  {
+    "name": "fribidi",
+    "url": "https://github.com/fribidi/fribidi.git",
+    "commit": "15393e4937aa95bcf865d92143735746aeb654fa",
+    "linked": true,
+    "generated": {
+      "url": "https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz",
+      "sha256": "1de5e8073d035388b71d0b2d452b1da1f8caeea8a7702997b401fe1b6250727f",
+      "prefix": "fribidi-1.0.18/lib/",
+      "files": [
+        "bidi-type.tab.i",
+        "mirroring.tab.i",
+        "brackets.tab.i",
+        "brackets-type.tab.i",
+        "fribidi-unicode-version.h"
+      ]
+    }
+  },
+  {
+    "name": "musl",
+    "url": "https://git.musl-libc.org/git/musl",
+    "commit": "9fa28ece75d8a2191de7c5bb53bed224c5947417",
+    "linked": true
+  }
+]

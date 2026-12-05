@@ -1,0 +1,130 @@
+--- a/Source/JavaScriptCore/debugger/DebuggerCallFrame.cpp
++++ b/Source/JavaScriptCore/debugger/DebuggerCallFrame.cpp
+@@ -35,6 +35,9 @@
+ #include "DirectEvalExecutable.h"
+ #include "Interpreter.h"
+ #include "JSFunction.h"
++#if CPU(CHERI_PURECAP)
++#include "InternalFunction.h"
++#endif
+ #include "JSWithScope.h"
+ #include "ShadowChickenInlines.h"
+ #include "StackVisitor.h"
+@@ -46,16 +49,39 @@
+ 
+ class LineAndColumnFunctor {
+ public:
++#if CPU(CHERI_PURECAP)
++    // Purecap StackVisitor only walks owned managed frames and does not rebuild
++    // native StackFrames. Read the code-block position from the frame directly.
++    IterationStatus operator()(const CallFrame& frame) const
++    {
++        m_lineColumn = lineColumnForFrame(frame);
++        return IterationStatus::Done;
++    }
++#else
+     IterationStatus operator()(StackVisitor& visitor) const
+     {
+         m_lineColumn = visitor->computeLineAndColumn();
+         return IterationStatus::Done;
+     }
++#endif
+ 
+     unsigned line() const { return m_lineColumn.line; }
+     unsigned column() const { return m_lineColumn.column; }
+ 
+ private:
++#if CPU(CHERI_PURECAP)
++    // Mirrors StackFrame::computeLineAndColumn for an owned JS frame.
++    static LineColumn lineColumnForFrame(const CallFrame& frame)
++    {
++        CodeBlock* codeBlock = frame.codeBlock();
++        if (!codeBlock)
++            return { };
++        auto lineColumn = codeBlock->lineColumnForBytecodeIndex(frame.bytecodeIndex());
++        if (std::optional<int> overrideLineNumber = codeBlock->ownerExecutable()->overrideLineNumber(codeBlock->vm()))
++            lineColumn.line = overrideLineNumber.value();
++        return lineColumn;
++    }
++#endif
+     mutable LineColumn m_lineColumn;
+ };
+ 
+@@ -67,7 +93,12 @@
+         return adoptRef(*new DebuggerCallFrame(vm, callFrame, emptyFrame));
+     }
+ 
++#if CPU(CHERI_PURECAP)
++    // Owned managed frames never carry the conventional empty top-level frame.
++    if (false) {
++#else
+     if (callFrame->isEmptyTopLevelCallFrameForDebugger()) {
++#endif
+         ShadowChicken::Frame emptyFrame;
+         RELEASE_ASSERT(!emptyFrame.isTailDeleted);
+         return adoptRef(*new DebuggerCallFrame(vm, callFrame, emptyFrame));
+@@ -139,7 +170,20 @@
+         return String::fromUTF8(m_shadowChickenFrame.codeBlock->inferredName().span());
+     }
+ 
++#if CPU(CHERI_PURECAP)
++    // Same choice as StackFrame::functionName: prefer an object callee's
++    // calculated display name, then the executable's declared name.
++    JSValue callee = m_validMachineFrame->callee();
++    if (callee.isObject())
++        return getCalculatedDisplayName(vm, uncheckedDowncast<JSObject>(callee.asCell())).impl();
++    if (CodeBlock* codeBlock = m_validMachineFrame->codeBlock()) {
++        if (auto* executable = dynamicDowncast<FunctionExecutable>(codeBlock->ownerExecutable()))
++            return executable->ecmaName().impl();
++    }
++    return emptyString();
++#else
+     return m_validMachineFrame->friendlyFunctionName();
++#endif
+ }
+ 
+ DebuggerScope* DebuggerCallFrame::scope(VM& vm)
+@@ -192,7 +236,12 @@
+         thisValue = m_shadowChickenFrame.thisValue;
+         codeBlock = m_shadowChickenFrame.codeBlock;
+     } else {
++#if CPU(CHERI_PURECAP)
++        // Managed this slots are typed and may be absent on native frames.
++        thisValue = m_validMachineFrame->thisValue().value_or(jsUndefined());
++#else
+         thisValue = m_validMachineFrame->thisValue();
++#endif
+         codeBlock = m_validMachineFrame->isNativeCalleeFrame() ? nullptr : m_validMachineFrame->codeBlock();
+     }
+ 
+@@ -251,7 +300,14 @@
+     PrivateNameEnvironment privateNameEnvironment;
+     JSScope::collectClosureVariablesUnderTDZ(scope(vm)->jsScope(), variablesUnderTDZ, privateNameEnvironment);
+ 
++#if CPU(CHERI_PURECAP)
++    // CallFrame::callerSourceOrigin reads the walker's evaluated frame, which the
++    // managed stack does not record. Debugger eval is untrusted and origin-free.
++    (void)callFrame;
++    auto* eval = DirectEvalExecutable::create(globalObject, makeSource(script, SourceOrigin(), SourceTaintedOrigin::Untainted), codeBlock->ownerExecutable()->lexicallyScopedFeatures(), codeBlock->unlinkedCodeBlock()->derivedContextType(), codeBlock->unlinkedCodeBlock()->needsClassFieldInitializer(), codeBlock->unlinkedCodeBlock()->privateBrandRequirement(), codeBlock->unlinkedCodeBlock()->isArrowFunction(), codeBlock->ownerExecutable()->isInsideOrdinaryFunction(), evalContextType, &variablesUnderTDZ, &privateNameEnvironment);
++#else
+     auto* eval = DirectEvalExecutable::create(globalObject, makeSource(script, callFrame->callerSourceOrigin(vm), SourceTaintedOrigin::Untainted), codeBlock->ownerExecutable()->lexicallyScopedFeatures(), codeBlock->unlinkedCodeBlock()->derivedContextType(), codeBlock->unlinkedCodeBlock()->needsClassFieldInitializer(), codeBlock->unlinkedCodeBlock()->privateBrandRequirement(), codeBlock->unlinkedCodeBlock()->isArrowFunction(), codeBlock->ownerExecutable()->isInsideOrdinaryFunction(), evalContextType, &variablesUnderTDZ, &privateNameEnvironment);
++#endif
+     if (catchScope.exception()) [[unlikely]] {
+         exception = catchScope.exception();
+         catchScope.clearException();
+@@ -320,7 +376,15 @@
+     LineAndColumnFunctor functor;
+     if (!callFrame)
+         return TextPosition(OrdinalNumber::fromOneBasedInt(0), OrdinalNumber::fromOneBasedInt(0));
++#if CPU(CHERI_PURECAP)
++    PurecapWalkResult result = StackVisitor::visitFrom(callFrame, [&](const CallFrame& frame, size_t) {
++        return functor(frame) == IterationStatus::Done ? false : true;
++    });
++    if (result != PurecapWalkResult::Complete && result != PurecapWalkResult::Stopped)
++        return TextPosition(OrdinalNumber::fromOneBasedInt(0), OrdinalNumber::fromOneBasedInt(0));
++#else
+     StackVisitor::visit(callFrame, vm, functor);
++#endif
+     return TextPosition(OrdinalNumber::fromOneBasedInt(functor.line()), OrdinalNumber::fromOneBasedInt(functor.column()));
+ }
+ 

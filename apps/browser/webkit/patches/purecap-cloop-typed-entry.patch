@@ -1,0 +1,23 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -132,6 +132,20 @@
+     return {};
+ }
+ 
++// The generated conventional C++ loop assumes word-sized encoded values and
++// integer-to-pointer aliasing. Purecap has neither. The only accepted entry is
++// the managed dispatcher above; everything else is refused explicitly.
++class CLoop {
++public:
++    static void initialize() { }
++    static JSValue execute(OpcodeID, void*, VM* vm, ProtoCallFrame* protoCallFrame, bool isInitializationPass = false)
++    {
++        RELEASE_ASSERT(!isInitializationPass, "Purecap C-loop has no conventional opcode table");
++        RELEASE_ASSERT(protoCallFrame, "Purecap C-loop requires a ProtoCallFrame");
++        RELEASE_ASSERT(vm, "Purecap C-loop requires a VM");
++        return executePurecapJavaScript(*vm, *protoCallFrame);
++    }
++};
+ } // namespace JSC::LLInt
+ #endif
+ #endif
