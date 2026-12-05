@@ -91,9 +91,10 @@ with `make run DISK_IMAGE=build/qemu-wasm-demo.img`. The demo build can use
 WASI SDK Clang via `WASM_CC=/path/to/wasi-sdk/bin/clang`. Ordinary Clang
 with WebAssembly support also builds this freestanding sample. Workbench
 builds the pinned WAMR source using the SpiceOS CHERI SDK and newlib headers.
-The build caches and checksums the archive at
-`build/wamr/WAMR-2.4.4.tar.gz`. An offline build can provide the same archive
-through `WAMR_ARCHIVE`. [WAMR 2.4.4 release](https://github.com/bytecodealliance/wasm-micro-runtime/releases/tag/WAMR-2.4.4)
+The build fetches the pinned WAMR Git revision into `build/wamr/source`
+when that directory is missing. To prepare it offline, supply the matching
+release archive with `WAMR_ARCHIVE=/path/to/WAMR-2.4.4.tar.gz`. The archive
+override is checked against the pinned checksum. [WAMR 2.4.4 release](https://github.com/bytecodealliance/wasm-micro-runtime/releases/tag/WAMR-2.4.4)
 
 The runtime uses WAMR's fast interpreter with software memory checks and
 instruction limits. Workbench supports up to four live canvas windows.
