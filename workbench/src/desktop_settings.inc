@@ -246,7 +246,7 @@ static void NetworkPanel(void)
 	lv_obj_set_flex_flow(table,LV_FLEX_FLOW_COLUMN);
 	lv_obj_add_flag(table,LV_OBJ_FLAG_SCROLLABLE);
 	lv_obj_set_scroll_dir(table,LV_DIR_HOR);
-	sasos_style_bevel(table,true);
+	spiceos_style_bevel(table,true);
 
 	lv_obj_t *row = PreferenceRow(table,NULL);
 	lv_obj_set_width(row,312);

@@ -7,7 +7,7 @@
 static uint8_t file_bytes[ICON_FILE_MAX];
 
 struct IconCache {
-	char key[SASOS_FS_MAX_PATH + 1];
+	char key[SPICE_FS_MAX_PATH + 1];
 	uint32_t pixels[ICON_SIDE * ICON_SIDE];
 	uint8_t used;
 };
@@ -382,7 +382,7 @@ static const uint32_t *LoadInfo(DOSLibrary_t *dos, const char *path)
 {
 	uint32_t length = 0;
 	char href[48];
-	char image[SASOS_FS_MAX_PATH + 1];
+	char image[SPICE_FS_MAX_PATH + 1];
 
 	if (!ReadFileBytes(dos, path, &length)) 
 	{
@@ -498,7 +498,7 @@ static const char *FallbackName(const char *path, uint8_t kind)
 
 static const uint32_t *LoadDefault(DOSLibrary_t *dos, const char *name)
 {
-	char fallback[SASOS_FS_MAX_PATH + 1];
+	char fallback[SPICE_FS_MAX_PATH + 1];
 	size_t index = 0;
 
 	CopyText(fallback, sizeof(fallback), "/ENVARC/sys/");

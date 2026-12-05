@@ -2,10 +2,10 @@
 """Generate an original four-channel ProTracker tune for playback tests/demos."""
 import math,struct
 from pathlib import Path
-def module(title='SASOS MOD demo',loop=True,offset=32):
+def module(title='SPICEOS MOD demo',loop=True,offset=32):
  data=bytearray(1084+1024+128)
  data[:20]=title.encode()[:20].ljust(20,b' ')
- data[20:42]=b'SASOS sine wave'.ljust(22,b' ')
+ data[20:42]=b'SPICEOS sine wave'.ljust(22,b' ')
  struct.pack_into('>H',data,42,64);data[45]=48
  struct.pack_into('>HH',data,46,offset//2,(128-offset)//2)
  data[950]=1;data[951]=127;data[1080:1084]=b'M.K.'
@@ -18,4 +18,4 @@ def module(title='SASOS MOD demo',loop=True,offset=32):
  return bytes(data)
 if __name__=='__main__':
  import argparse
- p=argparse.ArgumentParser(description=__doc__);p.add_argument('output',type=Path);p.add_argument('--title',default='SASOS MOD demo');a=p.parse_args();a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_bytes(module(a.title))
+ p=argparse.ArgumentParser(description=__doc__);p.add_argument('output',type=Path);p.add_argument('--title',default='SPICEOS MOD demo');a=p.parse_args();a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_bytes(module(a.title))

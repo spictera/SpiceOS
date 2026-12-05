@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Evaluate pinned upstream newlib for SASOS purecap; never install it globally."""
+"""Evaluate pinned upstream newlib for SPICEOS purecap; never install it globally."""
 import argparse
 import hashlib
 import json
@@ -32,7 +32,7 @@ def run(command, log, *, cwd=None, env=None):
 
 
 def prepare_purecap_strings(source, cc, resource, logs):
-    """Replace the RISC-V string backend with the tested SASOS implementations.
+    """Replace the RISC-V string backend with the tested SPICEOS implementations.
 
     Generated copies belong only to the disposable candidate tree; the source
     of truth stays libc/string.c. Other newlib architectures are untouched.
@@ -51,7 +51,7 @@ def prepare_purecap_strings(source, cc, resource, logs):
         while depth:
             depth += (shared[end] == '{') - (shared[end] == '}')
             end += 1
-        text = ('/* Generated from SASOS libc/string.c; do not edit. */\n'
+        text = ('/* Generated from SPICEOS libc/string.c; do not edit. */\n'
                 '#include <stddef.h>\n#include <stdint.h>\n'
                 'typedef void *CopyPointer __attribute__((may_alias));\n'
                 'void *memcpy(void *,const void *,size_t);\n' + shared[start:end] + '\n')
@@ -84,7 +84,7 @@ def main():
     parser.add_argument('--sdk', type=Path, default=Path('/home/daleto/cheri/output/sdk'))
     parser.add_argument('--archive', type=Path, help='Use a local official archive (offline)')
     parser.add_argument('--output', type=Path)
-    parser.add_argument('--patched', action='store_true', help='Evaluate the experimental SASOS purecap foundation patch')
+    parser.add_argument('--patched', action='store_true', help='Evaluate the experimental SPICEOS purecap foundation patch')
     parser.add_argument('--jobs', type=int, default=4)
     args = parser.parse_args()
     if args.jobs < 1:
@@ -182,9 +182,9 @@ def main():
                 source / 'newlib/libc/machine/riscv/setjmp.S', '-o', objects / 'stock-setjmp.o'],
                 logs / 'stock-setjmp-assembly.log')
             # Compile the shared replacement independently of newlib header blockers.
-            checks['sasos_strings'] = run([str(cc), *FLAGS, '-nostdinc',
+            checks['spiceos_strings'] = run([str(cc), *FLAGS, '-nostdinc',
                 '-isystem', resource / 'include', '-c', ROOT / 'libc/string.c',
-                '-o', objects / 'sasos-strings.o'], logs / 'sasos-strings.log')
+                '-o', objects / 'spiceos-strings.o'], logs / 'spiceos-strings.log')
             checks['library_build'] = run(['make', f'-j{args.jobs}'], logs / 'library-build.log', cwd=build)
     report['required_port_work'] = [
         'Capability-aware intptr_t printf/scanf formats (deliberately unavailable in the foundation patch).',

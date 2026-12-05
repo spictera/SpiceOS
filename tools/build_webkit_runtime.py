@@ -14,8 +14,8 @@ from probe_newlib_runtime import ROOT, run
 import stage_webkit_emitter as EMITTER
 
 REVISION = '78c26c626da9a882c878c9e055c1a148d093eb3c'
-PATCHES = ('purecap-platform.patch','sasos-platform.patch','purecap-execution-policy.patch',
-           'purecap-small-memory.patch','purecap-compact-pointer-tuple.patch','purecap-atomic-ref.patch','sasos-wtf-platform-basics.patch','purecap-thread-safe-weak-ptr.patch','purecap-bit-vector-and-hash.patch','purecap-capability-hash.patch','purecap-capability-print.patch','purecap-jsc-api-value-conversion.patch','purecap-jsc-api-frame-and-signal.patch','purecap-jsc-api-managed-backtrace.patch','purecap-jsc-debugger-frame.patch','purecap-jsc-debugger-call-frame.patch','purecap-jsc-layout-assumptions.patch','purecap-jsc-precise-cacheline.patch','sasos-timing-safe-compare.patch','sasos-wtf-libc-and-tls.patch','sasos-wtf-file-snapshots.patch','sasos-wtf-int128-print.patch','purecap-wtf-meta-allocator.patch','sasos-wtf-entropy.patch','sasos-wtf-page-size.patch','sasos-wtf-stack-bounds.patch','purecap-wtf-stack-trace.patch','purecap-wtf-zmij.patch','purecap-wtf-string-impl.patch','sasos-wtf-icu-locale.patch','sasos-wtf-os-allocator.patch','sasos-wtf-cpu-time.patch','sasos-wtf-filesystem.patch','sasos-wtf-thread-attachment.patch','sasos-wtf-thread-creation.patch','purecap-wtf-word-lock.patch','purecap-jsc-value-guard.patch','purecap-jsvalue-consumer-guard.patch','purecap-jsc-strong-block.patch','purecap-jsc-butterfly-layout.patch','purecap-jsc-argument-lists.patch','purecap-jsc-typed-argument-buffer.patch','purecap-jsc-markedvector-guard.patch','purecap-jsc-virtual-register.patch','purecap-jsc-frame-value-access.patch','purecap-jsc-frame-owner.patch','purecap-jsc-vm-frame-traversal.patch','purecap-jsc-varargs-destination.patch','purecap-jsc-value-profile.patch','purecap-jsc-scribble.patch','purecap-jsc-rope-fibers.patch','purecap-jsc-stack-diagnostics.patch','purecap-jsc-layout-budgets.patch','purecap-jsc-property-condition.patch','purecap-jsc-stack-alignment.patch','purecap-jsc-write-barriers.patch','purecap-jsc-encoded-call-interfaces.patch','purecap-jsc-proto-entry.patch','purecap-register-guard.patch','purecap-register-inlines-guard.patch','purecap-callframe-guard.patch','purecap-jsc-bytecode-call-operands.patch','purecap-jsc-ordered-hash.patch','purecap-jsc-slowpath-frame-metadata.patch','purecap-jsc-slowpath-zombie-equality.patch','purecap-jsc-value-diagnostics.patch','purecap-stack-visitor.patch','purecap-cloop-guard.patch','purecap-jsc-codeblock-entry.patch','purecap-cloop-typed-entry.patch','purecap-cloop-conventional-guard.patch','purecap-jsc-interpreter-entry.patch','purecap-jsc-native-callee-consumers.patch','purecap-jsc-varargs-reservation.patch','purecap-jsc-managed-stack-diagnostics.patch','purecap-jsc-managed-exception-search.patch','purecap-jsc-more-interpreter-entries.patch','sasos-jsc-stack-snapshot.patch','sasos-wtf-register-snapshot.patch','sasos-jsc-root-candidates.patch','sasos-jsc-heap-root-lookup.patch')
+PATCHES = ('purecap-platform.patch','spiceos-platform.patch','purecap-execution-policy.patch',
+           'purecap-small-memory.patch','purecap-compact-pointer-tuple.patch','purecap-atomic-ref.patch','spiceos-wtf-platform-basics.patch','purecap-thread-safe-weak-ptr.patch','purecap-bit-vector-and-hash.patch','purecap-capability-hash.patch','purecap-capability-print.patch','purecap-jsc-api-value-conversion.patch','purecap-jsc-api-frame-and-signal.patch','purecap-jsc-api-managed-backtrace.patch','purecap-jsc-debugger-frame.patch','purecap-jsc-debugger-call-frame.patch','purecap-jsc-layout-assumptions.patch','purecap-jsc-precise-cacheline.patch','spiceos-timing-safe-compare.patch','spiceos-wtf-libc-and-tls.patch','spiceos-wtf-file-snapshots.patch','spiceos-wtf-int128-print.patch','purecap-wtf-meta-allocator.patch','spiceos-wtf-entropy.patch','spiceos-wtf-page-size.patch','spiceos-wtf-stack-bounds.patch','purecap-wtf-stack-trace.patch','purecap-wtf-zmij.patch','purecap-wtf-string-impl.patch','spiceos-wtf-icu-locale.patch','spiceos-wtf-os-allocator.patch','spiceos-wtf-cpu-time.patch','spiceos-wtf-filesystem.patch','spiceos-wtf-thread-attachment.patch','spiceos-wtf-thread-creation.patch','purecap-wtf-word-lock.patch','purecap-jsc-value-guard.patch','purecap-jsvalue-consumer-guard.patch','purecap-jsc-strong-block.patch','purecap-jsc-butterfly-layout.patch','purecap-jsc-argument-lists.patch','purecap-jsc-typed-argument-buffer.patch','purecap-jsc-markedvector-guard.patch','purecap-jsc-virtual-register.patch','purecap-jsc-frame-value-access.patch','purecap-jsc-frame-owner.patch','purecap-jsc-vm-frame-traversal.patch','purecap-jsc-varargs-destination.patch','purecap-jsc-value-profile.patch','purecap-jsc-scribble.patch','purecap-jsc-rope-fibers.patch','purecap-jsc-stack-diagnostics.patch','purecap-jsc-layout-budgets.patch','purecap-jsc-property-condition.patch','purecap-jsc-stack-alignment.patch','purecap-jsc-write-barriers.patch','purecap-jsc-encoded-call-interfaces.patch','purecap-jsc-proto-entry.patch','purecap-register-guard.patch','purecap-register-inlines-guard.patch','purecap-callframe-guard.patch','purecap-jsc-bytecode-call-operands.patch','purecap-jsc-ordered-hash.patch','purecap-jsc-slowpath-frame-metadata.patch','purecap-jsc-slowpath-zombie-equality.patch','purecap-jsc-value-diagnostics.patch','purecap-stack-visitor.patch','purecap-cloop-guard.patch','purecap-jsc-codeblock-entry.patch','purecap-cloop-typed-entry.patch','purecap-cloop-conventional-guard.patch','purecap-jsc-interpreter-entry.patch','purecap-jsc-native-callee-consumers.patch','purecap-jsc-varargs-reservation.patch','purecap-jsc-managed-stack-diagnostics.patch','purecap-jsc-managed-exception-search.patch','purecap-jsc-more-interpreter-entries.patch','spiceos-jsc-stack-snapshot.patch','spiceos-wtf-register-snapshot.patch','spiceos-jsc-root-candidates.patch','spiceos-jsc-heap-root-lookup.patch')
 SOURCES = ('Source/WTF/wtf/PlatformCPU.h','Source/WTF/wtf/PlatformOS.h',
            'Source/WTF/wtf/PlatformEnable.h','Source/WTF/wtf/UnalignedAccess.h','Source/WTF/wtf/Atomics.h','Source/WTF/wtf/CompactPointerTuple.h',
            'Source/WTF/wtf/ThreadingPrimitives.h','Source/WTF/wtf/Threading.h','Source/WTF/wtf/PlatformRegisters.h','Source/WTF/wtf/Hasher.h',
@@ -52,17 +52,17 @@ def stage_bmalloc(source, staged_source):
 
     replacements = {
         'CMakeLists.txt': ('WEBKIT_FRAMEWORK_DECLARE(bmalloc)',
-            'if (CMAKE_SYSTEM_NAME STREQUAL "SASOS")\n'
-            '    set(bmalloc_SOURCES bmalloc/SasosBmalloc.cpp)\n'
+            'if (CMAKE_SYSTEM_NAME STREQUAL "SPICEOS")\n'
+            '    set(bmalloc_SOURCES bmalloc/SpiceOSBmalloc.cpp)\n'
             '    set(bmalloc_C_SOURCES "")\n'
             '    remove_definitions(-DPAS_BMALLOC=1)\n'
             'endif ()\n\nWEBKIT_FRAMEWORK_DECLARE(bmalloc)'),
         'bmalloc/BPlatform.h': ('#if __SIZEOF_POINTER__ == 8\n#define BCPU_ADDRESS64 1',
-            '#if defined(__SASOS__) && defined(__CHERI_PURE_CAPABILITY__) && __CHERI_ADDRESS_BITS__ == 64\n'
+            '#if defined(__SPICEOS__) && defined(__CHERI_PURE_CAPABILITY__) && __CHERI_ADDRESS_BITS__ == 64\n'
             '#define BCPU_ADDRESS64 1\n#elif __SIZEOF_POINTER__ == 8\n#define BCPU_ADDRESS64 1'),
         'bmalloc/Algorithm.h': ('    static_assert(sizeof(T) == sizeof(uintptr_t), "sizeof(T) must be equal to sizeof(uintptr_t).");\n'
                                 '    return static_cast<T>(static_cast<uintptr_t>(value) & mask);',
-            '#if defined(__SASOS__) && defined(__CHERI_PURE_CAPABILITY__)\n'
+            '#if defined(__SPICEOS__) && defined(__CHERI_PURE_CAPABILITY__)\n'
             '    static_assert(std::is_integral_v<T>);\n'
             '    return static_cast<T>(static_cast<uint64_t>(value) & static_cast<uint64_t>(mask));\n'
             '#else\n'
@@ -84,12 +84,12 @@ def stage_bmalloc(source, staged_source):
             if updated.count(rounding) != 1:
                 raise RuntimeError('Pinned bmalloc rounding implementation changed')
             updated = updated.replace(rounding,
-                '#if defined(__SASOS__) && defined(__CHERI_PURE_CAPABILITY__)\n'
+                '#if defined(__SPICEOS__) && defined(__CHERI_PURE_CAPABILITY__)\n'
                 '    static_assert(std::is_integral_v<T>);\n'
                 '    return static_cast<T>((static_cast<uint64_t>(x) + (divisor - 1)) & ~(divisor - 1));\n'
                 '#else\n'+rounding+'\n#endif')
         (staged/name).write_text(updated)
-    adapter = ROOT/'apps/browser/webkit/port/SasosBmalloc.cpp'
+    adapter = ROOT/'apps/browser/webkit/port/SpiceOSBmalloc.cpp'
     shutil.copyfile(adapter, headers/adapter.name)
     return [adapter, *(staged/name for name in replacements)]
 
@@ -196,7 +196,7 @@ def main():
         legacy = candidate/'webkit-cmake'
         vfs_files = newest_snapshot(legacy)
         if not vfs_files:
-            raise SystemExit('no configured WebKit build found; run configure_webkit_sasos.py first')
+            raise SystemExit('no configured WebKit build found; run configure_webkit_spiceos.py first')
         vfs_path = vfs_files[-1]
         generated_build = legacy/'build'
         generated_source = 'legacy-bootstrap'
@@ -265,17 +265,17 @@ def main():
         port_header=ROOT/'apps/browser/webkit/port'/name
         shutil.copyfile(port_header,overlay/'Source/JavaScriptCore/interpreter'/name)
         inputs[str(port_header)]=digest(port_header)
-    for name,sub in (('SasosWeakBlock.h','heap'),('SasosWeakBlock.cpp','heap')):
+    for name,sub in (('SpiceOSWeakBlock.h','heap'),('SpiceOSWeakBlock.cpp','heap')):
         port_header = ROOT/'apps/browser/webkit/port'/name
-        shutil.copyfile(port_header, overlay/'Source/JavaScriptCore'/sub/name.replace('Sasos',''))
+        shutil.copyfile(port_header, overlay/'Source/JavaScriptCore'/sub/name.replace('SpiceOS',''))
         inputs[str(port_header)] = digest(port_header)
-    for name in ('SasosAtomicRef.h', 'SasosThreadingPrimitivesInlines.h',
-                 'SasosWeakRefState.h', 'SasosThreadSafeWeakRefCounted.h', 'SasosMetaAllocatorCapabilities.h',
-                 'SasosStackBounds.h', 'SasosStackSnapshot.h', 'SasosRootCandidates.h', 'SasosHeapBlockLookup.h'):
+    for name in ('SpiceOSAtomicRef.h', 'SpiceOSThreadingPrimitivesInlines.h',
+                 'SpiceOSWeakRefState.h', 'SpiceOSThreadSafeWeakRefCounted.h', 'SpiceOSMetaAllocatorCapabilities.h',
+                 'SpiceOSStackBounds.h', 'SpiceOSStackSnapshot.h', 'SpiceOSRootCandidates.h', 'SpiceOSHeapBlockLookup.h'):
         port_header = ROOT/'apps/browser/webkit/port'/name
         shutil.copyfile(port_header, overlay/'Source/WTF/wtf'/name)
         inputs[str(port_header)] = digest(port_header)
-    command=[*foundation['command'],'-DNDEBUG','-D__SASOS__=1','-I',str(overlay/'Source/WTF'),'-I',str(source/'Source/WTF'),'-I',str(overlay/'Source/JavaScriptCore/runtime')]
+    command=[*foundation['command'],'-DNDEBUG','-D__SPICEOS__=1','-I',str(overlay/'Source/WTF'),'-I',str(source/'Source/WTF'),'-I',str(overlay/'Source/JavaScriptCore/runtime')]
     for item in stage_bmalloc(source, out):
         inputs[str(item)] = digest(item)
     allocator_command = [*command, '-DUSE_SYSTEM_MALLOC=1', '-I', out/'bmalloc']
@@ -350,14 +350,14 @@ def main():
         '-DJSC_PURECAP_CLOOP_OPERAND_EXPERIMENT=1',
         # The probe only extracts the frame-layout section; the emitter skips
         # the replayed table (and its symbolic values) under this macro.
-        '-DSASOS_LAYOUT_PROBE_ONLY=1',
+        '-DSPICEOS_LAYOUT_PROBE_ONLY=1',
         '-c', layout, '-o', out/'layout.o',
         '-ivfsoverlay', str(vfs_path),
         *extractor_include_dirs(generated_build.resolve())], out/'layout.log') if generated_build.is_dir() else codex_skip_layout()
     if not layout_check['passed']:
         raise SystemExit('purecap LLInt layout compile failed; inspect layout.log')
     sdk=Path(foundation['command'][0]).parent
-    subprocess.run([sdk/'llvm-objcopy','--dump-section',f'.sasos_frame_layout={out/"layout.bin"}',out/'layout.o'],check=True)
+    subprocess.run([sdk/'llvm-objcopy','--dump-section',f'.spiceos_frame_layout={out/"layout.bin"}',out/'layout.o'],check=True)
     sizes = {}
     for name_bytes, value in struct.iter_unpack('<40sQ', (out/'layout.bin').read_bytes()):
         name = name_bytes.split(b'\0', 1)[0].decode('ascii')
@@ -366,7 +366,7 @@ def main():
         sizes[name] = value
     (out/'frame-layout.json').write_text(json.dumps(sizes,indent=2)+'\n')
     generated=out/'PurecapFrameLayout.h'
-    generated.write_text('/* Compiler-derived layout for the managed purecap interpreter. */\n#pragma once\n'+''.join(f'#define SASOS_EXP_{name} {value}u\n' for name,value in sizes.items()))
+    generated.write_text('/* Compiler-derived layout for the managed purecap interpreter. */\n#pragma once\n'+''.join(f'#define SPICEOS_EXP_{name} {value}u\n' for name,value in sizes.items()))
     inputs[str(layout)]=digest(layout);inputs[str(generated)]=digest(generated)
     bytecode_headers = generate_bytecode_headers(source, out, inputs)
     frame_test=ROOT/'tools/test_webkit_frames.cpp'

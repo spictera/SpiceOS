@@ -10,6 +10,6 @@ static const unsigned char encoded[]={
     0xb8,0xcc,0x4b,0x8d,0x71,0x12,0xff,0xcb,0x28,0x00,0x56,0x55,
     0x02,
 };
-static const char line[]="SASOS newlib Brotli runtime: streaming, allocation and capability-safe copies.\n";
+static const char line[]="SPICEOS newlib Brotli runtime: streaming, allocation and capability-safe copies.\n";
 #define PLAIN_REPEATS 160u
 #define PLAIN_SIZE ((sizeof(line)-1)*PLAIN_REPEATS)

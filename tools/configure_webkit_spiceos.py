@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Attempt real JSCOnly CMake configuration/build with an isolated SASOS toolchain."""
+"""Attempt real JSCOnly CMake configuration/build with an isolated SPICEOS toolchain."""
 import argparse
 import hashlib
 import json
@@ -55,12 +55,12 @@ def stage_cmake_source(source, destination, overlay):
     if original.count(anchor) != 1:
         raise RuntimeError('Pinned WebKit OS detection changed')
     common.write_text(original.replace(anchor,
-        '    if (CMAKE_SYSTEM_NAME STREQUAL "SASOS")\n'
-        '        set(WTF_OS_SASOS 1)\n'
+        '    if (CMAKE_SYSTEM_NAME STREQUAL "SPICEOS")\n'
+        '        set(WTF_OS_SPICEOS 1)\n'
         '    elseif (UNIX)\n        if (APPLE)'))
-    platform = staged_source / 'cmake/Platform/SASOS.cmake'
+    platform = staged_source / 'cmake/Platform/SPICEOS.cmake'
     platform.parent.mkdir(exist_ok=True)
-    platform.write_text('# SASOS has no implied Unix services or dynamic loader.\n'
+    platform.write_text('# SPICEOS has no implied Unix services or dynamic loader.\n'
                         'include(Platform/Generic)\nset(CMAKE_DL_LIBS "")\n')
     options = staged_source / 'cmake/OptionsJSCOnly.cmake'
     pinned_options = subprocess.check_output(['git', '-C', str(source), 'show',
@@ -68,8 +68,8 @@ def stage_cmake_source(source, destination, overlay):
     if options.read_bytes() != pinned_options or not pinned_options.startswith(b'find_package(Threads REQUIRED)\n'):
         raise RuntimeError('OptionsJSCOnly.cmake differs from the expected pinned upstream')
     options.write_text(options.read_text().replace('find_package(Threads REQUIRED)\n',
-        'if (CMAKE_SYSTEM_NAME STREQUAL "SASOS")\n'
-        '    include(SasosThreads)\n'
+        'if (CMAKE_SYSTEM_NAME STREQUAL "SPICEOS")\n'
+        '    include(SpiceOSThreads)\n'
         'else ()\n'
         '    find_package(Threads REQUIRED)\n'
         'endif ()\n', 1))
@@ -88,14 +88,14 @@ def stage_cmake_source(source, destination, overlay):
     if export_functions.count(header_source) != 2:
         raise RuntimeError('Pinned WebKit header export macros changed')
     export_functions = export_functions.replace(header_source,
-        '        file(RELATIVE_PATH sasos_relative_source "${CMAKE_SOURCE_DIR}" "${src_file}")\n'
-        f'        set(sasos_overlay {cmake_string(overlay)})\n'
-        '        if (EXISTS "${sasos_overlay}/${sasos_relative_source}")\n'
-        '            set(src_file "${sasos_overlay}/${sasos_relative_source}")\n'
+        '        file(RELATIVE_PATH spiceos_relative_source "${CMAKE_SOURCE_DIR}" "${src_file}")\n'
+        f'        set(spiceos_overlay {cmake_string(overlay)})\n'
+        '        if (EXISTS "${spiceos_overlay}/${spiceos_relative_source}")\n'
+        '            set(src_file "${spiceos_overlay}/${spiceos_relative_source}")\n'
         '        endif ()\n' + header_source)
     macros.write_text(export_macros[:start] + export_functions + export_macros[stop:])
     adapter_dir = ROOT/'apps/browser/webkit/port/cmake'
-    adapter_files = [adapter_dir/name for name in ('SasosThreads.cmake', 'SasosThreadsProbe.cpp', 'SasosICUProbe.cpp')]
+    adapter_files = [adapter_dir/name for name in ('SpiceOSThreads.cmake', 'SpiceOSThreadsProbe.cpp', 'SpiceOSICUProbe.cpp')]
     for adapter in adapter_files:
         shutil.copyfile(adapter, staged_source/'cmake'/adapter.name)
     return [common, platform, options, macros, *adapter_files, *bmalloc_overlay]
@@ -144,7 +144,7 @@ def main():
     vfs=out/f'source-vfs-{overlay_digest[:16]}.json'
     vfs.write_text(json.dumps({'version':0,'case-sensitive':True,'use-external-names':False,'roots':mappings},indent=2)+'\n')
     cflags=[*FLAGS,'-fPIC','-nostdinc','-I',str(sysroot/'usr/include'),
-            '-isystem',str(resource/'include'),'-D__SASOS__=1','-ivfsoverlay',str(vfs)]
+            '-isystem',str(resource/'include'),'-D__SPICEOS__=1','-ivfsoverlay',str(vfs)]
     # Probe executables stay minimal. WebKit itself needs POSIX/XSI declarations
     # (locale_t, strnlen, ...) that the bare freestanding target hides.
     webkit_feature_flags = ['-D_GNU_SOURCE']
@@ -168,7 +168,7 @@ def main():
                '-idirafter',str(overlay/'Source/JavaScriptCore/interpreter'),
                '-I',str(overlay/'Source/JavaScriptCore/heap'),
                '-I',str(overlay/'Source/JavaScriptCore')]
-    cxxflags+=['-D__SASOS__=1','-ivfsoverlay',str(vfs),
+    cxxflags+=['-D__SPICEOS__=1','-ivfsoverlay',str(vfs),
                '-idirafter',str(overlay/'Source/WTF'),
                '-idirafter',str(overlay/'Source/JavaScriptCore/heap'),
                '-idirafter',str(overlay/'Source/JavaScriptCore/bytecode'),
@@ -187,7 +187,7 @@ def main():
                      '-I', str(overlay/'Source/WTF/wtf')]
     libc=candidate/'exec-allocator/libc-exec.a';libm=candidate/'build/libm.a';libcxx=candidate/'cxx/libcxx-exec.a'
     settings={
-        'CMAKE_SYSTEM_NAME':'SASOS','CMAKE_MODULE_PATH':staged/'Source/cmake','CMAKE_SYSTEM_PROCESSOR':'riscv64',
+        'CMAKE_SYSTEM_NAME':'SPICEOS','CMAKE_MODULE_PATH':staged/'Source/cmake','CMAKE_SYSTEM_PROCESSOR':'riscv64',
         'CMAKE_C_COMPILER':sdk/'clang','CMAKE_CXX_COMPILER':sdk/'clang++',
         'CMAKE_C_COMPILER_TARGET':'riscv64-unknown-elf','CMAKE_CXX_COMPILER_TARGET':'riscv64-unknown-elf',
         'CMAKE_AR':sdk/'llvm-ar','CMAKE_RANLIB':sdk/'llvm-ranlib','CMAKE_SYSROOT':sysroot,
@@ -206,8 +206,8 @@ def main():
         'CMAKE_C_STANDARD_LIBRARIES_INIT':shlex.join(map(str,(libc,libm))),
         'CMAKE_CXX_STANDARD_LIBRARIES_INIT':shlex.join(map(str,(libcxx,libc,libm))),
     }
-    toolchain=out/'sasos-toolchain.cmake'
-    toolchain.write_text('# Generated SASOS link-check toolchain; no pthread/ICU availability is preseeded.\n'+
+    toolchain=out/'spiceos-toolchain.cmake'
+    toolchain.write_text('# Generated SPICEOS link-check toolchain; no pthread/ICU availability is preseeded.\n'+
                          ''.join(f'set({key} {cmake_string(value)})\n' for key,value in settings.items()))
     env=os.environ.copy()
     # Ruby reads its backend directly; Clang's VFS overlay does not affect it.
@@ -220,12 +220,12 @@ def main():
     env['PKG_CONFIG_LIBDIR']=str(sysroot/'usr/lib/pkgconfig')+':'+str(sysroot/'usr/share/pkgconfig')
     common=['cmake','--fresh','-G','Ninja',f'-DCMAKE_TOOLCHAIN_FILE={toolchain}','-DCMAKE_BUILD_TYPE=Release']
     projects={
-        'bootstrap':'project(SasosLinkCheck LANGUAGES C CXX)\nadd_executable(c c.c)\nadd_executable(cxx cxx.cpp)\n',
-        'threads':'project(SasosThreads LANGUAGES C CXX)\nfind_package(Threads REQUIRED)\n',
-        'sasos_threads':'project(SasosExecThreads LANGUAGES CXX)\ninclude(SasosThreads)\n'
+        'bootstrap':'project(SpiceOSLinkCheck LANGUAGES C CXX)\nadd_executable(c c.c)\nadd_executable(cxx cxx.cpp)\n',
+        'threads':'project(SpiceOSThreads LANGUAGES C CXX)\nfind_package(Threads REQUIRED)\n',
+        'spiceos_threads':'project(SpiceOSExecThreads LANGUAGES CXX)\ninclude(SpiceOSThreads)\n'
                        'add_executable(threads_consumer threads.cpp)\n'
                        'target_link_libraries(threads_consumer PRIVATE Threads::Threads)\n',
-        'icu':'project(SasosICU LANGUAGES C CXX)\nfind_package(ICU 70.1 REQUIRED COMPONENTS data i18n uc)\n'
+        'icu':'project(SpiceOSICU LANGUAGES C CXX)\nfind_package(ICU 70.1 REQUIRED COMPONENTS data i18n uc)\n'
               'add_executable(icu_consumer icu.cpp)\n'
               'target_link_libraries(icu_consumer PRIVATE ICU::i18n ICU::uc ICU::data)\n',
     }
@@ -236,13 +236,13 @@ def main():
         if name=='bootstrap':
             (directory/'c.c').write_text('#include <stdlib.h>\nint main(void){void*p=malloc(17);free(p);return 0;}\n')
             (directory/'cxx.cpp').write_text('#include <memory>\nint main(){auto p=std::make_unique<int>(17);return *p==17?0:1;}\n')
-        elif name=='sasos_threads':
-            shutil.copyfile(staged/'Source/cmake/SasosThreadsProbe.cpp', directory/'threads.cpp')
+        elif name=='spiceos_threads':
+            shutil.copyfile(staged/'Source/cmake/SpiceOSThreadsProbe.cpp', directory/'threads.cpp')
         elif name=='icu':
-            shutil.copyfile(staged/'Source/cmake/SasosICUProbe.cpp', directory/'icu.cpp')
+            shutil.copyfile(staged/'Source/cmake/SpiceOSICUProbe.cpp', directory/'icu.cpp')
         build=out/f'probe-{name}-build'
         check=run([*common,'-S',directory,'-B',build],out/f'{name}-configure.log',env=env)
-        if name in ('bootstrap','sasos_threads','icu') and check['passed']:
+        if name in ('bootstrap','spiceos_threads','icu') and check['passed']:
             check['build']=run(['cmake','--build',build,'--parallel',str(args.jobs)],out/f'{name}-build.log',env=env)
         checks[name]=check
     build=out/'build'
@@ -263,7 +263,7 @@ def main():
     commands = json.loads(commands_path.read_text()) if commands_path.exists() else []
     required_flags = ('-DJSC_PURECAP_VALUE_EXPERIMENT=1', '-DJSC_PURECAP_FRAME_EXPERIMENT=1',
                       '-DJSC_PURECAP_CLOOP_OPERAND_EXPERIMENT=1',
-                      '-DJSC_PURECAP_CLOOP_DISPATCH_EXPERIMENT=1', '-D__SASOS__=1')
+                      '-DJSC_PURECAP_CLOOP_DISPATCH_EXPERIMENT=1', '-D__SPICEOS__=1')
     missing = [flag for flag in required_flags
                if not any(flag in shlex.split(entry['command']) for entry in commands)]
     checks['compile_flags'] = {'passed': bool(commands) and not missing, 'commands': len(commands),
@@ -289,7 +289,7 @@ def main():
         # Fold the symbolic OFFLINE_ASM_*/sizeof/constValue tokens into literal
         # values now: the replay emitter appended to LLIntOffsetsExtractor.cpp
         # must compile without JSC headers, and asm.rb only greps .rodata bytes.
-        (build/'.sasos-fold-flags.json').write_text(__import__('json').dumps(
+        (build/'.spiceos-fold-flags.json').write_text(__import__('json').dumps(
             [str(x) for x in cxxflags] + ['-I', str(candidate/'webkit-runtime')]))
         fold = run([sys.executable, ROOT/'tools/fold_replay.py', entries_header, build,
                     candidate/'webkit-runtime'], out/'fold-replay.log', env=env)
@@ -304,12 +304,12 @@ def main():
         checks['wtf_build']=run(['cmake','--build',build,'--target','WTF','--parallel',str(args.jobs)],out/'wtf-build.log',env=env)
         checks['wtf_build']['attempted']=True
     bootstrap_ok=checks['bootstrap']['passed'] and checks['bootstrap'].get('build',{}).get('passed',False)
-    threads_ok=checks['sasos_threads']['passed'] and checks['sasos_threads'].get('build',{}).get('passed',False)
+    threads_ok=checks['spiceos_threads']['passed'] and checks['spiceos_threads'].get('build',{}).get('passed',False)
     icu_ok=checks['icu']['passed'] and checks['icu'].get('build',{}).get('passed',False)
     passed=bootstrap_ok and threads_ok and icu_ok and checks['webkit_configure']['passed'] and checks['wtf_build'].get('passed',False)
     if args.build_jsc:
         checks['javascriptcore_build'] = {
-            'attempted': False, 'reason': 'SASOS configuration or dependency build failed',
+            'attempted': False, 'reason': 'SPICEOS configuration or dependency build failed',
         }
         passed = (passed and checks.get('compile_flags', {}).get('passed', False)
                   and checks.get('offset_prerequisites', {}).get('passed', False)
@@ -334,10 +334,10 @@ def main():
     report={'passed':passed,'revision':revision,'checks':checks,'toolchain':str(toolchain),'inputs':inputs,
             'bootstrap_is_link_only':True,'host_tools':{t:shutil.which(t) for t in ('cmake','ninja','ruby','perl','python3')},
             'target_dependency_search':'sysroot only; host programs allowed; executable link checks, no cached successes',
-            'selected_jsc_only_platform':'Upstream non-Windows JSCOnly selects POSIX memory/threading sources; SASOS adaptation remains.',
+            'selected_jsc_only_platform':'Upstream non-Windows JSCOnly selects POSIX memory/threading sources; SPICEOS adaptation remains.',
             'ruby_override':str(args.ruby) if args.ruby else None,
             'ready_for_javascriptcore':checks.get('javascriptcore_build', {}).get('passed', False),
-            'scope':'SASOS JSCOnly cross-build. No application link or runtime checks.'}
+            'scope':'SPICEOS JSCOnly cross-build. No application link or runtime checks.'}
     (out/'report.json').write_text(json.dumps(report,indent=2)+'\n')
     # build_webkit_runtime.py must not restage the overlay from a snapshot this
     # run only just wrote; the marker is unambiguous even though the driver's

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage ICU's pinned public headers and static data for the SASOS sysroot."""
+"""Stage ICU's pinned public headers and static data for the SPICEOS sysroot."""
 import argparse
 import hashlib
 import json

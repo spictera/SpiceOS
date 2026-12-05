@@ -162,7 +162,7 @@ static void FileNumber(char out[24],uint64_t n)
 	out[len] = 0;
 }
 
-static int FileChosenDestination(const SasosFSMove_t *roots,size_t count,const char *name)
+static int FileChosenDestination(const SpiceFSMove_t *roots,size_t count,const char *name)
 {
 	for(size_t i = 0;i < count;i++)
 		if(!strcmp(roots[i].destination,name))
@@ -177,7 +177,7 @@ static int FileMoveGroup(const FileJob *job,FileResult *reply)
 
 	size_t count = job->bytes / 72;
 
-	if(!count||count > SIZE_MAX / 3 / sizeof(SasosFSMove_t)) return DOS_EINVAL;
+	if(!count||count > SIZE_MAX / 3 / sizeof(SpiceFSMove_t)) return DOS_EINVAL;
 
 	const WB_IconPosition *items = job->payload;
 	int trash = !strcmp(job->destination,"/Trash");
@@ -189,11 +189,11 @@ static int FileMoveGroup(const FileJob *job,FileResult *reply)
 		if(result && result != DOS_EEXIST) return result;
 	}
 
-	SasosFSMove_t *moves = AllocVec(count * 3 * sizeof(*moves),MEMF_CLEAR);
+	SpiceFSMove_t *moves = AllocVec(count * 3 * sizeof(*moves),MEMF_CLEAR);
 
 	if(!moves)return DOS_ENOSPC;
 
-	SasosFSMove_t *roots = (SasosFSMove_t *)reply->data;
+	SpiceFSMove_t *roots = (SpiceFSMove_t *)reply->data;
 	size_t used = 0;
 	int result = DOS_OK;
 	for(size_t i = 0;i < count;i++)
@@ -241,7 +241,7 @@ static int FileMoveGroup(const FileJob *job,FileResult *reply)
 		moves[used++] = roots[i];
 		for(unsigned side = 0;side < 2;side++)
 		{
-			SasosFSMove_t metadata = {0};
+			SpiceFSMove_t metadata = {0};
 			const char *extension = side ? ".icon" : ".info";
 			size_t a = strlen(roots[i].source),b = strlen(roots[i].destination);
 
@@ -275,9 +275,9 @@ static void FileOperation(const FileJob *job)
 {
 	size_t count = job->bytes / 72;
 
-	if(count > SIZE_MAX / sizeof(SasosFSMove_t))return;
+	if(count > SIZE_MAX / sizeof(SpiceFSMove_t))return;
 
-	FileResult *r = FileAllocate(job,FILE_OPERATION_DONE,job->operation == FILE_OP_MOVE ? count * sizeof(SasosFSMove_t) : 0);
+	FileResult *r = FileAllocate(job,FILE_OPERATION_DONE,job->operation == FILE_OP_MOVE ? count * sizeof(SpiceFSMove_t) : 0);
 
 	if(!r)return;
 

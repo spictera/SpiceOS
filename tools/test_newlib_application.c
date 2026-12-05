@@ -1,6 +1,6 @@
 /* Built as a separate resident image and exercised through program.library. */
 #define _GNU_SOURCE
-#include <sasos/exec_startup.h>
+#include <spiceos/exec_startup.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -14,7 +14,7 @@ static FILE *report;
 static void Construct(void) __attribute__((constructor));
 static void Destruct(void) __attribute__((destructor));
 static void Construct(void){constructed=1;}
-#ifdef SASOS_NEWLIB_CXX_TEST
+#ifdef SPICEOS_NEWLIB_CXX_TEST
 static unsigned cxx_finalized;
 void NewlibCxxStaticDone(unsigned id)
 {
@@ -23,7 +23,7 @@ void NewlibCxxStaticDone(unsigned id)
 }
 #endif
 static void Destruct(void){
-#ifdef SASOS_NEWLIB_CXX_TEST
+#ifdef SPICEOS_NEWLIB_CXX_TEST
     if(cxx_finalized!=2)fputs("newlib check failed: C++ finalizer count\n",stderr);
     else puts("newlib C++ global and local static destructors passed");
 #endif
@@ -31,16 +31,16 @@ static void Destruct(void){
 }
 static void AtExit(void){fputs("atexit\n",report);finished=1;}
 #define CHECK(c) do {if(!(c)){fprintf(stderr,"newlib check failed: application %s\n",#c);return 90;}}while(0)
-#ifdef SASOS_NEWLIB_BROTLI_TEST
+#ifdef SPICEOS_NEWLIB_BROTLI_TEST
 extern int NewlibBrotliSelfTest(void);
 #endif
-#ifdef SASOS_NEWLIB_CXX_TEST
+#ifdef SPICEOS_NEWLIB_CXX_TEST
 extern int NewlibCxxSelfTest(void);
 #endif
-#ifdef SASOS_NEWLIB_THREADS_TEST
+#ifdef SPICEOS_NEWLIB_THREADS_TEST
 extern int NewlibThreadsSelfTest(void);
 #endif
-#ifdef SASOS_NEWLIB_WTF_TEST
+#ifdef SPICEOS_NEWLIB_WTF_TEST
 extern int NewlibWtfSelfTest(void);
 #endif
 static int Main(int argc,char **argv)
@@ -121,16 +121,16 @@ static int Main(int argc,char **argv)
     int64_t dispatched = (a.tv_sec-b.tv_sec)*INT64_C(1000000000)+a.tv_nsec-b.tv_nsec;
     CHECK(dispatched>=0&&dispatched<sleep.tv_nsec);
     puts("newlib current task CPU clock advances while scheduled and excludes sleep");
-#ifdef SASOS_NEWLIB_BROTLI_TEST
+#ifdef SPICEOS_NEWLIB_BROTLI_TEST
     CHECK(NewlibBrotliSelfTest());
 #endif
-#ifdef SASOS_NEWLIB_CXX_TEST
+#ifdef SPICEOS_NEWLIB_CXX_TEST
     CHECK(NewlibCxxSelfTest());
 #endif
-#ifdef SASOS_NEWLIB_WTF_TEST
+#ifdef SPICEOS_NEWLIB_WTF_TEST
     CHECK(NewlibWtfSelfTest());
 #endif
-#ifdef SASOS_NEWLIB_THREADS_TEST
+#ifdef SPICEOS_NEWLIB_THREADS_TEST
     CHECK(NewlibThreadsSelfTest());
 #endif
     report=fopen("/runtime-report.txt","w");CHECK(report);
@@ -141,4 +141,4 @@ static int Main(int argc,char **argv)
     if(!strcmp(argv[0],"Return"))return 23;
     exit(23);
 }
-int app_main(int argc,char **argv){return SasosNewlibRunMain(argc,argv,Main);}
+int app_main(int argc,char **argv){return SpiceOSNewlibRunMain(argc,argv,Main);}

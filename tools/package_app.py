@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a standalone native SASOS application package."""
+"""Build a standalone native SPICEOS application package."""
 import argparse
 from pathlib import Path
 

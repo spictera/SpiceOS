@@ -42,7 +42,7 @@ static_assert(sizeof(Entry) == 48 && offsetof(Entry, value) == 40);
 #define LAYOUT(name, expression) { #name, expression }
 #define VALUE_KIND(name, kind) LAYOUT(name, static_cast<uint64_t>(EncodedJSValue::Kind::kind))
 
-__attribute__((used, section(".sasos_frame_layout")))
+__attribute__((used, section(".spiceos_frame_layout")))
 static inline const Entry entries[] = {
     LAYOUT(REGISTER_BYTES, sizeof(Register)),
     LAYOUT(REGISTER_ALIGNMENT, alignof(Register)),
@@ -84,10 +84,10 @@ static inline const Entry entries[] = {
 // profile removes, so replay the folded literals instead. The header is only
 // present in a configured build; the layout probe supplies folded values
 // through a sibling copy without compiling this array.
-#if __has_include("PurecapOffsetTableEntries.h") && !defined(SASOS_LAYOUT_PROBE_ONLY)
+#if __has_include("PurecapOffsetTableEntries.h") && !defined(SPICEOS_LAYOUT_PROBE_ONLY)
 // --gc-sections discards unreferenced data even with __attribute__((used));
 // SHF_GNU_RETAIN (the retain attribute) is what lld honors.
-static const int64_t sasosOffsetTable[] __attribute__((used, retain, section(".sasos_offsets_table"))) = {
+static const int64_t spiceosOffsetTable[] __attribute__((used, retain, section(".spiceos_offsets_table"))) = {
 #include "PurecapOffsetTableEntries.h"
 };
 #endif

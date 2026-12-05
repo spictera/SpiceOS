@@ -1,6 +1,6 @@
 import subprocess, shlex
 from pathlib import Path
-build = Path('/home/daleto/apricote/sasos/kernel/build/runtime/newlib-purecap/webkit-cmake/build')
+build = Path((str(Path(__file__).resolve().parents[2]) + '/build/runtime/newlib-purecap/webkit-cmake/build'))
 target = 'Source/JavaScriptCore/CMakeFiles/LLIntOffsetsExtractor.dir/llint/LLIntOffsetsExtractor.cpp.obj'
 r = subprocess.run(['ninja', '-t', 'commands', target], cwd=build, capture_output=True, text=True)
 lines = [l for l in r.stdout.split('\n') if 'clang++' in l]

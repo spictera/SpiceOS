@@ -12,8 +12,8 @@
 +// The offset entries use the same aliases as the extractor class below; it is
 +// declared first so the replay can call into the shared private computation.
 +class LLIntOffsetsExtractor;
-+__attribute__((used)) static const int64_t* const sasosOffsetTableRef = []() {
-+    static const int64_t sasosOffsetTable[] = {
++__attribute__((used)) static const int64_t* const spiceosOffsetTableRef = []() {
++    static const int64_t spiceosOffsetTable[] = {
 +        0x2e43fd66, 0x4379bfba, // OFFSET_HEADER_MAGIC
 +        0x5c577ac7, 0x0ff5e755, // OFFSET_MAGIC (header entry)
 +        0, // configuration index
@@ -21,7 +21,7 @@
 +#include "PurecapOffsetTableEntries.h"
 +#endif
 +    };
-+    return sasosOffsetTable;
++    return spiceosOffsetTable;
 +}();
  
  } // namespace JSC
@@ -38,8 +38,8 @@
 +// The offset entries use the same aliases as the extractor class below; it is
 +// declared first so the replay can call into the shared private computation.
 +class LLIntOffsetsExtractor;
-+__attribute__((used)) static const int64_t* const sasosOffsetTableRef = []() {
-+    static const int64_t sasosOffsetTable[] = {
++__attribute__((used)) static const int64_t* const spiceosOffsetTableRef = []() {
++    static const int64_t spiceosOffsetTable[] = {
 +        0x2e43fd66, 0x4379bfba, // OFFSET_HEADER_MAGIC
 +        0x5c577ac7, 0x0ff5e755, // OFFSET_MAGIC (header entry)
 +        0, // configuration index
@@ -47,6 +47,6 @@
 +#include "PurecapOffsetTableEntries.h"
 +#endif
 +    };
-+    return sasosOffsetTable;
++    return spiceosOffsetTable;
 +}();
  } // namespace JSC

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build SASOS packages and manage them on offline SASOSFS disk images."""
+"""Build SPICEOS packages and manage them on offline SpiceFS disk images."""
 
 import argparse
 import hashlib
@@ -16,7 +16,14 @@ from install_workbench import (
 )
 
 PREFIX = "install/SYS:/"
-REGISTRY = ".saspkg.json"
+REGISTRY = ".spice.json"
+LEGACY_REGISTRY = ".saspkg.json"
+
+
+def registry_name(existing):
+    if REGISTRY in existing and LEGACY_REGISTRY in existing:
+        raise ValueError("both current and legacy package registries exist")
+    return LEGACY_REGISTRY if LEGACY_REGISTRY in existing else REGISTRY
 DEFAULTS = {"owner": OWNER_ID, "group": GROUP_ID, "permissions": GROUP_PERMISSIONS}
 
 
@@ -32,7 +39,7 @@ def checked_path(path):
     if (not path or len(path) > MAX_PATH or
             any(not 32 <= ord(char) <= 126 or char in ":\\" for char in path) or
             any(part in ("", ".", "..") for part in path.split("/")) or
-            path.split("/")[0].lower() == REGISTRY):
+            path.split("/")[0].lower() in (REGISTRY, LEGACY_REGISTRY)):
         raise ValueError(f"invalid SYS: destination {path!r}")
     return path
 
@@ -143,11 +150,12 @@ def read_payload(image, entry):
 
 
 def load_registry(image, existing):
-    if REGISTRY not in existing:
+    name = registry_name(existing)
+    if name not in existing:
         return {"format": 1, "packages": {}, "directories": []}
-    entry = existing[REGISTRY]
+    entry = existing[name]
     if entry["flags"] & FLAG_DIRECTORY:
-        raise ValueError(f"SYS:{REGISTRY} is occupied by a directory")
+        raise ValueError(f"SYS:{name} is occupied by a directory")
     registry = json.loads(bytes(read_payload(image, entry)))
     if (registry["format"] != 1 or not isinstance(registry["packages"], dict)
             or not isinstance(registry["directories"], list)):
@@ -194,6 +202,7 @@ class Progress:
 
 
 def install(disk, state, existing, registry, archive):
+    name = registry_name(existing)
     with ZipFile(archive) as package:
         manifest, items, metadata = load_package(package, len(state[0]))
         package_id = manifest["id"]
@@ -226,13 +235,14 @@ def install(disk, state, existing, registry, archive):
         "version": manifest["version"], "files": files, "directories": directories,
     }
     registry["directories"] = sorted(set(registry["directories"]))
-    writes.append((REGISTRY, json_bytes(registry)))
-    metadata[REGISTRY] = {"permissions": 1}
+    writes.append((name, json_bytes(registry)))
+    metadata[name] = {"permissions": 1}
     Progress(len(writes) + 1).commit(disk, state, writes, metadata=metadata)
     print(f"Installed {package_id} {manifest['version']}")
 
 
 def uninstall(disk, state, existing, registry, package_id):
+    name = registry_name(existing)
     receipts = registry["packages"]
     if package_id not in receipts:
         raise ValueError(f"{package_id} is not installed")
@@ -257,11 +267,11 @@ def uninstall(disk, state, existing, registry, package_id):
         remaining.remove(path)
         removed.add(path)
     registry["directories"] = sorted(retained)
-    writes = [(REGISTRY, json_bytes(registry))] if receipts or retained else []
+    writes = [(name, json_bytes(registry))] if receipts or retained else []
     if not writes:
-        removed.add(REGISTRY)
+        removed.add(name)
     Progress(len(removed) + len(writes) + 1).commit(
-        disk, state, writes, remove=removed, metadata={REGISTRY: {"permissions": 1}},
+        disk, state, writes, remove=removed, metadata={name: {"permissions": 1}},
     )
     print(f"Uninstalled {package_id}")
 
@@ -286,7 +296,7 @@ def main():
             return
         with image_lock(args.disk):
             if not args.disk.is_file() or args.disk.is_symlink():
-                raise ValueError("provide a regular SASOSFS disk image")
+                raise ValueError("provide a regular SpiceFS disk image")
             state = load_directory(args.disk)
             existing = {entry["name"]: entry for entry in state[4] if entry["flags"] & FLAG_USED}
             registry = load_registry(state[0], existing)
@@ -298,7 +308,7 @@ def main():
                 for package_id, record in sorted(registry["packages"].items()):
                     print(f"{package_id}\t{record['version']}")
     except (OSError, ValueError, BadZipFile, KeyError, TypeError, AttributeError, RuntimeError) as error:
-        parser.exit(1, f"saspkg: {error}\n")
+        parser.exit(1, f"spice: {error}\n")
 
 
 if __name__ == "__main__":

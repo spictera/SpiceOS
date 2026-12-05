@@ -35,6 +35,6 @@ SECTIONS
 	}
 }
 
-/* SASOSFS file and loader slot limits must fail at link time. */
-ASSERT(__workbench_file_end - __workbench_image_start <= 8388608, "Workbench exceeds SASOSFS 8 MiB file limit")
+/* SpiceFS file and loader slot limits must fail at link time. */
+ASSERT(__workbench_file_end - __workbench_image_start <= 8388608, "Workbench exceeds SpiceFS 8 MiB file limit")
 ASSERT(__workbench_bss_end - __workbench_image_start <= 8388608, "Workbench exceeds 8 MiB loader slot")

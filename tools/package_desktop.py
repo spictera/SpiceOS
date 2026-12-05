@@ -25,7 +25,7 @@ def main():
     ]
     if args.native:
         items.append(("Boot/kernel.elf", (ROOT / "kernel.elf").read_bytes()))
-    manifest = {"format": 1, "id": "sasos-desktop", "version": args.version}
+    manifest = {"format": 1, "id": "spiceos-desktop", "version": args.version}
     if args.native:
         manifest["entries"] = {
             "SYS:Boot": {"permissions": 1},

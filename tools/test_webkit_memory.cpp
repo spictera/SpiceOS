@@ -3,24 +3,24 @@
 #include <wtf/PageBlock.h>
 #include <wtf/PlatformRegisters.h>
 #include <wtf/UnalignedAccess.h>
-#include <wtf/SasosAtomicRef.h>
-#include <wtf/SasosMetaAllocatorCapabilities.h>
-#include <wtf/SasosWeakRefState.h>
-#include <wtf/SasosStackBounds.h>
-#include <wtf/SasosStackSnapshot.h>
-#include <wtf/SasosRootCandidates.h>
-#include <wtf/SasosHeapBlockLookup.h>
+#include <wtf/SpiceOSAtomicRef.h>
+#include <wtf/SpiceOSMetaAllocatorCapabilities.h>
+#include <wtf/SpiceOSWeakRefState.h>
+#include <wtf/SpiceOSStackBounds.h>
+#include <wtf/SpiceOSStackSnapshot.h>
+#include <wtf/SpiceOSRootCandidates.h>
+#include <wtf/SpiceOSHeapBlockLookup.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstdint>
 #include <cstring>
 #include <cerrno>
-#include <sasos/exec_entropy.h>
+#include <spiceos/exec_entropy.h>
 #if !CPU(CHERI_PURECAP) || !CPU(CAPABILITY128) || !CPU(ADDRESS64) || !CPU(REGISTER64)
 #error Incorrect purecap CPU classification
 #endif
-#if !OS(SASOS) || OS(UNIX) || USE(PTHREADS) || ENABLE(JIT) || ENABLE(DFG_JIT) || ENABLE(FTL_JIT) || ENABLE(YARR_JIT) || ENABLE(WEBASSEMBLY) || !ENABLE(C_LOOP)
-#error Unsafe SASOS purecap execution configuration
+#if !OS(SPICEOS) || OS(UNIX) || USE(PTHREADS) || ENABLE(JIT) || ENABLE(DFG_JIT) || ENABLE(FTL_JIT) || ENABLE(YARR_JIT) || ENABLE(WEBASSEMBLY) || !ENABLE(C_LOOP)
+#error Unsafe SPICEOS purecap execution configuration
 #endif
 static_assert(sizeof(void*)==16&&alignof(void*)==16&&sizeof(size_t)==8);
 static_assert(roundDownToMultipleOf(8, size_t { 15 }) == 8);
@@ -32,35 +32,35 @@ static bool Same(const void *a,const void *b){return __builtin_cheri_equal_exact
 
 static int TestStackSnapshot(void* data, void* readOnly)
 {
-    using WTF::sasosCopyStackSnapshot;
-    using WTF::sasosStackSnapshotRange;
+    using WTF::spiceosCopyStackSnapshot;
+    using WTF::spiceosStackSnapshotRange;
     void* local = __builtin_cheri_perms_and(readOnly, ~__CHERI_CAP_PERMISSION_GLOBAL__);
     alignas(16) void* simulatedStack[4] = { nullptr, data, local, reinterpret_cast<void*>(Marker) };
     auto* lower = reinterpret_cast<unsigned char*>(__builtin_cheri_bounds_set_exact(simulatedStack, sizeof(simulatedStack)));
     auto* origin = lower + sizeof(simulatedStack);
     void* begin = nullptr;
     size_t bytes = 0;
-    CHECK(sasosStackSnapshotRange(lower, origin, lower + sizeof(void*) + 3, begin, bytes));
+    CHECK(spiceosStackSnapshotRange(lower, origin, lower + sizeof(void*) + 3, begin, bytes));
     CHECK(Same(begin, lower + sizeof(void*)) && bytes == 3 * sizeof(void*));
     auto* snapshot = static_cast<void**>(std::malloc(bytes));
-    CHECK(snapshot && sasosCopyStackSnapshot(snapshot, begin, bytes));
+    CHECK(snapshot && spiceosCopyStackSnapshot(snapshot, begin, bytes));
     CHECK(Same(snapshot[0], data) && Same(snapshot[1], local) && Same(snapshot[2], reinterpret_cast<void*>(Marker)));
-    CHECK(!sasosCopyStackSnapshot(snapshot, static_cast<unsigned char*>(begin) + 1, bytes));
-    CHECK(!sasosCopyStackSnapshot(snapshot, begin, bytes - 1));
-    CHECK(!sasosCopyStackSnapshot(snapshot, __builtin_cheri_bounds_set_exact(begin, sizeof(void*)), bytes));
-    CHECK(!sasosCopyStackSnapshot(__builtin_cheri_perms_and(snapshot, ~__CHERI_CAP_PERMISSION_PERMIT_STORE_CAPABILITY__), begin, bytes));
-    CHECK(!sasosStackSnapshotRange(lower, origin, nullptr, begin, bytes));
+    CHECK(!spiceosCopyStackSnapshot(snapshot, static_cast<unsigned char*>(begin) + 1, bytes));
+    CHECK(!spiceosCopyStackSnapshot(snapshot, begin, bytes - 1));
+    CHECK(!spiceosCopyStackSnapshot(snapshot, __builtin_cheri_bounds_set_exact(begin, sizeof(void*)), bytes));
+    CHECK(!spiceosCopyStackSnapshot(__builtin_cheri_perms_and(snapshot, ~__CHERI_CAP_PERMISSION_PERMIT_STORE_CAPABILITY__), begin, bytes));
+    CHECK(!spiceosStackSnapshotRange(lower, origin, nullptr, begin, bytes));
     CHECK(Same(begin, lower + sizeof(void*)) && bytes == 3 * sizeof(void*));
-    CHECK(sasosStackSnapshotRange(lower, origin, origin, begin, bytes));
-    CHECK(Same(begin, origin) && !bytes && sasosCopyStackSnapshot(nullptr, begin, bytes));
-    CHECK(sasosCopyStackSnapshot(lower, lower + sizeof(void*), 3 * sizeof(void*)));
+    CHECK(spiceosStackSnapshotRange(lower, origin, origin, begin, bytes));
+    CHECK(Same(begin, origin) && !bytes && spiceosCopyStackSnapshot(nullptr, begin, bytes));
+    CHECK(spiceosCopyStackSnapshot(lower, lower + sizeof(void*), 3 * sizeof(void*)));
     CHECK(Same(simulatedStack[0], data) && Same(simulatedStack[1], local));
     std::free(snapshot);
     static_assert(sizeof(PlatformRegisters) == 28 * sizeof(void*));
     static_assert(alignof(PlatformRegisters) == alignof(void*));
     PlatformRegisters registers { lower, { data, local } };
     PlatformRegisters copied { };
-    CHECK(sasosCopyStackSnapshot(&copied, &registers, sizeof(registers)));
+    CHECK(spiceosCopyStackSnapshot(&copied, &registers, sizeof(registers)));
     CHECK(Same(copied.stackPointer, lower) && Same(copied.general[0], data) && Same(copied.general[1], local));
     CHECK(!copied.general[26]);
     std::puts("newlib JSC stack snapshot preserves capability slots");
@@ -76,16 +76,16 @@ static int TestNativeRootCandidates(void* data, void* readOnly)
     void* found[5] { };
     size_t count = 0;
     auto visit = [&](void* candidate) { found[count++] = candidate; };
-    CHECK(WTF::sasosVisitRootCandidates(slots, slots + 5, visit));
+    CHECK(WTF::spiceosVisitRootCandidates(slots, slots + 5, visit));
     CHECK(count == 3 && Same(found[0], data) && Same(found[1], noLoad) && Same(found[2], local));
 
     auto* narrow = __builtin_cheri_bounds_set_exact(slots, sizeof(void*));
-    CHECK(!WTF::sasosVisitRootCandidates(narrow, slots + 5, visit));
+    CHECK(!WTF::spiceosVisitRootCandidates(narrow, slots + 5, visit));
     auto* noLoadCaps = __builtin_cheri_perms_and(slots, ~__CHERI_CAP_PERMISSION_PERMIT_LOAD_CAPABILITY__);
-    CHECK(!WTF::sasosVisitRootCandidates(noLoadCaps, slots + 5, visit));
-    CHECK(!WTF::sasosVisitRootCandidates(reinterpret_cast<unsigned char*>(slots) + 1, slots + 5, visit));
-    CHECK(!WTF::sasosVisitRootCandidates(slots + 5, slots, visit));
-    CHECK(WTF::sasosVisitRootCandidates(nullptr, nullptr, visit));
+    CHECK(!WTF::spiceosVisitRootCandidates(noLoadCaps, slots + 5, visit));
+    CHECK(!WTF::spiceosVisitRootCandidates(reinterpret_cast<unsigned char*>(slots) + 1, slots + 5, visit));
+    CHECK(!WTF::spiceosVisitRootCandidates(slots + 5, slots, visit));
+    CHECK(WTF::spiceosVisitRootCandidates(nullptr, nullptr, visit));
     CHECK(count == 3);
     std::puts("newlib JSC native root candidates preserve capability metadata");
     return 1;
@@ -122,14 +122,14 @@ static int TestHeapBlockLookup()
     auto* cell = __builtin_cheri_bounds_set_exact(&registered->payload[48], 16);
     auto* restricted = __builtin_cheri_perms_and(cell, ~__CHERI_CAP_PERMISSION_PERMIT_LOAD__);
     size_t address = __builtin_cheri_address_get(restricted);
-    auto* block = WTF::sasosFindHeapBlock<TestHeapBlock>(registry, address);
+    auto* block = WTF::spiceosFindHeapBlock<TestHeapBlock>(registry, address);
     CHECK(Same(block, registered));
-    auto* resolved = WTF::sasosAddressInHeapBlock(block, address);
+    auto* resolved = WTF::spiceosAddressInHeapBlock(block, address);
     CHECK(Same(resolved, __builtin_cheri_address_set(registered, address)));
     CHECK(!Same(resolved, restricted));
-    CHECK(!WTF::sasosAddressInHeapBlock(block, __builtin_cheri_address_get(&blocks[2])));
-    CHECK(!WTF::sasosAddressInHeapBlock(reinterpret_cast<TestHeapBlock*>(cell), address));
-    CHECK(!WTF::sasosFindHeapBlock<TestHeapBlock>(registry, __builtin_cheri_address_get(&blocks[2])));
+    CHECK(!WTF::spiceosAddressInHeapBlock(block, __builtin_cheri_address_get(&blocks[2])));
+    CHECK(!WTF::spiceosAddressInHeapBlock(reinterpret_cast<TestHeapBlock*>(cell), address));
+    CHECK(!WTF::spiceosFindHeapBlock<TestHeapBlock>(registry, __builtin_cheri_address_get(&blocks[2])));
     std::puts("newlib JSC heap lookup preserves registered block authority");
     return 1;
 }
@@ -180,7 +180,7 @@ static int CheckStackBounds(size_t expectedSize)
 {
     void* origin;
     void* bound;
-    CHECK(WTF::sasosCurrentStackBounds(origin, bound));
+    CHECK(WTF::spiceosCurrentStackBounds(origin, bound));
     CHECK(__builtin_cheri_length_get(bound) == expectedSize);
     CHECK(__builtin_cheri_address_get(origin) - __builtin_cheri_address_get(bound) == expectedSize);
     CHECK(Same(bound, __builtin_cheri_address_set(origin, __builtin_cheri_address_get(bound))));
@@ -241,7 +241,7 @@ static int TestMetaAllocatorCapabilities(unsigned char* allocation, void* narrow
 
 static void* AddAtomic(void* argument)
 {
-    WTF::SasosAtomicRef ref(*static_cast<uint64_t*>(argument));
+    WTF::SpiceOSAtomicRef ref(*static_cast<uint64_t*>(argument));
     for (unsigned i = 0; i < 1000; ++i)
         ref.fetch_add(1, std::memory_order_relaxed);
     return argument;
@@ -254,7 +254,7 @@ static int TestAtomicReferences(void* bounded, void* restricted)
     CHECK(!pthread_create(&thread, nullptr, AddAtomic, &counter));
     CHECK(Same(AddAtomic(&counter), &counter));
     CHECK(!pthread_join(thread, nullptr));
-    WTF::SasosAtomicRef number(counter);
+    WTF::SpiceOSAtomicRef number(counter);
     CHECK(number.load(std::memory_order_acquire)==2000);
     number.store(7, std::memory_order_release);
     CHECK(number.fetch_and(6, std::memory_order_acq_rel)==7);
@@ -266,7 +266,7 @@ static int TestAtomicReferences(void* bounded, void* restricted)
     CHECK(number.exchange(0, std::memory_order_seq_cst)==9);
 
     void* slot = nullptr;
-    WTF::SasosAtomicRef pointer(slot);
+    WTF::SpiceOSAtomicRef pointer(slot);
     pointer.store(bounded, std::memory_order_release);
     CHECK(Same(pointer.load(std::memory_order_acquire), bounded));
     void* expectedPointer = restricted;
@@ -280,7 +280,7 @@ static int TestAtomicReferences(void* bounded, void* restricted)
 }
 
 struct WeakStateProbe {
-    WTF::SasosWeakRefState<uint32_t> state;
+    WTF::SpiceOSWeakRefState<uint32_t> state;
     std::atomic<unsigned> ready { 0 };
     std::atomic<bool> publish { false };
 };
@@ -308,7 +308,7 @@ static void* AddAndPublishWeakRef(void* argument)
 
 static int TestWeakRefState()
 {
-    WTF::SasosWeakRefState<uint32_t> strongOnly;
+    WTF::SpiceOSWeakRefState<uint32_t> strongOnly;
     CHECK(!strongOnly.ref() && strongOnly.snapshot().strongCount == 2);
     CHECK(!strongOnly.deref().destroysObject && strongOnly.snapshot().strongCount == 1);
     CHECK(strongOnly.deref().destroysObject);

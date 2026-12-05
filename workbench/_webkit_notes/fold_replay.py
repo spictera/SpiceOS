@@ -29,10 +29,10 @@ def main(entries_path: Path, cflags):
 
     # one translation unit defining the needed names as extern variables, so a
     # native compiler folds each expression with the real JSC headers.
-    decls = '\n'.join(f'extern "C" long long sasosReplay{i};' for i in range(len(tokens)))
-    defs = '\n'.join(f'extern "C" long long sasosReplay{i} = (long long)({tok});'
+    decls = '\n'.join(f'extern "C" long long spiceosReplay{i};' for i in range(len(tokens)))
+    defs = '\n'.join(f'extern "C" long long spiceosReplay{i} = (long long)({tok});'
                      for i, tok in enumerate(tokens))
-    cpp = entries_path.parent / 'sasos_replay_eval.cpp'
+    cpp = entries_path.parent / 'spiceos_replay_eval.cpp'
     cpp.write_text('#include "PurecapOffsetTableEntries.h"\n' + decls + '\n' + defs + '\n')
 
     # temporarily strip the symbolic entries so the eval TU sees only literals
@@ -53,8 +53,8 @@ def main(entries_path: Path, cflags):
 
     # Not an executable path: use constexpr folding via -emit-llvm and read
     # global initializers instead. Simpler: compile to object with -O2 and read
-    # .data values for each sasosReplay symbol.
-    obj = entries_path.parent / 'sasos_replay_eval.o'
+    # .data values for each spiceosReplay symbol.
+    obj = entries_path.parent / 'spiceos_replay_eval.o'
     r = subprocess.run(['/home/daleto/cheri/output/sdk/bin/clang++',
                         '-std=c++20', '-O2', '-c', '-o', obj] + list(cflags)
                        + ['-DSTATICALLY_LINKED_EXECUTABLE', cpp], capture_output=True, text=True)
@@ -67,7 +67,7 @@ def main(entries_path: Path, cflags):
     addrs = {}
     for line in nm.splitlines():
         parts = line.split()
-        if len(parts) == 3 and parts[2].startswith('sasosReplay'):
+        if len(parts) == 3 and parts[2].startswith('spiceosReplay'):
             addrs[parts[2]] = int(parts[0], 16)
 
     rd = subprocess.run(['/home/daleto/cheri/output/sdk/bin/llvm-objdump', '-s', '-j', '.data', obj],
@@ -85,7 +85,7 @@ def main(entries_path: Path, cflags):
 
     values = {}
     for i, tok in enumerate(tokens):
-        sym = f'sasosReplay{i}'
+        sym = f'spiceosReplay{i}'
         if sym not in addrs:
             print(f'missing symbol {sym}')
             return 1

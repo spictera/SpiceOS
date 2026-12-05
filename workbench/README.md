@@ -2,7 +2,7 @@
 
 The active desktop uses native [LVGL](https://github.com/lvgl/lvgl) 9.2.2
 objects for layout, drawing, input, widgets and the mouse cursor. It runs as a
-separate CHERI RISC-V purecap module loaded from SASOSFS.
+separate CHERI RISC-V purecap module loaded from SpiceFS.
 
 ```sh
 make -j8 kernel.elf workbench.bin
@@ -57,7 +57,7 @@ XRGB8888 drawing buffers into it. It combines flush damage and presents at the
 last flush. The cursor is an LVGL object, so framebuffer writes cannot overwrite
 kernel cursor save-under state. No floating-point enablement is needed.
 
-The linker enforces the 1 MiB SASOSFS file limit and 2 MiB module slot.
+The linker enforces the 1 MiB SpiceFS file limit and 2 MiB module slot.
 The current configuration uses a 60 KiB partial drawing buffer and a 512 KiB
 allocation pool. Artwork uses 256-color indexed images; the bundled 12-pixel font
 contains ASCII and the UI symbols at 2bpp. Generated assets are checked in;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install the SVG .info files and their PNG images onto a SASOSFS disk."""
+"""Install the SVG .info files and their PNG images onto a SpiceFS disk."""
 
 import sys
 from pathlib import Path

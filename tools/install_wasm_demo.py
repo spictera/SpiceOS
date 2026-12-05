@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install Signal Vault and prepare a WASI asset directory in a SASOSFS image."""
+"""Install Signal Vault and prepare a WASI asset directory in a SpiceFS image."""
 from pathlib import Path
 import sys
 

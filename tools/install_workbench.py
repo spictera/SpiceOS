@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install the Workbench program into a SASOSFS v2/v3 disk image."""
+"""Install the Workbench program into a SpiceFS v2/v3 disk image."""
 
 from contextlib import contextmanager
 import fcntl
@@ -9,6 +9,7 @@ import struct
 import sys
 import tempfile
 
+DISK_MAGIC = b"SASOSFS\0"  # Stable on-disk signature for SpiceFS.
 SECTOR = 512
 DIRECTORY_SECTORS = 12
 DIRECTORY_BYTES = DIRECTORY_SECTORS * SECTOR
@@ -37,7 +38,7 @@ def checksum(blob, offset):
 
 def pack_superblock(sector_count):
     blob = bytearray(SECTOR)
-    blob[0:8] = b"SASOSFS\0"
+    blob[0:8] = DISK_MAGIC
     struct.pack_into("<IIQQQQQ", blob, 8, 3, SECTOR, sector_count,
                      DIRECTORY0, DIRECTORY1, DIRECTORY_SECTORS, DATA_START)
     struct.pack_into("<I", blob, 56, checksum(blob, 56))
@@ -142,7 +143,7 @@ def find_sector(entries, sector_count, ignored, metadata_only, catalogs=()):
             candidate = jump
             continue
         return candidate
-    raise SystemExit("SASOSFS image has no free sector for installation")
+    raise SystemExit("SpiceFS image has no free sector for installation")
 
 
 def find_extent(entries, sector_count, ignored, sectors, metadata_lba, catalogs=()):
@@ -155,7 +156,7 @@ def find_extent(entries, sector_count, ignored, sectors, metadata_lba, catalogs=
             candidate = jump
             continue
         return candidate
-    raise SystemExit("SASOSFS image has no free extent for installation")
+    raise SystemExit("SpiceFS image has no free extent for installation")
 
 
 def metadata_sector(name, owner=OWNER_ID, group=GROUP_ID,
@@ -167,7 +168,7 @@ def metadata_sector(name, owner=OWNER_ID, group=GROUP_ID,
     struct.pack_into("<QQQ", meta, 0, object_id, group, owner)
     raw = name.encode("ascii")
     meta[24:24 + len(raw)] = raw
-    # SasosFSMetadata_t with SASOS_FS_MAX_PATH=255: name occupies 24..280,
+    # SpiceFSMetadata_t with SPICE_FS_MAX_PATH=255: name occupies 24..280,
     # then four count/reserved bytes, so group_permissions sits at 284.
     meta[284] = permissions
     blob[16:16 + METADATA_BYTES] = meta
@@ -186,12 +187,12 @@ def load_directory(image_path):
         image.extend(b"\0" * (SECTOR - (len(image) % SECTOR)))
     sector_count = len(image) // SECTOR
     superblock = image[0:SECTOR]
-    valid_super = (superblock[0:8] == b"SASOSFS\0" and
+    valid_super = (superblock[0:8] == DISK_MAGIC and
                    struct.unpack_from("<IIQ",superblock,8) in ((2,SECTOR,sector_count),(3,SECTOR,sector_count)) and
                    struct.unpack_from("<I", superblock, 56)[0] == checksum(superblock, 56))
     if not valid_super:
         if any(superblock):
-            raise SystemExit("sector 0 is neither blank nor a SASOSFS v2/v3 superblock")
+            raise SystemExit("sector 0 is neither blank nor a SpiceFS v2/v3 superblock")
         image[0:SECTOR] = pack_superblock(sector_count)
         image[DIRECTORY0 * SECTOR:(DIRECTORY0 * SECTOR) + DIRECTORY_BYTES] = empty_directory(1)
         image[DIRECTORY1 * SECTOR:(DIRECTORY1 * SECTOR) + DIRECTORY_BYTES] = empty_directory(2)
@@ -201,7 +202,7 @@ def load_directory(image_path):
     a,b,n,data_start=layout
     dynamic=version==3 and n and a>=1 and b>=1 and a+n<=sector_count and b+n<=sector_count and (a+n<=b or b+n<=a) and 13<=data_start<sector_count
     if not dynamic and not legacy and layout!=(DIRECTORY0,DIRECTORY1,DIRECTORY_SECTORS,DATA_START):
-        raise SystemExit("unsupported SASOSFS directory layout")
+        raise SystemExit("unsupported SpiceFS directory layout")
     first_lba,second_lba,sectors,_=layout
     directory_bytes=sectors*SECTOR
     first = bytearray(image[first_lba*SECTOR:first_lba*SECTOR+directory_bytes])
@@ -209,7 +210,7 @@ def load_directory(image_path):
     first_ok = struct.unpack_from("<I",first,16)[0]==version and directory_valid(first, sector_count, layout)
     second_ok = struct.unpack_from("<I",second,16)[0]==version and directory_valid(second, sector_count, layout)
     if not first_ok and not second_ok:
-        raise SystemExit("SASOSFS directories are not valid")
+        raise SystemExit("SpiceFS directories are not valid")
     if second_ok and (not first_ok or struct.unpack_from("<Q", second, 8)[0] >=
                       struct.unpack_from("<Q", first, 8)[0]):
         active = second
@@ -233,7 +234,7 @@ def load_directory(image_path):
             count=(entry["size"]+SECTOR-1)//SECTOR
             needed=count+(METADATA_SECTORS if metadata else 0)
             if cursor+needed>sector_count:
-                raise SystemExit("not enough space to expand SASOSFS directory")
+                raise SystemExit("not enough space to expand SpiceFS directory")
             if metadata:
                 image[cursor*SECTOR:(cursor+METADATA_SECTORS)*SECTOR]=old[metadata*SECTOR:(metadata+METADATA_SECTORS)*SECTOR]
                 metadata=cursor;cursor+=METADATA_SECTORS
@@ -390,16 +391,16 @@ def update_entries(image_path, state, items, *, remove=(), metadata=None, progre
     image[inactive_lba * SECTOR:(inactive_lba * SECTOR) + len(active)] = active
     layout = struct.unpack_from("<QQQQ", image, 24)
     if not directory_valid(active, sector_count, layout=layout):
-        raise SystemExit("updated SASOSFS directory is invalid")
+        raise SystemExit("updated SpiceFS directory is invalid")
     target=Path(image_path)
     if target.exists():
         original=target.read_bytes()
-        if original[:8]==b"SASOSFS\0" and struct.unpack_from('<I',original,8)[0]==2 and struct.unpack_from('<I',image,8)[0]==3:
+        if original[:8]==DISK_MAGIC and struct.unpack_from('<I',original,8)[0]==2 and struct.unpack_from('<I',image,8)[0]==3:
             backup=target.with_name(target.name+".before-v3-upgrade")
             if not backup.exists():
                 with backup.open("xb") as stream:
                     stream.write(original);stream.flush();os.fsync(stream.fileno())
-        if len(original)>=SECTOR and original[:8]==b"SASOSFS\0" and struct.unpack_from("<Q",original,40)[0]==6:
+        if len(original)>=SECTOR and original[:8]==DISK_MAGIC and struct.unpack_from("<Q",original,40)[0]==6:
             backup=target.with_name(target.name+".before-directory-upgrade")
             if not backup.exists():
                 with backup.open("xb") as stream:

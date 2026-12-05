@@ -28,7 +28,7 @@ def main():
     parser.add_argument('--skip-workbench-build',action='store_true',help='Use an already built Workbench image')
     parser.add_argument('--reorder-devices',action='store_true',help='Change MMIO slot order to check hardware-ID binding')
     parser.add_argument('--qemu',default='/home/daleto/cheri/output/sdk/bin/qemu-system-riscv64cheri')
-    parser.add_argument('--disk',type=Path,default=ROOT/'qemu-sasosfs-v2.img')
+    parser.add_argument('--disk',type=Path,default=ROOT/'qemu-spicefs-v2.img')
     args=parser.parse_args()
     stop=threading.Event()
     sockets=[]

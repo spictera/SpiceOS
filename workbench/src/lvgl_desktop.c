@@ -1,6 +1,6 @@
 /* Native retained LVGL desktop. No retained Aura scene graph. */
 #include "lvgl_backend.h"
-#include "sasos_ui.h"
+#include "spice_ui.h"
 #include "src/core/lv_obj_event_private.h" /* LVGL 9.2 advanced icon hit-test payload. */
 #include "keymap_preferences.h"
 #include "file_associations.h"
@@ -377,8 +377,8 @@ static void WindowStyle(DesktopWindow *w)
 
 	if(w == &prefs || w == &mime_editor)
 	{
-		sasos_style_title(w->title);
-		sasos_style_bevel(w->content,false);
+		spiceos_style_title(w->title);
+		spiceos_style_bevel(w->content,false);
 	}
 	RedrawTitle(w);
 }
@@ -1401,7 +1401,7 @@ static int JoinPath(char *out, size_t size, const char *name)
 	return n >= 0 && (size_t)n < size;
 }
 
-static void OpenEntry(const SasosFSFileInfo_t *entry)
+static void OpenEntry(const SpiceFSFileInfo_t *entry)
 {
 	char target[64];
 	if (!JoinPath(target, sizeof(target), entry->name))
@@ -1498,7 +1498,7 @@ static const lv_image_dsc_t *default_file_icons[] = {
 	&native_trash_image
 };
 
-static const lv_image_dsc_t *FileIcon(const SasosFSFileInfo_t *entry)
+static const lv_image_dsc_t *FileIcon(const SpiceFSFileInfo_t *entry)
 {
 	if(entry->is_directory)return !strcmp(path,"/") && !strcmp(entry->name,"Trash") ? default_file_icons[11] : default_file_icons[1];
 
@@ -1986,7 +1986,7 @@ static lv_obj_t *PreferenceGroupIn(lv_obj_t *parent,const char *title)
 	lv_obj_t *group = Box(parent, lv_pct(100), LV_SIZE_CONTENT, 0xebeff4);
 	lv_obj_set_flex_flow(group, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_style_border_width(group, 1, 0);
-	sasos_style_bevel(group,false);
+	spiceos_style_bevel(group,false);
 	lv_obj_set_style_pad_all(group, 8, 0);
 	lv_obj_set_style_pad_row(group, 6, 0);
 
@@ -2044,7 +2044,7 @@ static void OpenMIMEEditor(lv_event_t *event)
 	int exists = mime_editor.frame != NULL;
 	int width = ScreenWidth() - 32;
 	int height = ScreenHeight() - 64;
-	Window(&mime_editor,"SASOS - MIME Editor",16,40,width > 440 ? 440 : width,height > 318 ? 318 : height);
+	Window(&mime_editor,"SpiceOS - MIME Editor",16,40,width > 440 ? 440 : width,height > 318 ? 318 : height);
 	if(!exists)
 	{
 		lv_obj_add_event_cb(mime_editor.frame, Geometry, LV_EVENT_SIZE_CHANGED, &mime_editor);
@@ -2065,7 +2065,7 @@ static void OpenMIMEEditor(lv_event_t *event)
 		else if(!strncasecmp(entry->mime,"image/",6))icon = &native_picture_image;
 	}
 	lv_obj_t *preview = Box(mime_editor.content,lv_pct(100),40,0xffffff);
-	sasos_style_bevel(preview,true);
+	spiceos_style_bevel(preview,true);
 	lv_obj_t *image = lv_image_create(preview);
 	lv_image_set_src(image,icon);
 	lv_obj_center(image);
@@ -2245,7 +2245,7 @@ static void MIMEPanel(void)
 	lv_obj_add_flag(association_list,LV_OBJ_FLAG_SCROLLABLE);
 	lv_obj_set_scroll_dir(association_list,LV_DIR_VER);
 	lv_obj_set_style_border_width(association_list,1,0);
-	sasos_style_bevel(association_list,true);
+	spiceos_style_bevel(association_list,true);
 
 	lv_obj_t *row = PreferenceRow(database,NULL);
 	association_filter = lv_textarea_create(row);
@@ -2334,7 +2334,7 @@ static void BluetoothPanel(void)
 		lv_obj_set_flex_flow(lists[i],LV_FLEX_FLOW_COLUMN);
 		lv_obj_set_style_pad_all(lists[i],8,0);
 		lv_obj_set_style_pad_row(lists[i],8,0);
-		sasos_style_bevel(lists[i],true);
+		spiceos_style_bevel(lists[i],true);
 	}
 	Label(paired,"Paired Devices");
 	Label(paired,"Unavailable");
@@ -2503,7 +2503,7 @@ static void SystemPreferences(void)
 	Label(group,"Clock and network time settings are unavailable.");
 	lv_obj_add_flag(group,LV_OBJ_FLAG_HIDDEN);
 	group = PreferenceGroupIn(content,"Storage");
-	Label(group,"System volume: SASOSFS");
+	Label(group,"System volume: SpiceFS");
 	Button(group,"Open System volume",155,OpenSystem,NULL);
 	lv_obj_add_flag(group,LV_OBJ_FLAG_HIDDEN);
 	group = PreferenceGroupIn(content,"Users");
@@ -2649,7 +2649,7 @@ static void OpenPrefs(lv_event_t *e)
 	(void)e;
 	HideMenu();
 	int exists = prefs.frame != NULL;
-	Window(&prefs, "SASOS - Settings", 80, 72, 490, 328);
+	Window(&prefs, "SpiceOS - Settings", 80, 72, 490, 328);
 	if(exists)
 	{
 		if(lv_obj_has_state(preference_rows[5], LV_STATE_CHECKED))
@@ -2664,7 +2664,7 @@ static void OpenPrefs(lv_event_t *e)
 	lv_obj_add_event_cb(prefs.frame, Geometry, LV_EVENT_SIZE_CHANGED, &prefs);
 	lv_obj_set_flex_flow(prefs.content, LV_FLEX_FLOW_ROW);
 	lv_obj_t *sidebar = Box(prefs.content, 122, lv_pct(100), 0xc4c4c4);
-	sasos_style_bevel(sidebar,true);
+	spiceos_style_bevel(sidebar,true);
 	lv_obj_set_flex_flow(sidebar, LV_FLEX_FLOW_COLUMN);
 	lv_obj_add_flag(sidebar, LV_OBJ_FLAG_SCROLLABLE);
 	lv_obj_set_style_pad_all(sidebar, 6, 0);

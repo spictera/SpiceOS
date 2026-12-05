@@ -1,7 +1,7 @@
 #define _GNU_SOURCE
-#include <sasos/exec_time.h>
-#include <sasos/exec_pthread.h>
-#include <sasos/exec_context.h>
+#include <spiceos/exec_time.h>
+#include <spiceos/exec_pthread.h>
+#include <spiceos/exec_context.h>
 #include <exec/execbase.h>
 #include <exec/wait_word.h>
 #include <proto/exec.h>

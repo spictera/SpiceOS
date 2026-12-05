@@ -41,12 +41,12 @@ typedef struct FileResult {
 	int status;
 	int32_t x,y;unsigned positioned;
 	void *entry;
-	SasosFSFileInfo_t info;
+	SpiceFSFileInfo_t info;
 	uint8_t data[] __attribute__((aligned(16)));
 } FileResult;
 
 typedef struct DirectoryItem {
-	SasosFSFileInfo_t info;
+	SpiceFSFileInfo_t info;
 	lv_image_dsc_t image;
 	FileResult *icon;
 	unsigned icon_priority;
@@ -205,7 +205,7 @@ static void FileEnumerate(const FileJob *job)
 
 	if(dir)
 	{
-		SasosFSFileInfo_t info;
+		SpiceFSFileInfo_t info;
 		while(FileCurrent(job) && (status = dos->ReadDir(dir,&info)) == 1)
 		{
 			FilePumpOperation();

@@ -24,7 +24,7 @@ LOCK_OBJECTS = ['__lock___'+name for name in ('sfp_recursive_mutex','atexit_recu
 REQUIRED += LOCK_HOOKS + LOCK_OBJECTS + ['_open_r','_close_r','_read_r','_write_r',
     '_lseek_r','_fcntl_r','fcntl','_fstat_r','_isatty_r','_unlink_r','_gettimeofday_r',
     'open','close','read','write','lseek','fstat','isatty','unlink','gettimeofday','getentropy','_getentropy_r',
-    'clock_gettime','clock_getres','clock','exit','_Exit','_exit','SasosNewlibRunMain','__extenddftf2','__trunctfdf2','pthread_create','pthread_join','pthread_exit','pthread_self','pthread_equal',
+    'clock_gettime','clock_getres','clock','exit','_Exit','_exit','SpiceOSNewlibRunMain','__extenddftf2','__trunctfdf2','pthread_create','pthread_join','pthread_exit','pthread_self','pthread_equal',
     'pthread_attr_init','pthread_attr_destroy','pthread_attr_getstacksize','pthread_attr_setstacksize']
 
 REQUIRED += ['pthread_'+name for name in (
@@ -55,7 +55,7 @@ def main():
     checks, inputs, objects = {}, {}, []
     for name in ('exec_alloc', 'exec_alloc_backend', 'exec_context', 'exec_locks', 'exec_locks_backend','exec_io','exec_time','exec_entropy','exec_startup','exec_console','exec_pthread','exec_pthread_sync','exec_pthread_keys'):
         source = ROOT / f'libc/newlib/{name}.c'
-        obj = output / f'sasos_{name}.o'
+        obj = output / f'spiceos_{name}.o'
         inputs[str(source)] = hashlib.sha256(source.read_bytes()).hexdigest()
         checks[name] = run([*command, '-c', source, '-o', obj], output / f'{name}.log')
         if not checks[name]['passed']:
@@ -80,7 +80,7 @@ def main():
     for name in ('exec/execbase.h','exec/types.h','exec/wait_word.h','exec/task_join.h','proto/exec.h','devices/virtio.entropy/entropy.h'):
         header=ROOT/name
         inputs[str(header)]=hashlib.sha256(header.read_bytes()).hexdigest()
-    public = include / 'sasos'
+    public = include / 'spiceos'
     public.mkdir(exist_ok=True)
     for name in ('exec_context','exec_time','exec_entropy','exec_startup','exec_pthread'):
         shutil.copyfile(ROOT / f'libc/newlib/{name}.h', public / f'{name}.h')

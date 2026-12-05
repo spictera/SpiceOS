@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check lossless, atomic expansion of a full legacy SASOSFS v2 directory."""
+"""Check lossless, atomic expansion of a full legacy SpiceFS v2 directory."""
 from pathlib import Path
 import struct,tempfile
 import install_workbench as fs
@@ -32,7 +32,7 @@ def legacy_image():
     image[512:7*512]=directory;image[7*512:13*512]=directory
     return image,expected
 
-with tempfile.TemporaryDirectory(prefix='sasos-capacity-') as tmp:
+with tempfile.TemporaryDirectory(prefix='spiceos-capacity-') as tmp:
     target=Path(tmp)/'disk.img';original,expected=legacy_image();target.write_bytes(original)
     fs.install_entries(target,[('new-file',b'new contents')])
     assert target.with_name('disk.img.before-directory-upgrade').read_bytes()==original

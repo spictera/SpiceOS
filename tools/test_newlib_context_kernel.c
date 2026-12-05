@@ -80,14 +80,14 @@ int NewlibContextWorker(unsigned seed)
 {
     CHECK(seed>=1&&seed<=2);unsigned index=seed-1;
     Worker *worker=&workers[index];
-    CHECK(SasosNewlibTaskInit());
+    CHECK(SpiceOSNewlibTaskInit());
     struct _reent *first=__getreent();
     CHECK(!errno&&_REENT_RAND_NEXT(first)==1);
     errno=4001+index;first->__cleanup=ContextCleanup;
     first->_cvtbuf=malloc(96);CHECK(first->_cvtbuf);first->_cvtlen=96;
-    CHECK(SasosNewlibTaskFini());
+    CHECK(SpiceOSNewlibTaskFini());
     CHECK(__atomic_load_n(&worker->cleanups,__ATOMIC_ACQUIRE)==1);
-    CHECK(!SasosNewlibTaskFini());
+    CHECK(!SpiceOSNewlibTaskFini());
     /* malloc triggers lazy creation of a fresh, initialized context. */
     void *initial=malloc(32);CHECK(initial);free(initial);
     CHECK(!errno&&_REENT_RAND_NEXT(__getreent())==1);

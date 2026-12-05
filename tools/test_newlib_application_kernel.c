@@ -3,7 +3,7 @@
 #include "libraries/program_library.h"
 #include "libraries/dos_library.h"
 #include "services/service.h"
-#include "sasos_fs.h"
+#include "filesystem/spice_fs.h"
 #include "kernel_services.h"
 #include <string.h>
 extern void uart_puts(const char *);
@@ -11,7 +11,7 @@ extern void uart_puts(const char *);
 static void Run(void)
 {
     uint64_t start,now;__asm__ volatile("rdtime %0":"=r"(start));
-    while(!FindService(SASOS_FS_SERVICE_NAME)){
+    while(!FindService(SPICE_FS_SERVICE_NAME)){
         __asm__ volatile("rdtime %0":"=r"(now));CHECK(now-start<500000000);
     }
     ProgramLibrary_t *program=OpenLibrary(PROGRAM_LIBRARY_NAME,1);CHECK(program);

@@ -11,14 +11,14 @@
 static _Thread_local char identity;
 static atomic_uint live;
 static unsigned fail_allocate;
-void *SasosNewlibLockTask(void){return &identity;}
-void *SasosNewlibLockAllocate(size_t n){void *p=fail_allocate?NULL:malloc(n);if(p)atomic_fetch_add(&live,1);return p;}
-void SasosNewlibLockFree(void *p){atomic_fetch_sub(&live,1);free(p);}
-_Noreturn void SasosNewlibLockFailure(void){abort();}
+void *SpiceOSNewlibLockTask(void){return &identity;}
+void *SpiceOSNewlibLockAllocate(size_t n){void *p=fail_allocate?NULL:malloc(n);if(p)atomic_fetch_add(&live,1);return p;}
+void SpiceOSNewlibLockFree(void *p){atomic_fetch_sub(&live,1);free(p);}
+_Noreturn void SpiceOSNewlibLockFailure(void){abort();}
 static pthread_mutex_t wait_gate=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wait_cond=PTHREAD_COND_INITIALIZER;
 static atomic_uint sleeps;
-void SasosNewlibLockWait(volatile uint32_t *word,uint32_t expected)
+void SpiceOSNewlibLockWait(volatile uint32_t *word,uint32_t expected)
 {
     assert(!pthread_mutex_lock(&wait_gate));
     while(__atomic_load_n(word,__ATOMIC_ACQUIRE)==expected) {
@@ -27,7 +27,7 @@ void SasosNewlibLockWait(volatile uint32_t *word,uint32_t expected)
     }
     assert(!pthread_mutex_unlock(&wait_gate));
 }
-void SasosNewlibLockWake(volatile uint32_t *word)
+void SpiceOSNewlibLockWake(volatile uint32_t *word)
 {
     (void)word;
     assert(!pthread_mutex_lock(&wait_gate));

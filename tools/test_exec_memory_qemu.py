@@ -17,7 +17,7 @@ def main():
     parser.add_argument('--accel',default='tcg,thread=single')
     parser.add_argument('--timeout', type=float, default=90, help='Overall host timeout in seconds (default: 90)')
     parser.add_argument('--kernel', type=Path, default=ROOT / 'kernel-memory-test.elf')
-    parser.add_argument('--disk', type=Path, default=ROOT / 'qemu-sasosfs-v2.img')
+    parser.add_argument('--disk', type=Path, default=ROOT / 'qemu-spicefs-v2.img')
     parser.add_argument('--output', type=Path, help='New directory in which to keep evidence')
     parser.add_argument('--require-marker', action='append', default=[],
                         help='Additional serial success marker required')

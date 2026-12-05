@@ -8,7 +8,7 @@ typedef struct {
 
 typedef struct {
 	ShellBinding assigns[SHELL_TABLE_LIMIT], aliases[SHELL_TABLE_LIMIT];
-	char search[SHELL_TABLE_LIMIT][SASOS_FS_MAX_PATH + 1];
+	char search[SHELL_TABLE_LIMIT][SPICE_FS_MAX_PATH + 1];
 	unsigned search_count;
 } ShellConfig;
 
@@ -95,7 +95,7 @@ static bool ShellPath(ShellConfig *config, const char *input, char *output, size
 
 static bool ShellAbsolute(ShellConfig *config, const char *input, char *output, size_t capacity)
 {
-	char path[SASOS_FS_MAX_PATH + 1], cwd[SASOS_FS_MAX_PATH + 1];
+	char path[SPICE_FS_MAX_PATH + 1], cwd[SPICE_FS_MAX_PATH + 1];
 	if (!ShellPath(config, input, path, sizeof(path))) return false;
 	if (path[0] == '/')
 	{
@@ -159,22 +159,22 @@ static void ShellPackage(ShellConfig *config, char *args)
 {
 	char *action = ShellToken(&args);
 	char *target = ShellToken(&args);
-	char path[SASOS_FS_MAX_PATH + 1];
+	char path[SPICE_FS_MAX_PATH + 1];
 	int result;
 	if (action && target && ShellEnd(args) && ShellIs(action, "uninstall"))
 	{
-		result = SasosPackageUninstall(dos, target, ShellPackageProgress);
+		result = SpiceOSPackageUninstall(dos, target, ShellPackageProgress);
 		if (!result) ShellWrite("Package uninstalled.\n");
 	}
 	else if (action && target && ShellEnd(args) && ShellIs(action, "install") &&
 	         ShellAbsolute(config, target, path, sizeof(path)))
 	{
-		result = SasosPackageInstallFile(dos, path, ShellPackageProgress);
+		result = SpiceOSPackageInstallFile(dos, path, ShellPackageProgress);
 		if (!result) ShellWrite("Package installed.\n");
 	}
 	else
 	{
-		ShellWrite("Usage: SASOSPKG INSTALL <package> or SASOSPKG UNINSTALL <id>\n");
+		ShellWrite("Usage: SPICEPKG INSTALL <package> or SPICEPKG UNINSTALL <id>\n");
 		return;
 	}
 	if (result) ShellError(result);
@@ -192,7 +192,7 @@ static void ShellDetails(const char *path)
 {
 	if (!ShellHasFileInfo()) return;
 
-	SasosFSMetadata_t meta;
+	SpiceFSMetadata_t meta;
 	uint64_t size;
 	bool directory;
 	int result = dos->Inspect(path, &meta, &size, &directory);
@@ -222,7 +222,7 @@ static void ShellDetails(const char *path)
 		ShellNumber("Denied to application: ", meta.deny_applications[i].app_id);
 		ShellNumber("  Mask: ", meta.deny_applications[i].permissions);
 	}
-	ShellWrite("SASOSFS does not store file timestamps. Masks use r=1 c=2 w=4 d=8.\n");
+	ShellWrite("SpiceFS does not store file timestamps. Masks use r=1 c=2 w=4 d=8.\n");
 }
 
 static bool ShellPermissions(const char *text, uint8_t *permissions)
@@ -237,10 +237,10 @@ static bool ShellPermissions(const char *text, uint8_t *permissions)
 	{
 		switch (*text)
 		{
-			case 'r': case 'R': *permissions |= SASOS_FS_PERM_READ; break;
-			case 'c': case 'C': *permissions |= SASOS_FS_PERM_CREATE; break;
-			case 'w': case 'W': *permissions |= SASOS_FS_PERM_UPDATE; break;
-			case 'd': case 'D': *permissions |= SASOS_FS_PERM_DELETE; break;
+			case 'r': case 'R': *permissions |= SPICE_FS_PERM_READ; break;
+			case 'c': case 'C': *permissions |= SPICE_FS_PERM_CREATE; break;
+			case 'w': case 'W': *permissions |= SPICE_FS_PERM_UPDATE; break;
+			case 'd': case 'D': *permissions |= SPICE_FS_PERM_DELETE; break;
 			default: return false;
 		}
 	}
@@ -254,7 +254,7 @@ static void ShellDirectoryAccess(void)
 	if (!directory) { ShellWrite("Cannot open current directory.\n"); return; }
 
 	ShellSession *session = ShellCurrent();
-	SasosFSFileInfo_t entry;
+	SpiceFSFileInfo_t entry;
 	while (session->output_size < sizeof(session->output) - 256 && dos->ReadDir(directory, &entry) > 0)
 		ShellDetails(entry.name);
 	dos->CloseDir(directory);
@@ -269,7 +269,7 @@ static void ShellAccess(ShellConfig *config, const char *command, char *args)
 	if (grant && ShellEnd(args)) { ShellDirectoryAccess(); return; }
 
 	char *name = ShellToken(&args);
-	char path[SASOS_FS_MAX_PATH + 1];
+	char path[SPICE_FS_MAX_PATH + 1];
 	uint64_t user = 0;
 	uint8_t permissions = 0;
 
@@ -279,8 +279,8 @@ static void ShellAccess(ShellConfig *config, const char *command, char *args)
 	if ((grant || protect) && !ShellPermissions(ShellToken(&args), &permissions)) goto usage;
 	if (!ShellEnd(args)) goto usage;
 
-	ShellError(dos->ChangeAccess(path, protect ? SASOS_FS_PROTECT_GROUP :
-		grant ? SASOS_FS_GRANT_USER : SASOS_FS_REVOKE_USER, user, permissions));
+	ShellError(dos->ChangeAccess(path, protect ? SPICE_FS_PROTECT_GROUP :
+		grant ? SPICE_FS_GRANT_USER : SPICE_FS_REVOKE_USER, user, permissions));
 	return;
 
 usage:
@@ -324,7 +324,7 @@ static void ShellBindingCommand(ShellConfig *config, bool assign, char *args)
 
 	if (!*value) goto usage;
 
-	char path[SASOS_FS_MAX_PATH + 1];
+	char path[SPICE_FS_MAX_PATH + 1];
 
 	if (assign)
 	{
@@ -365,7 +365,7 @@ static void ShellSearchPath(ShellConfig *config, char *args)
 		return;
 	}
 	char *target = ShellToken(&args), *add = ShellToken(&args);
-	char path[SASOS_FS_MAX_PATH + 1];
+	char path[SPICE_FS_MAX_PATH + 1];
 	if (!target || !*target || !add || !ShellIs(add, "add") || !ShellEnd(args) ||
 		!ShellAbsolute(config, target, path, sizeof(path)))
 	{
@@ -475,7 +475,7 @@ typedef struct {
 	_Alignas(16) uint8_t stack[65536];
 	int (*entry)(int, char **);
 	char args[DOS_MAX_COMMAND_LENGTH + 1];
-	char program[SASOS_FS_MAX_PATH + 1];
+	char program[SPICE_FS_MAX_PATH + 1];
 	char *argv[DOS_MAX_ARGUMENTS + 1];
 	int argc;
 	volatile uint32_t state;
@@ -680,11 +680,11 @@ static void ShellDispatch(ShellConfig *config, char *line, unsigned depth)
 		ShellWrite("Files: DIR LIST COPY DELETE/DEL/RM MOVE RENAME TYPE/CAT INFO ASSIGN\n"
 			"Access: GRANT REVOKE PROTECT SNOOPCAP <path>\n"
 			"Shell: RUN WASMRUN STATUS BREAK AVAIL VERSION DATE NEWSHELL ENDCLI EXECUTE PATH ALIAS ECHO\n"
-			"Packages: SASOSPKG INSTALL <package> or SASOSPKG UNINSTALL <id>\n"
+			"Packages: SPICEPKG INSTALL <package> or SPICEPKG UNINSTALL <id>\n"
 			"Also: CD PWD MKDIR/MD RMDIR/RD CLEAR EXIT\n"
 			"Quote paths with spaces in commands taking multiple arguments.\n");
 	}
-	else if (ShellIs(command, "sasospkg")) ShellPackage(config, args);
+	else if (ShellIs(command, "spicepkg")) ShellPackage(config, args);
 	else if (ShellIs(command, "echo")) { ShellWrite(ShellArgument(args)); ShellWrite("\n"); }
 	else if (ShellIs(command, "status")) ShellStatus();
 	else if (ShellIs(command, "break")) ShellBreak(args);
@@ -699,7 +699,7 @@ static void ShellDispatch(ShellConfig *config, char *line, unsigned depth)
 		if (exec)
 		{
 			char version[80];
-			lv_snprintf(version, sizeof(version), "SASOS Exec %u.%u\nWorkbench module format %u\n",
+			lv_snprintf(version, sizeof(version), "SPICEOS Exec %u.%u\nWorkbench module format %u\n",
 				exec->version, exec->revision, WORKBENCH_MODULE_VERSION);
 			ShellWrite(version);
 			CloseLibrary(exec);
@@ -722,12 +722,12 @@ static void ShellDispatch(ShellConfig *config, char *line, unsigned depth)
 	else if (ShellIs(command, "info"))
 	{
 		if (!ShellHasFileInfo()) return;
-		SasosFSSpace_t space;
+		SpiceFSSpace_t space;
 		int result = dos->GetSpace(&space);
 		if (result) ShellError(result);
 		else
 		{
-			ShellWrite("SYS: SASOSFS\n");
+			ShellWrite("SYS: SpiceFS\n");
 			ShellNumber("Capacity (bytes): ", space.capacity);
 			ShellNumber("Free (bytes): ", space.free_bytes);
 		}
@@ -737,7 +737,7 @@ static void ShellDispatch(ShellConfig *config, char *line, unsigned depth)
 	else if (ShellIs(command, "copy") || ShellIs(command, "move") || ShellIs(command, "rename"))
 	{
 		char *source = ShellToken(&args), *target = ShellToken(&args);
-		SasosFSMove_t move;
+		SpiceFSMove_t move;
 		if (!source || !target || !*source || !*target || !ShellEnd(args) ||
 			!ShellPath(config, source, move.source, sizeof(move.source)) ||
 			!ShellPath(config, target, move.destination, sizeof(move.destination)))
@@ -752,7 +752,7 @@ static void ShellDispatch(ShellConfig *config, char *line, unsigned depth)
 	}
 	else
 	{
-		char path[SASOS_FS_MAX_PATH + 1];
+		char path[SPICE_FS_MAX_PATH + 1];
 		char *value = ShellArgument(args);
 		bool bare = !ShellIs(command, "pwd") && !ShellIs(command, "cd") &&
 			!ShellIs(command, "dir") && !ShellIs(command, "type") && !ShellIs(command, "cat") &&
@@ -769,7 +769,7 @@ static void ShellDispatch(ShellConfig *config, char *line, unsigned depth)
 		if (!ShellPath(config, value, path, sizeof(path))) { ShellWrite("Unknown assign or path too long.\n"); return; }
 		if (ShellIs(command, "pwd") || (ShellIs(command, "cd") && !*path))
 		{
-			char cwd[SASOS_FS_MAX_PATH + 1];
+			char cwd[SPICE_FS_MAX_PATH + 1];
 			if (dos->GetCurrentDir(cwd, sizeof(cwd)) >= 0) { ShellWrite("/"); ShellWrite(cwd); ShellWrite("\n"); }
 		}
 		else if (ShellIs(command, "dir")) ShellList(path);

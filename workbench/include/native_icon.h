@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-/* Decode the bounded classic 32x32, 1/2-plane subset used by SASOS defaults.
+/* Decode the bounded classic 32x32, 1/2-plane subset used by SPICEOS defaults.
  * No serialized pointers are ever dereferenced. Unsupported icons fall back. */
 
 static inline unsigned WB_Icon16(const uint8_t *p)

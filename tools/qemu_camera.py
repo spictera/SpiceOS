@@ -128,7 +128,7 @@ def play_mirror(shared, stop, stream, screenshot, display):
 
 
 def mirror(shared, qmp, display, stop):
-    with tempfile.TemporaryDirectory(prefix="sasos-mirror-") as directory:
+    with tempfile.TemporaryDirectory(prefix="spiceos-mirror-") as directory:
         screenshot = Path(directory) / "frame.ppm"
         while not stop.wait(.1):
             try:

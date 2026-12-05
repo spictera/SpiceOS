@@ -9,7 +9,7 @@ flags (from the existing ninja build; fall back to the layout-compile flags,
 which are freestanding) and rewrite the entries header with the folded values.
 
 Flags are discovered in this order:
-  1. <build>/.sasos-fold-flags.json written by configure_webkit_sasos.py
+  1. <build>/.spiceos-fold-flags.json written by configure_webkit_spiceos.py
   2. the ninja command for the LLIntOffsetsExtractor object
   3. webkit-runtime/layout-flags.json (freestanding layout probe flags)
 """
@@ -54,7 +54,7 @@ TOKEN_RE = (r'((?:OFFLINE_ASM_(?:OFFSETOF|SIZEOF|CONST)\([^;]*?\))'
 
 
 def flags_from_file(build: Path):
-    f = build / '.sasos-fold-flags.json'
+    f = build / '.spiceos-fold-flags.json'
     if f.exists():
         return [x for x in json.loads(f.read_text()) if x]
     return []
@@ -130,13 +130,13 @@ def main(entries_path: Path, build: Path, runtime_dir: Path | None = None,
     bak.write_text(text)
     entries_path.write_text(stub)
 
-    decls = '\n'.join(f'extern "C" long long sasosReplay{i};' for i in range(len(tokens)))
-    defs = '\n'.join(f'extern "C" long long sasosReplay{i} = (long long)({tok});'
+    decls = '\n'.join(f'extern "C" long long spiceosReplay{i};' for i in range(len(tokens)))
+    defs = '\n'.join(f'extern "C" long long spiceosReplay{i} = (long long)({tok});'
                      for i, tok in enumerate(tokens))
-    cpp = entries_path.parent / 'sasos_replay_eval.cpp'
+    cpp = entries_path.parent / 'spiceos_replay_eval.cpp'
     cpp.write_text(PREAMBLE + '\n' + decls + '\n' + defs + '\n')
 
-    obj = entries_path.parent / 'sasos_replay_eval.o'
+    obj = entries_path.parent / 'spiceos_replay_eval.o'
     r = subprocess.run([CLANG, '-O2', '-c', '-o', obj] + flags + [cpp],
                        capture_output=True, text=True)
     entries_path.write_text(bak.read_text())
@@ -149,7 +149,7 @@ def main(entries_path: Path, build: Path, runtime_dir: Path | None = None,
     addrs = {}
     for line in nm.splitlines():
         parts = line.split()
-        if len(parts) == 3 and parts[2].startswith('sasosReplay'):
+        if len(parts) == 3 and parts[2].startswith('spiceosReplay'):
             addrs[parts[2]] = int(parts[0], 16)
 
     rd = subprocess.run([OBJDUMP, '-s', '-j', '.data', obj],
@@ -165,7 +165,7 @@ def main(entries_path: Path, build: Path, runtime_dir: Path | None = None,
 
     values = {}
     for i, tok in enumerate(tokens):
-        sym = f'sasosReplay{i}'
+        sym = f'spiceosReplay{i}'
         if sym not in addrs:
             print(f'missing symbol {sym}')
             return 1

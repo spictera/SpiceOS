@@ -1,6 +1,7 @@
+from pathlib import Path
 import re
 
-p = '/home/daleto/apricote/sasos/kernel/tools/build_webkit_runtime.py'
+p = (str(Path(__file__).resolve().parents[2]) + '/tools/build_webkit_runtime.py')
 s = open(p).read()
 
 # The layout compile needs the full JSC/WTF include set that ninja uses for

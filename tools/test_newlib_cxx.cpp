@@ -1,4 +1,4 @@
-#include <sasos/exec_startup.h>
+#include <spiceos/exec_startup.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -115,8 +115,8 @@ extern "C" int NewlibCxxSelfTest()
 {
     static_assert(sizeof(void *)==16&&alignof(void *)==16);
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
-    CHECK(SasosNewlibTaskInit());
-    CHECK(SasosNewlibRunMain(0,nullptr,nullptr)==-1);
+    CHECK(SpiceOSNewlibTaskInit());
+    CHECK(SpiceOSNewlibRunMain(0,nullptr,nullptr)==-1);
     CHECK(constructed==1&&global.value&&*global.value==1);
     Lifetime &local=Singleton();CHECK(&Singleton()==&local&&constructed==2&&*local.value==2);
     auto storage=std::make_unique<std::array<unsigned char,16*97>>();

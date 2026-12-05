@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Boot LVGL on CHERI QEMU using a disposable SASOSFS image.
+"""Boot LVGL on CHERI QEMU using a disposable SpiceFS image.
 
 The default headless mode needs no desktop session or local sockets. Optional
 --frontend-input tests use a private X display. Captures PPM screenshots and checks
@@ -33,7 +33,7 @@ def main():
     parser.add_argument('--boot-timeout', type=float, default=40, help='Seconds allowed for guest startup')
     parser.add_argument('--icount',choices=['auto','0','1','2','3'],help='Instruction-count timebase; bounds single-thread TCG hart turns by timer deadlines')
     parser.add_argument('--accel', default='tcg,thread=single', help='QEMU accelerator (use tcg,thread=single for CHERI builds without MTTCG support)')
-    parser.add_argument('--disk', type=Path, default=ROOT / 'qemu-sasosfs-v2.img')
+    parser.add_argument('--disk', type=Path, default=ROOT / 'qemu-spicefs-v2.img')
     parser.add_argument('--compress-captures',action='store_true',help='Store evidence screenshots as lossless .ppm.gz files')
     parser.add_argument('--output', type=Path, help='Keep logs and screenshots here (must be new)')
     parser.add_argument('--browser', action='store_true', help='Exercise the native browser preview')
@@ -1046,7 +1046,7 @@ def main():
                 settle()
                 assert serial.read_text().count('Browser: rendered about:help') >= 3, 'Reload failed'
                 navigate('file:/example.html')
-                wait_for(lambda: 'Browser: rendered file:/example.html' in serial.read_text(), 'SASOSFS local HTML')
+                wait_for(lambda: 'Browser: rendered file:/example.html' in serial.read_text(), 'SpiceFS local HTML')
                 local = capture('browser-local')
                 assert local != help_page, 'Local page did not repaint'
                 click(150, 379)  # relative link

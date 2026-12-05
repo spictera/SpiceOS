@@ -6,8 +6,8 @@
 #include <string.h>
 extern void uart_puts(const char *);
 #define MCHECK(x) do{if(!(x)){uart_puts("FILESYSTEM MOVE FAILED: " #x "\r\n");return 0;}}while(0)
-static SasosFSMove_t test_moves[3];
-static SasosFSRequest_t meta_request;
+static SpiceFSMove_t test_moves[3];
+static SpiceFSRequest_t meta_request;
 static Task_t other_move_task={.tc_Name="filesystem.move.permissions"};
 static _Alignas(16) uint8_t other_move_stack[16384];
 static volatile uint32_t other_move_done;
@@ -21,9 +21,9 @@ static void OtherMove(void)
 }
 static int GroupPermission(Service_t *fs,const char *path,unsigned permissions)
 {
- memset(&meta_request,0,sizeof(meta_request));meta_request.operation=SASOS_FS_GET_METADATA;strcpy(meta_request.name,path);
- if(SasosFSCall(fs,&meta_request))return 0;meta_request.operation=SASOS_FS_SET_METADATA;meta_request.metadata.group_permissions=permissions;
- return SasosFSCall(fs,&meta_request)==SASOS_FS_OK;
+ memset(&meta_request,0,sizeof(meta_request));meta_request.operation=SPICE_FS_GET_METADATA;strcpy(meta_request.name,path);
+ if(SpiceFSCall(fs,&meta_request))return 0;meta_request.operation=SPICE_FS_SET_METADATA;meta_request.metadata.group_permissions=permissions;
+ return SpiceFSCall(fs,&meta_request)==SPICE_FS_OK;
 }
 static int MovePayload(DOSLibrary_t *dos,const char *path)
 {
@@ -46,17 +46,17 @@ int FilesystemMoveTest(DOSLibrary_t *dos)
  MCHECK(dos->ReplaceFile("/MoveCase/A/a.txt","move payload",12)==DOS_OK);
  MCHECK(dos->ReplaceFile("/MoveCase/A/a.txt.info","icon metadata",13)==DOS_OK);
  MCHECK(dos->ReplaceFile("/MoveCase/A/tree/sub/deep.dat","move payload",12)==DOS_OK);
- Service_t *fs=FindService(SASOS_FS_SERVICE_NAME);MCHECK(fs);
- memset(&meta_request,0,sizeof(meta_request));meta_request.operation=SASOS_FS_GET_METADATA;strcpy(meta_request.name,"MoveCase/A/a.txt");MCHECK(SasosFSCall(fs,&meta_request)==SASOS_FS_OK);
+ Service_t *fs=FindService(SPICE_FS_SERVICE_NAME);MCHECK(fs);
+ memset(&meta_request,0,sizeof(meta_request));meta_request.operation=SPICE_FS_GET_METADATA;strcpy(meta_request.name,"MoveCase/A/a.txt");MCHECK(SpiceFSCall(fs,&meta_request)==SPICE_FS_OK);
  uint64_t identity=meta_request.metadata.object_id,owner=meta_request.metadata.owner_id;
  DOSFile_t *held=dos->OpenFile("/MoveCase/A/a.txt",DOS_MODE_READ);MCHECK(held);
  DOSDirectory_t *held_dir=dos->OpenDir("/MoveCase/A/tree/sub");MCHECK(held_dir);
  SetMove(0,"/MoveCase/A/a.txt","/MoveCase/B/a.txt");SetMove(1,"/MoveCase/A/a.txt.info","/MoveCase/B/a.txt.info");SetMove(2,"/MoveCase/A/tree","/MoveCase/B/tree");
  MCHECK(dos->MovePaths(test_moves,3)==DOS_OK);
  char payload[32]={0};MCHECK(dos->ReadFile(held,payload,sizeof(payload))==12&&!memcmp(payload,"move payload",12));MCHECK(dos->CloseFile(held)==DOS_OK);
- SasosFSFileInfo_t entry;MCHECK(dos->ReadDir(held_dir,&entry)==1&&!strcmp(entry.name,"deep.dat"));MCHECK(dos->CloseDir(held_dir)==DOS_OK);
+ SpiceFSFileInfo_t entry;MCHECK(dos->ReadDir(held_dir,&entry)==1&&!strcmp(entry.name,"deep.dat"));MCHECK(dos->CloseDir(held_dir)==DOS_OK);
  MCHECK(MovePayload(dos,"/MoveCase/B/tree/sub/deep.dat"));MCHECK(!dos->OpenFile("/MoveCase/A/a.txt",DOS_MODE_READ));
- memset(&meta_request,0,sizeof(meta_request));meta_request.operation=SASOS_FS_GET_METADATA;strcpy(meta_request.name,"MoveCase/B/a.txt");MCHECK(SasosFSCall(fs,&meta_request)==SASOS_FS_OK);
+ memset(&meta_request,0,sizeof(meta_request));meta_request.operation=SPICE_FS_GET_METADATA;strcpy(meta_request.name,"MoveCase/B/a.txt");MCHECK(SpiceFSCall(fs,&meta_request)==SPICE_FS_OK);
  MCHECK(meta_request.metadata.object_id==identity&&meta_request.metadata.owner_id==owner&&!strcmp(meta_request.metadata.name,"MoveCase/B/a.txt"));
  MCHECK(dos->ReplaceFile("/MoveCase/A/collision","keep",4)==DOS_OK);
  SetMove(0,"/MoveCase/B/a.txt","/MoveCase/A/new.txt");SetMove(1,"/MoveCase/B/a.txt.info","/MoveCase/A/collision");
@@ -65,8 +65,8 @@ int FilesystemMoveTest(DOSLibrary_t *dos)
  SetMove(0,"/MoveCase/B/tree","/MoveCase/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");MCHECK(dos->MovePaths(test_moves,1)==DOS_E2BIG);
  MCHECK(MovePayload(dos,"/MoveCase/B/tree/sub/deep.dat"));
  MCHECK(dos->ReplaceFile("/MoveCase/B/private","private",7)==DOS_OK);
- MCHECK(GroupPermission(fs,"MoveCase/A",SASOS_FS_PERM_ALL));MCHECK(GroupPermission(fs,"MoveCase/B",SASOS_FS_PERM_ALL));
- MCHECK(GroupPermission(fs,"MoveCase/B/a.txt",SASOS_FS_PERM_ALL));MCHECK(GroupPermission(fs,"MoveCase/B/private",0));
+ MCHECK(GroupPermission(fs,"MoveCase/A",SPICE_FS_PERM_ALL));MCHECK(GroupPermission(fs,"MoveCase/B",SPICE_FS_PERM_ALL));
+ MCHECK(GroupPermission(fs,"MoveCase/B/a.txt",SPICE_FS_PERM_ALL));MCHECK(GroupPermission(fs,"MoveCase/B/private",0));
  SetMove(0,"/MoveCase/B/a.txt","/MoveCase/A/new.txt");SetMove(1,"/MoveCase/B/private","/MoveCase/A/private");
  MCHECK(ExecSetTaskCredentials(&other_move_task,1002,100,3002));
  MCHECK(AddTask(&other_move_task,OtherMove,other_move_stack,sizeof(other_move_stack),11));

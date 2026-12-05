@@ -26,10 +26,10 @@ typedef struct {
 	bool ready, reset;
 	unsigned ui_action;
 	char command[DOS_MAX_COMMAND_LENGTH + 1];
-	char wasm_path[SASOS_FS_MAX_PATH + 1];
+	char wasm_path[SPICE_FS_MAX_PATH + 1];
 	const char *wasm_argv[DOS_MAX_ARGUMENTS];
 	int wasm_argc;
-	char cwd[SASOS_FS_MAX_PATH + 1];
+	char cwd[SPICE_FS_MAX_PATH + 1];
 	char output[4096], history[8192];
 	size_t output_size;
 	lv_obj_t *log, *input, *prompt;
@@ -77,7 +77,7 @@ static void ShellList(const char *path_arg)
 		ShellWrite("Cannot open directory.\n");
 		return;
 	}
-	SasosFSFileInfo_t entry;
+	SpiceFSFileInfo_t entry;
 	int result;
 	while ((result = dos->ReadDir(directory, &entry)) > 0)
 	{

@@ -3,7 +3,7 @@
 from pathlib import Path
 import os,subprocess,tempfile
 ROOT=Path(__file__).resolve().parent.parent
-with tempfile.TemporaryDirectory(prefix='sasos-mp3-test-') as directory:
+with tempfile.TemporaryDirectory(prefix='spiceos-mp3-test-') as directory:
     work=Path(directory);files=[]
     for rate,channels,mode in [(44100,2,'cbr'),(48000,1,'vbr'),(22050,2,'vbr')]:
         file=work/f'{rate}-{"mono" if channels==1 else "stereo"}.mp3'

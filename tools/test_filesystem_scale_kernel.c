@@ -17,7 +17,7 @@ void FilesystemScaleTest(DOSLibrary_t *dos)
     for(unsigned i=0;i<48;i++){char name[32];Name(name,i);files[i]=dos->OpenFile(name,DOS_MODE_READ);CHECK(files[i]);}
     for(unsigned i=0;i<48;i++){uint32_t value=0;CHECK(dos->ReadFile(files[i],&value,4)==4&&value==i*7919+13);CHECK(dos->CloseFile(files[i])==DOS_OK);}
     DOSDirectory_t *dirs[12];for(unsigned i=0;i<12;i++){dirs[i]=dos->OpenDir("/Scale");CHECK(dirs[i]);}
-    for(unsigned i=0;i<12;i++){unsigned count=0;SasosFSFileInfo_t entry;while((result=dos->ReadDir(dirs[i],&entry))==1)count++;CHECK(result==0&&count==220);CHECK(dos->CloseDir(dirs[i])==DOS_OK);}
+    for(unsigned i=0;i<12;i++){unsigned count=0;SpiceFSFileInfo_t entry;while((result=dos->ReadDir(dirs[i],&entry))==1)count++;CHECK(result==0&&count==220);CHECK(dos->CloseDir(dirs[i])==DOS_OK);}
     uart_puts("Filesystem scale: 48 files, 12 directories, all 220 entries enumerated\r\n");
     DOSFile_t *large=dos->OpenFileFlags("/large.bin",DOS_OPEN_READ|DOS_OPEN_WRITE|DOS_OPEN_CREATE|DOS_OPEN_TRUNC,0);CHECK(large);
     uint64_t offset=9*1024*1024+123;CHECK(dos->SeekFile(large,offset,0)==(int64_t)offset);

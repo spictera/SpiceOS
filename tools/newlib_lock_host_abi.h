@@ -1,5 +1,5 @@
-#ifndef SASOS_NEWLIB_LOCK_HOST_ABI_H
-#define SASOS_NEWLIB_LOCK_HOST_ABI_H
+#ifndef SPICEOS_NEWLIB_LOCK_HOST_ABI_H
+#define SPICEOS_NEWLIB_LOCK_HOST_ABI_H
 /* Same opaque ABI as candidate sys/lock.h; no host libc interposition. */
 typedef struct __lock *_LOCK_T;
 void __retarget_lock_init(_LOCK_T *);

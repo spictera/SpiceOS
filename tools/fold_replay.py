@@ -9,7 +9,7 @@ flags (from the existing ninja build; fall back to the layout-compile flags,
 which are freestanding) and rewrite the entries header with the folded values.
 
 Flags are discovered in this order:
-  1. <build>/.sasos-fold-flags.json written by configure_webkit_sasos.py
+  1. <build>/.spiceos-fold-flags.json written by configure_webkit_spiceos.py
   2. the ninja command for the LLIntOffsetsExtractor object
   3. webkit-runtime/layout-flags.json (freestanding layout probe flags)
 """
@@ -36,7 +36,7 @@ PREAMBLE = (
     # Redefining private/protected (below) breaks libc++ headers that
     # legitimately redeclare members with changed access. Pre-include the
     # standard-library pieces the JSC headers need, then restore the macros.
-    # stdio.h must come before exec_pthread.h so the FILE typedef the sasos
+    # stdio.h must come before exec_pthread.h so the FILE typedef the spiceos
     # headers reference is established once, in C, matching what libc++'s
     # cstdio using-declarations expect.
     '#pragma push_macro("private")\n'
@@ -44,7 +44,7 @@ PREAMBLE = (
     '#undef private\n'
     '#undef protected\n'
     '#include <stdio.h>\n'
-    '#include <sasos/exec_pthread.h>\n'
+    '#include <spiceos/exec_pthread.h>\n'
     '#include <ranges>\n'
     '#include <string>\n'
     '#include <string.h>\n'
@@ -270,7 +270,7 @@ TOKEN_RE = (r'((?:OFFLINE_ASM_(?:OFFSETOF|SIZEOF|CONST)\([^;]*?\))'
 
 
 def flags_from_file(build: Path):
-    f = build / '.sasos-fold-flags.json'
+    f = build / '.spiceos-fold-flags.json'
     if f.exists():
         return [x for x in json.loads(f.read_text()) if x]
     return []
@@ -391,7 +391,7 @@ def main(entries_path: Path, build: Path, runtime_dir: Path | None = None,
         # Some headers (BytecodeDumper.h etc.) are plain checkout files that
         # the VFS overlay resolves for the layout probe but that no copied
         # headers tree carries. source-include/<Project> is a flattened shadow
-        # tree of every checkout header (built by configure_webkit_sasos.py),
+        # tree of every checkout header (built by configure_webkit_spiceos.py),
         # plus the real subdirectories for flat ("X.h") lookups.
         # IMPORTANT: keep these -I entries AFTER any -ivfsoverlay already in
         # flags — clang resolves through the overlay first, so remapped ports
@@ -430,7 +430,7 @@ def main(entries_path: Path, build: Path, runtime_dir: Path | None = None,
     # LLIntDesiredOffsets.h guards constValue/offsetValue definitions behind
     # the matching OFFLINE_ASM_* combo, so mirror the extractor's defines.
     # Pin the full measured combo explicitly: bmalloc's BPlatform derives
-    # GIGACAGE_ENABLED/LARGE_TYPED_ARRAYS from __linux__, which the SASOS
+    # GIGACAGE_ENABLED/LARGE_TYPED_ARRAYS from __linux__, which the SPICEOS
     # sysroot does not define, so leaving them derived would desynchronize the
     # fold TU from the extractor's replayed table.
     flags += ['-DENABLE_C_LOOP=1', '-DENABLE_WEBASSEMBLY=0', '-DJIT_ENABLED=0',
@@ -445,8 +445,8 @@ def main(entries_path: Path, build: Path, runtime_dir: Path | None = None,
               '-DOFFLINE_ASM_JIT_CAGE=0',
               '-DOFFLINE_ASM_JIT=0']
 
-    obj = entries_path.parent / 'sasos_replay_eval.o'
-    cpp = entries_path.parent / 'sasos_replay_eval.cpp'
+    obj = entries_path.parent / 'spiceos_replay_eval.o'
+    cpp = entries_path.parent / 'spiceos_replay_eval.cpp'
     total = 0
     for _ in range(4):
         tokens = re.findall(TOKEN_RE, text)
@@ -462,7 +462,7 @@ def main(entries_path: Path, build: Path, runtime_dir: Path | None = None,
         # PREAMBLE's file-scope type aliases make the FixedVector/CallerFrameAndPC
         # names visible at file scope (the private=public macro keeps class
         # member offsets addressable).
-        defs = '\n'.join(f'extern "C" long long sasosReplay{i} = (long long)({tok});'
+        defs = '\n'.join(f'extern "C" long long spiceosReplay{i} = (long long)({tok});'
                          for i, tok in enumerate(tokens))
         cpp.write_text((PREAMBLE % {'count': len(tokens)})
                        + '\nusing namespace JSC;\n' + defs + '\n')
@@ -475,7 +475,7 @@ def main(entries_path: Path, build: Path, runtime_dir: Path | None = None,
             # Keep every attempt's complete log; a later attempt may fail on a
             # different token set, so the last log alone can hide the failing
             # entry that a previous attempt would have diagnosed.
-            log = entries_path.parent / 'sasos-fold-replay.log'
+            log = entries_path.parent / 'spiceos-fold-replay.log'
             with open(log, 'a') as f:
                 f.write('\n===== attempt =====\n')
                 f.write(r.stderr)
@@ -484,14 +484,14 @@ def main(entries_path: Path, build: Path, runtime_dir: Path | None = None,
 
         nm = subprocess.run([NM, obj], capture_output=True, text=True).stdout
         # Keep the symbol's type: with -fdata-sections each folded value lives
-        # in its own .data.sasosReplayN/.bss.sasosReplayN section, so a single
+        # in its own .data.spiceosReplayN/.bss.spiceosReplayN section, so a single
         # '-j .data' dump misses everything. Recover per-symbol section names
         # and dump each one.
         addrs = {}
         sections = {}
         for line in nm.splitlines():
             parts = line.split()
-            if len(parts) == 3 and parts[2].startswith('sasosReplay'):
+            if len(parts) == 3 and parts[2].startswith('spiceosReplay'):
                 addrs[parts[2]] = int(parts[0], 16)
                 sections[parts[2]] = parts[1]
 
@@ -502,12 +502,12 @@ def main(entries_path: Path, build: Path, runtime_dir: Path | None = None,
             return None
 
         # With -fdata-sections every folded value lives in its own
-        # .data.sasosReplayN/.bss.sasosReplayN section, and each section's
+        # .data.spiceosReplayN/.bss.spiceosReplayN section, and each section's
         # dump restarts at address 0 — so map values per section, keyed by
         # symbol, instead of one global bytemap.
         values = {}
         for i, tok in enumerate(tokens):
-            sym = f'sasosReplay{i}'
+            sym = f'spiceosReplay{i}'
             if sym not in addrs:
                 print(f'missing symbol {sym}')
                 return 1

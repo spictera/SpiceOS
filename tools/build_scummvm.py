@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a native ScummVM Lure-engine command-line probe for SASOS."""
+"""Build a native ScummVM Lure-engine command-line probe for SPICEOS."""
 import argparse
 import hashlib
 import json
@@ -55,16 +55,19 @@ def main():
     elif replacement not in code:
         parser.error("ScummVM null backend entry point changed")
     code = backend.read_text()
-    if "SASOS_LURE_GAME" not in code:
+    if "SASOS_LURE_GAME" in code:
+        code = code.replace("SASOS_LURE_GAME", "SPICEOS_LURE_GAME")
+        backend.write_text(code)
+    if "SPICEOS_LURE_GAME" not in code:
         code = code.replace('#include "gui/debugger.h"',
-                            '#include "gui/debugger.h"\n#ifdef SASOS_LURE_GAME\n'
+                            '#include "gui/debugger.h"\n#ifdef SPICEOS_LURE_GAME\n'
                             '#include "game_backend.h"\n#endif')
         code = code.replace('_graphicsManager = new NullGraphicsManager();',
-                            '#ifdef SASOS_LURE_GAME\n\t_graphicsManager = new LureGraphics();\n'
+                            '#ifdef SPICEOS_LURE_GAME\n\t_graphicsManager = new LureGraphics();\n'
                             '#else\n\t_graphicsManager = new NullGraphicsManager();\n#endif')
         code = code.replace('bool OSystem_NULL::pollEvent(Common::Event &event) {',
                             'bool OSystem_NULL::pollEvent(Common::Event &event) {\n'
-                            '#ifdef SASOS_LURE_GAME\n'
+                            '#ifdef SPICEOS_LURE_GAME\n'
                             '\tif (static_cast<LureGraphics *>(_graphicsManager)->poll(event)) return true;\n'
                             '#endif')
         backend.write_text(code)
@@ -72,24 +75,27 @@ def main():
     if "game_audio.h" not in code:
         code = code.replace('#include "game_backend.h"', '#include "game_backend.h"\n#include "game_audio.h"')
         code = code.replace('_mixerManager = new NullMixerManager();',
-                            '#ifdef SASOS_LURE_GAME\n\t_mixerManager = new LureMixer();\n'
+                            '#ifdef SPICEOS_LURE_GAME\n\t_mixerManager = new LureMixer();\n'
                             '#else\n\t_mixerManager = new NullMixerManager();\n#endif')
         code = code.replace('((NullMixerManager *)_mixerManager)->update(1);',
-                            '#ifndef SASOS_LURE_GAME\n\t((NullMixerManager *)_mixerManager)->update(1);\n#endif')
+                            '#ifndef SPICEOS_LURE_GAME\n\t((NullMixerManager *)_mixerManager)->update(1);\n#endif')
         code = code.replace('if (static_cast<LureGraphics *>(_graphicsManager)->poll(event)) return true;',
                             'static_cast<LureMixer *>(_mixerManager)->pump();\n'
                             '\tif (static_cast<LureGraphics *>(_graphicsManager)->poll(event)) return true;')
         code = code.replace('void OSystem_NULL::delayMillis(uint msecs) {',
                             'void OSystem_NULL::delayMillis(uint msecs) {\n'
-                            '#ifdef SASOS_LURE_GAME\n'
+                            '#ifdef SPICEOS_LURE_GAME\n'
                             '\tif (_mixerManager) static_cast<LureMixer *>(_mixerManager)->pump();\n#endif')
         backend.write_text(code)
     module = source / "backends/platform/null/module.mk"
     code = module.read_text()
-    if "SASOS_NULL_OBJECT" not in code:
+    if "SASOS_NULL_OBJECT" in code:
+        code = code.replace("SASOS_NULL_OBJECT", "SPICEOS_NULL_OBJECT")
+        module.write_text(code)
+    if "SPICEOS_NULL_OBJECT" not in code:
         module.write_text(code.replace("OBJS := $(MODULE_OBJS) $(OBJS)",
-                                       "SASOS_NULL_OBJECT ?= $(MODULE_OBJS)\n"
-                                       "OBJS := $(SASOS_NULL_OBJECT) $(OBJS)"))
+                                       "SPICEOS_NULL_OBJECT ?= $(MODULE_OBJS)\n"
+                                       "OBJS := $(SPICEOS_NULL_OBJECT) $(OBJS)"))
     game = source / "engines/lure/game.cpp"
     code = game.read_text()
     if "LureGame: room ready" not in code:
@@ -123,7 +129,7 @@ def main():
                             "StdioStream::~StdioStream() {\n\tint closed = fclose((FILE *)_handle);", 1)
         stream.write_text(code.replace("if (!moveFile(tmpPath, *_path))",
                                        "if (closed || !moveFile(tmpPath, *_path))", 1))
-    stamp = build / "sasos-config.json"
+    stamp = build / "spiceos-config.json"
     if not stamp.exists() or json.loads(stamp.read_text()) != list(CONFIGURE):
         subprocess.run([source / "configure", *CONFIGURE], cwd=build, check=True)
         header = build / "config.h"
@@ -156,7 +162,7 @@ def main():
     if args.game:
         sources.extend((port / "entry.c",port / "game_audio.c"))
     for path in sources:
-        obj = build / f"sasos-{path.stem}.o"
+        obj = build / f"spiceos-{path.stem}.o"
         extra = ["-I", str(ROOT / "workbench/include"), "-I", str(ROOT / "third_party/lvgl"),
                  "-DLV_CONF_INCLUDE_SIMPLE"] if path == entry and args.game else []
         if args.game and path.name == "entry.c":
@@ -170,16 +176,16 @@ def main():
     linker = [*target, "-fPIC", "-static", "-nostdlib", "-fuse-ld=lld",
               f"-Wl,-T,{ROOT / 'apps/common/program.ld'},--gc-sections,--build-id=none"]
     libs = ["-Wl,--start-group", str(libcxx), str(libc), str(libm), "-Wl,--end-group"]
-    fragment = build / "sasos-link.mk"
+    fragment = build / "spiceos-link.mk"
     name = "LureGame" if args.game else "scummvm"
     fragment.write_text(name + ": " + " ".join(objects) + "\n")
     overrides = []
     if args.game:
-        null_object = build / "sasos-game-backend.o"
+        null_object = build / "spiceos-game-backend.o"
         subprocess.run([cxx, *cxxflags, "-DHAVE_CONFIG_H", "-DUSE_NULL_DRIVER", "-DPOSIX",
-                        "-DSASOS_LURE_GAME", "-I", build, "-I", source, "-I", port,
+                        "-DSPICEOS_LURE_GAME", "-I", build, "-I", source, "-I", port,
                         "-c", backend, "-o", null_object], check=True)
-        overrides = [f"EXECUTABLE={name}", f"SASOS_NULL_OBJECT={null_object}"]
+        overrides = [f"EXECUTABLE={name}", f"SPICEOS_NULL_OBJECT={null_object}"]
     subprocess.run(["make", "-f", "Makefile", "-f", fragment, f"-j{args.jobs}",
                     "--jobserver-style=pipe", "VER_REV=", "CUR_BRANCH=",
                     f"CC={cc}", f"CXX={cxx}", f"LD={cxx}",

@@ -113,7 +113,7 @@ static void FileOperationComplete(FileResult *result)
 		if(result->priority == FILE_OP_MOVE)
 		{
 			wb_drag_diagnostics[2]++;
-			SasosFSMove_t *moves = (SasosFSMove_t *)result->data;
+			SpiceFSMove_t *moves = (SpiceFSMove_t *)result->data;
 			int refresh = !strcmp(path,result->info.name);
 			for(size_t i = 0;i < result->info.size;i++)
 			{

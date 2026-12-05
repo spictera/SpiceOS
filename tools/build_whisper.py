@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the pinned Whisper v1.5.4 CPU prototype for SASOS."""
+"""Build the pinned Whisper v1.5.4 CPU prototype for SPICEOS."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -49,7 +49,7 @@ def main():
              '-ffunction-sections', '-fdata-sections', '-nostdinc', '-I', source,
              '-I', ROOT / 'apps/whisper', '-iquote', ROOT,
              '-isystem', include, '-isystem', resource / 'include']
-    pthread = ['-include', include / 'sasos/exec_pthread.h']
+    pthread = ['-include', include / 'spiceos/exec_pthread.h']
     objects = []
     for path in (*(source / name for name in C_SOURCES), source / 'whisper.cpp',
                  libcxx / 'src/string.cpp', ROOT / 'apps/whisper/main.c',

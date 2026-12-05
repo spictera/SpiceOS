@@ -62,10 +62,10 @@ def main(entries_path: Path, build: Path, runtime_dir: Path | None = None,
         print('no symbolic tokens found')
         return 0
 
-    decls = '\n'.join(f'extern "C" long long sasosReplay{i};' for i in range(len(tokens)))
-    defs = '\n'.join(f'extern "C" long long sasosReplay{i} = (long long)({tok});'
+    decls = '\n'.join(f'extern "C" long long spiceosReplay{i};' for i in range(len(tokens)))
+    defs = '\n'.join(f'extern "C" long long spiceosReplay{i} = (long long)({tok});'
                      for i, tok in enumerate(tokens))
-    cpp = entries_path.parent / 'sasos_replay_eval.cpp'
+    cpp = entries_path.parent / 'spiceos_replay_eval.cpp'
     # stub out the symbolic entries so the eval TU compiles with literals only
     stub = re.sub(r'((?:OFFLINE_ASM_(?:OFFSETOF|SIZEOF|CONST)\([^;]*?\))|(?:sizeof\([A-Za-z_][A-Za-z0-9_:]*\))|(?:constValue[0-9]+))', '0', text)
     bak = entries_path.with_suffix('.h.bak')
@@ -100,7 +100,7 @@ using UnlinkedStringJumpTableFixedVector = WTF::FixedVector<UnlinkedStringJumpTa
 '''
     cpp.write_text(preamble + '\n' + decls + '\n' + defs + '\n')
 
-    obj = entries_path.parent / 'sasos_replay_eval.o'
+    obj = entries_path.parent / 'spiceos_replay_eval.o'
     flags = list(extra_flags or []) + ['-I', str(entries_path.parent)]
     try:
         ninja_flags = extractor_flags(build)
@@ -122,7 +122,7 @@ using UnlinkedStringJumpTableFixedVector = WTF::FixedVector<UnlinkedStringJumpTa
     addrs = {}
     for line in nm.splitlines():
         parts = line.split()
-        if len(parts) == 3 and parts[2].startswith('sasosReplay'):
+        if len(parts) == 3 and parts[2].startswith('spiceosReplay'):
             addrs[parts[2]] = int(parts[0], 16)
 
     rd = subprocess.run(['/home/daleto/cheri/output/sdk/bin/llvm-objdump', '-s', '-j', '.data', obj],
@@ -138,7 +138,7 @@ using UnlinkedStringJumpTableFixedVector = WTF::FixedVector<UnlinkedStringJumpTa
 
     values = {}
     for i, tok in enumerate(tokens):
-        sym = f'sasosReplay{i}'
+        sym = f'spiceosReplay{i}'
         if sym not in addrs:
             print(f'missing symbol {sym}')
             return 1

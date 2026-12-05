@@ -11,14 +11,14 @@
 #include "../libc/newlib/exec_alloc.h"
 static _Atomic size_t calls,live;
 static size_t limit=SIZE_MAX;
-void *SasosNewlibAllocVec(size_t n)
+void *SpiceOSNewlibAllocVec(size_t n)
 {
     calls++;
     if(n>limit)return NULL;
     void *p=NULL;if(posix_memalign(&p,16,n))return NULL;
     memset(p,0xa5,n);live++;return p; /* calloc must clear even a dirty backend */
 }
-void SasosNewlibFreeVec(void *p){assert(p&&live);live--;free(p);}
+void SpiceOSNewlibFreeVec(void *p){assert(p&&live);live--;free(p);}
 static void *Worker(void *arg)
 {
     uintptr_t seed=(uintptr_t)arg;

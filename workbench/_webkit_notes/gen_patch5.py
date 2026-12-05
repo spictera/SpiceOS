@@ -1,7 +1,8 @@
+from pathlib import Path
 import os, subprocess, shutil
 
-root = '/home/daleto/apricote/sasos/kernel'
-patch_path = os.path.join(root, 'apps/browser/webkit/patches/sasos-offset-table-emitter.patch')
+root = (str(Path(__file__).resolve().parents[2]) + '')
+patch_path = os.path.join(root, 'apps/browser/webkit/patches/spiceos-offset-table-emitter.patch')
 upstream = os.path.join(root, 'WebKit/Source/JavaScriptCore/llint/LLIntOffsetsExtractor.cpp')
 layout_patch = os.path.join(root, 'apps/browser/webkit/patches/purecap-jsc-llint-layout-extractor.patch')
 
@@ -32,8 +33,8 @@ replay = [
     '+// lives at global scope so the WTF/JavaScriptCore headers it pulls in keep',
     '+// their original namespace nesting.',
     '+#include "PurecapOffsetTableIncludes.h"',
-    '+__attribute__((used)) static const int64_t* const sasosOffsetTableRef = []() {',
-    '+    static const int64_t sasosOffsetTable[] = {',
+    '+__attribute__((used)) static const int64_t* const spiceosOffsetTableRef = []() {',
+    '+    static const int64_t spiceosOffsetTable[] = {',
     '+        0x2e43fd66, 0x4379bfba, // OFFSET_HEADER_MAGIC',
     '+        0x5c577ac7, 0x0ff5e755, // OFFSET_MAGIC (header entry)',
     '+        0, // configuration index',
@@ -41,7 +42,7 @@ replay = [
     '+#include "PurecapOffsetTableEntries.h"',
     '+#endif',
     '+    };',
-    '+    return sasosOffsetTable;',
+    '+    return spiceosOffsetTable;',
     '+}();',
     '+',
     '+namespace JSC {',
@@ -67,8 +68,8 @@ assert b > 166
 # the same emitter body.
 replayB = [
     '+} // namespace JSC',
-    '+__attribute__((used)) static const int64_t* const sasosOffsetTableRef = []() {',
-    '+    static const int64_t sasosOffsetTable[] = {',
+    '+__attribute__((used)) static const int64_t* const spiceosOffsetTableRef = []() {',
+    '+    static const int64_t spiceosOffsetTable[] = {',
     '+        0x2e43fd66, 0x4379bfba, // OFFSET_HEADER_MAGIC',
     '+        0x5c577ac7, 0x0ff5e755, // OFFSET_MAGIC (header entry)',
     '+        0, // configuration index',
@@ -76,7 +77,7 @@ replayB = [
     '+#include "PurecapOffsetTableEntries.h"',
     '+#endif',
     '+    };',
-    '+    return sasosOffsetTable;',
+    '+    return spiceosOffsetTable;',
     '+}();',
     '+',
     '+namespace JSC {',
@@ -100,4 +101,4 @@ r1 = subprocess.run(['patch', '-p1', '--batch', '--forward', '-i', layout_patch]
 r2 = subprocess.run(['patch', '-p1', '--batch', '--forward', '-i', patch_path], cwd=tmp2, capture_output=True, text=True)
 print(r2.stdout.strip(), r2.stderr.strip())
 result = open(tmp2 + '/Source/JavaScriptCore/llint/LLIntOffsetsExtractor.cpp').read()
-print('sasosOffsetTableRef count:', result.count('sasosOffsetTableRef'))
+print('spiceosOffsetTableRef count:', result.count('spiceosOffsetTableRef'))

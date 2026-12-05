@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a native SASOS package from the standard package staging tree."""
+"""Build a native SPICEOS package from the standard package staging tree."""
 
 import argparse
 import json
@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from zlib import crc32
 
-from saspkg import DEFAULTS, checked_path, json_bytes, pack, package_metadata
+from spice import DEFAULTS, checked_path, json_bytes, pack, package_metadata
 
 
 def pack_native(stage, output):
@@ -21,7 +21,7 @@ def pack_native(stage, output):
     items = {}
     for source in root.rglob("*"):
         path = checked_path(source.relative_to(root).as_posix())
-        if path.startswith(".saspkg-"):
+        if path.split("/")[0].lower().startswith((".spice-", ".saspkg-")):
             raise ValueError(f"reserved package receipt path: SYS:{path}")
         if source.is_symlink() or not (source.is_file() or source.is_dir()):
             raise ValueError(f"unsupported staged entry: {source}")

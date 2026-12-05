@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build static ICU common and i18n libraries for the SASOS purecap sysroot."""
+"""Build static ICU common and i18n libraries for the SPICEOS purecap sysroot."""
 import argparse
 import json
 from pathlib import Path
@@ -12,7 +12,7 @@ from build_newlib_icu_data import ARCHIVE_SHA256, LOCALE_PATCH, VERSION, digest
 from probe_newlib_runtime import ROOT, run
 
 
-PUTIL_PATCH = ROOT/'apps/browser/webkit/patches/icu-78.3-sasos-putil.patch'
+PUTIL_PATCH = ROOT/'apps/browser/webkit/patches/icu-78.3-spiceos-putil.patch'
 
 
 def ninja_path(path):
@@ -58,10 +58,10 @@ def main():
             shutil.copyfile(source/'common/putil.cpp', putil)
             result = run(['patch', '--batch', '--fuzz=0', putil, PUTIL_PATCH], output/'putil-patch.log')
             if not result['passed']:
-                raise SystemExit(f'ICU SASOS platform patch failed: {result["log"]}')
+                raise SystemExit(f'ICU SPICEOS platform patch failed: {result["log"]}')
             staging.rename(platform)
     sdk = args.sdk.resolve()/'bin'
-    # ICU data is linked from the checked-in release package. SASOS has no mmap
+    # ICU data is linked from the checked-in release package. SPICEOS has no mmap
     # or host filesystem access through ICU's own platform layer.
     flags = [f for f in cxx['command'] if f != '-MD']
     flags += ['-DU_STATIC_IMPLEMENTATION', '-DUCONFIG_NO_FILE_IO=1', '-I', str(source/'common')]
@@ -92,7 +92,7 @@ def main():
                 component_flags.append('-DU_ENABLE_DYLOAD=0')
             if component == 'common' and name == 'putil.cpp':
                 path = platform/name
-                component_flags += ['-D__SASOS__=1', '-DU_HAVE_TZSET=0',
+                component_flags += ['-D__SPICEOS__=1', '-DU_HAVE_TZSET=0',
                                     '-DU_HAVE_TIMEZONE=0', '-DU_HAVE_TZNAME=0']
             lines.append(f'build {obj}: compile {ninja_path(path)}')
             lines.append(f'  icu_flags = {shlex.join(component_flags)}')

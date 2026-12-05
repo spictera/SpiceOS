@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Boot a disposable SASOSFS disk and detect the official Lure freeware data."""
+"""Boot a disposable SpiceFS disk and detect the official Lure freeware data."""
 import argparse
 from contextlib import nullcontext
 import hashlib
@@ -161,7 +161,7 @@ def main():
         names = {entry["name"] for entry in files if entry["flags"] & FLAG_USED}
         assert "scummvm.ini" in names, "ScummVM did not create its configuration"
         assert "scummvm.ini.tmp" not in names
-        print("PASS: native CHERI ScummVM detected Lure and saved scummvm.ini on SASOSFS")
+        print("PASS: native CHERI ScummVM detected Lure and saved scummvm.ini on SpiceFS")
 
 
 if __name__ == "__main__":

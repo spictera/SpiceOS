@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install the native Whisper executable, model and optional input WAV on SASOSFS."""
+"""Install the native Whisper executable, model and optional input WAV on SpiceFS."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -29,7 +29,7 @@ def check_model(model):
     audio_layers = struct.unpack_from("<I", model, 20)[0]
     text_layers = struct.unpack_from("<I", model, 36)[0]
     if audio_layers == 32 and text_layers == 4:
-        raise ValueError("Large-v3-turbo needs a newer whisper.cpp runtime. Use --download-tiny for SASOS.")
+        raise ValueError("Large-v3-turbo needs a newer whisper.cpp runtime. Use --download-tiny for SPICEOS.")
 
 
 def main():
@@ -41,7 +41,7 @@ def main():
     parser.add_argument('--program', type=Path, default=Path('build/whisper/whisper.bin'))
     args = parser.parse_args()
     if not args.disk.is_file():
-        parser.error('provide an existing SASOSFS image large enough for the model')
+        parser.error('provide an existing SpiceFS image large enough for the model')
     if bool(args.model) == args.download_tiny:
         parser.error('provide a model path or select --download-tiny')
     try:

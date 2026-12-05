@@ -1,5 +1,5 @@
-#ifndef SASOS_WORKBENCH_IDENTITY_H
-#define SASOS_WORKBENCH_IDENTITY_H
+#ifndef SPICEOS_WORKBENCH_IDENTITY_H
+#define SPICEOS_WORKBENCH_IDENTITY_H
 /* Credentials assigned by the kernel loader, never accepted from IPC payloads. */
 #define WORKBENCH_USER_ID 1001u
 #define WORKBENCH_GROUP_ID 100u

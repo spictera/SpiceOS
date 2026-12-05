@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-compile the WAMR interpreter and SASOS platform."""
+"""Cross-compile the WAMR interpreter and SPICEOS platform."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import subprocess
@@ -57,10 +57,10 @@ def main():
         interp / "wasm_interp_fast.c", interp / "wasm_loader.c",
         interp / "wasm_runtime.c",
         *sorted(utils.glob("bh_*.c")),
-        Path("apps/wasm/platform_cheri_sasos.c"),
+        Path("apps/wasm/platform_cheri_spiceos.c"),
     ]
     # The upstream generic native bridge packs capabilities into 64-bit slots.
-    # Reject that calling convention. The SASOS host registers raw, scalar imports.
+    # Reject that calling convention. The SPICEOS host registers raw, scalar imports.
     upstream = common / "wasm_runtime_common.c"
     code = upstream.read_text()
     start = code.rindex("bool\nwasm_runtime_invoke_native(")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the SASOS no-exceptions libc++ allocation and synchronization subset."""
+"""Build the SPICEOS no-exceptions libc++ allocation and synchronization subset."""
 import argparse
 from collections import Counter
 import hashlib
@@ -53,7 +53,7 @@ def main():
     # LC_* category masks. libc++ still needs these integer constants to define
     # std::locale::category; they do not grant locale creation. Keep the
     # standard glibc bit values rather than inventing an ABI.
-    site += ('\n/* SASOS: category masks only; newlocale/duplocale are absent. */\n'
+    site += ('\n/* SPICEOS: category masks only; newlocale/duplocale are absent. */\n'
              '#define LC_CTYPE_MASK 1 << 0\n#define LC_NUMERIC_MASK 1 << 1\n'
              '#define LC_TIME_MASK 1 << 2\n#define LC_COLLATE_MASK 1 << 3\n'
              '#define LC_MONETARY_MASK 1 << 4\n#define LC_MESSAGES_MASK 1 << 5\n'
@@ -65,7 +65,7 @@ def main():
                '-fno-threadsafe-statics', '-fsized-deallocation', '-fuse-cxa-atexit', '-nostdinc', '-I', config,
                '-isystem', source / 'include', '-isystem', include, '-isystem', resource / 'include',
                # Newlib's wchar.h uses __FILE; libc++ needs FILE before its cwchar using-declaration.
-               '-include', include / 'sasos/exec_pthread.h',
+               '-include', include / 'spiceos/exec_pthread.h',
                '-include', include / 'stdio.h', '-MD',
                # libc++ forwards newlib's <locale.h>, which needs locale_t and
                # isascii. newlib exposes those through its default/XSI surface,

@@ -1,17 +1,18 @@
+from pathlib import Path
 import os
 
-os.chdir('/home/daleto/apricote/sasos/kernel/apps/browser/webkit/patches')
+os.chdir((str(Path(__file__).resolve().parents[2]) + '/apps/browser/webkit/patches'))
 emitter = '''// asm.rb scans the raw bytes of the linked binary for the offlineasm magic
 // numbers rather than executing the program. Replay the measured frame-layout
-// table (.sasos_frame_layout) as an offlineasm offsets section: wrap each 48
+// table (.spiceos_frame_layout) as an offlineasm offsets section: wrap each 48
 // byte entry in the OFFSET_HEADER_MAGIC/OFFSET_MAGIC prologue so asm.rb finds
 // it in the raw bytes of the object file. The replay only needs the entry
 // section symbols, not the whole JSC runtime.
 #if __has_include("PurecapOffsetTableIncludes.h")
 #include "PurecapOffsetTableIncludes.h"
 #endif
-__attribute__((used)) static const int64_t* const sasosOffsetTableRef = []() {
-    static const int64_t sasosOffsetTable[] = {
+__attribute__((used)) static const int64_t* const spiceosOffsetTableRef = []() {
+    static const int64_t spiceosOffsetTable[] = {
         0x2e43fd66, 0x4379bfba, // OFFSET_HEADER_MAGIC
         0x5c577ac7, 0x0ff5e755, // OFFSET_MAGIC (header entry)
         0, // configuration index
@@ -19,7 +20,7 @@ __attribute__((used)) static const int64_t* const sasosOffsetTableRef = []() {
 #include "PurecapOffsetTableEntries.h"
 #endif
     };
-    return sasosOffsetTable;
+    return spiceosOffsetTable;
 }();'''.split('\n')
 
 header = [
@@ -34,5 +35,5 @@ hunk += [' ' + c for c in ctx]
 hunk += ['+' + l for l in emitter]
 
 patch = '\n'.join(header + hunk) + '\n'
-open('sasos-offset-table-emitter.patch', 'w').write(patch)
+open('spiceos-offset-table-emitter.patch', 'w').write(patch)
 print(patch)

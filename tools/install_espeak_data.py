@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install eSpeak NG dictionaries, voices, and narrator.bin onto a SASOSFS disk."""
+"""Install eSpeak NG dictionaries, voices, and narrator.bin onto a SpiceFS disk."""
 
 import sys
 from pathlib import Path

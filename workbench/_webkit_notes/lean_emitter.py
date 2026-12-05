@@ -1,3 +1,4 @@
+from pathlib import Path
 """Make PurecapOffsetTableIncludes.h mirror the extractor's own include list.
 
 The replay emitter appended to LLIntOffsetsExtractor.cpp currently re-includes
@@ -14,8 +15,8 @@ and build_webkit_runtime.py stops generating the includes header.
 """
 import os, subprocess, shutil
 
-ROOT = '/home/daleto/apricote/sasos/kernel'
-patch_path = os.path.join(ROOT, 'apps/browser/webkit/patches/sasos-offset-table-emitter.patch')
+ROOT = (str(Path(__file__).resolve().parents[2]) + '')
+patch_path = os.path.join(ROOT, 'apps/browser/webkit/patches/spiceos-offset-table-emitter.patch')
 
 emitter = '''// asm.rb scans the raw bytes of the linked binary for the offlineasm magic
 // numbers rather than executing the program. The layout probe already measured
@@ -23,14 +24,14 @@ emitter = '''// asm.rb scans the raw bytes of the linked binary for the offlinea
 // literal values, so replaying it needs no JSC headers at all: only the magic
 // framing asm.rb greps for.
 #if __has_include("PurecapOffsetTableEntries.h")
-__attribute__((used)) static const int64_t* const sasosOffsetTableRef = []() {
-    static const int64_t sasosOffsetTable[] = {
+__attribute__((used)) static const int64_t* const spiceosOffsetTableRef = []() {
+    static const int64_t spiceosOffsetTable[] = {
         0x2e43fd66, 0x4379bfba, // OFFSET_HEADER_MAGIC
         0x5c577ac7, 0x0ff5e755, // OFFSET_MAGIC (header entry)
         0, // configuration index
 #include "PurecapOffsetTableEntries.h"
     };
-    return sasosOffsetTable;
+    return spiceosOffsetTable;
 }();
 #endif'''
 
@@ -60,4 +61,4 @@ r = subprocess.run(['patch', '-p1', '--batch', '--forward', '-i', os.path.abspat
                    cwd=tmp, capture_output=True, text=True)
 print(r.stdout.strip(), r.stderr.strip())
 result = open(tmp + '/Source/JavaScriptCore/llint/LLIntOffsetsExtractor.cpp').read()
-print('emitter count:', result.count('sasosOffsetTableRef'))
+print('emitter count:', result.count('spiceosOffsetTableRef'))

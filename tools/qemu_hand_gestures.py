@@ -203,7 +203,7 @@ class MediaPipeHands:
                 text += " - hold or move for next gesture"
             cv2.putText(frame, text, (12, 29), cv2.FONT_HERSHEY_SIMPLEX,
                         .61, (60, 240, 90), 2, cv2.LINE_AA)
-            cv2.imshow("SASOS gesture camera", frame)
+            cv2.imshow("SPICEOS gesture camera", frame)
             cv2.waitKey(1)
         pixels = rgb.astype(self.np.uint16)
         gray = (77*pixels[:,:,0] + 150*pixels[:,:,1] + 29*pixels[:,:,2]) >> 8
