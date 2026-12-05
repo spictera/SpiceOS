@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+<metadata>
+<ambient:icondata xmlns:ambient="http://www.morphos-team.net/morphos-icon-metadata/v1">
+<image href="def_disk.png"/>
+</ambient:icondata>
+</metadata>
+<rect x="6" y="4" width="20" height="24" fill="#d5dbe3"/>
+<rect x="6" y="4" width="20" height="4" fill="#f4f7fb"/>
+<rect x="14" y="6" width="4" height="2" fill="#9aa3ad"/>
+<rect x="8" y="10" width="16" height="8" fill="#1f4e9a"/>
+<rect x="10" y="21" width="12" height="2" fill="#8b93a0"/>
+</svg>

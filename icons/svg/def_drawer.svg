@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+<metadata>
+<ambient:icondata xmlns:ambient="http://www.morphos-team.net/morphos-icon-metadata/v1">
+<image href="def_drawer.png"/>
+</ambient:icondata>
+</metadata>
+<rect x="2" y="8" width="14" height="4" fill="#c4923a"/>
+<rect x="2" y="11" width="28" height="16" fill="#e2b84a"/>
+<rect x="2" y="11" width="28" height="4" fill="#f6e2a0"/>
+<rect x="4" y="18" width="24" height="2" fill="#a87428"/>
+</svg>
