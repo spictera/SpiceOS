@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Run Exec allocation/capability/SMP tests in CHERI QEMU on a disposable disk."""
+import argparse
+import hashlib
+import json
+import math
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+ROOT = Path(__file__).resolve().parent.parent
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--qemu', default='/home/daleto/cheri/output/sdk/bin/qemu-system-riscv64cheri')
+    parser.add_argument('--accel',default='tcg,thread=single')
+    parser.add_argument('--timeout', type=float, default=90, help='Overall host timeout in seconds (default: 90)')
+    parser.add_argument('--kernel', type=Path, default=ROOT / 'kernel-memory-test.elf')
+    parser.add_argument('--disk', type=Path, default=ROOT / 'qemu-sasosfs-v2.img')
+    parser.add_argument('--output', type=Path, help='New directory in which to keep evidence')
+    parser.add_argument('--require-marker', action='append', default=[],
+                        help='Additional serial success marker required')
+    parser.add_argument('--program', type=Path, help='Install the loaded newlib acceptance image as NewlibTest')
+    parser.add_argument('--fresh-disk', action='store_true',
+                        help='Use a fresh disposable filesystem instead of copying --disk')
+    args = parser.parse_args()
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        parser.error('--timeout must be finite and positive')
+    with tempfile.TemporaryDirectory(prefix='exec-memory-') as temp:
+        work = Path(temp)
+        if args.output:
+            args.output.mkdir(parents=True, exist_ok=False)
+            work = args.output.resolve()
+        disk = work / 'disk.img'
+        serial = work / 'serial.log'
+        if args.fresh_disk:
+            disk.write_bytes(bytes(16 * 1024 * 1024))
+        else:
+            shutil.copyfile(args.disk, disk)
+        subprocess.run(['python3', str(ROOT / 'tools/install_workbench.py'), str(disk),
+                        str(ROOT / 'workbench.bin')], check=True)
+        if args.program:
+            from install_workbench import install_entries
+            install_entries(str(disk), [('NewlibTest', args.program.read_bytes()), ('NewlibReturn', args.program.read_bytes())])
+        command = [args.qemu, '-M', 'virt', '-m', '1G', '-smp', '2', '-accel', args.accel, '-cpu', 'any', '-display', 'none',
+                   '-monitor', 'none', '-serial', 'file:' + str(serial), '-bios', 'none',
+                   '-kernel', str(args.kernel.resolve()), '-global', 'virtio-mmio.force-legacy=false',
+                   '-drive', f'if=none,id=disk0,format=raw,file={disk}', '-device', 'virtio-blk-device,drive=disk0',
+                   '-device', 'virtio-keyboard-device', '-device', 'virtio-gpu-device', '-device', 'virtio-mouse-device',
+                   '-netdev', 'user,id=net0', '-device', 'virtio-net-device,netdev=net0',
+                   '-object', 'rng-random,id=rng0,filename=/dev/urandom', '-device', 'virtio-rng-device,rng=rng0']
+        with (work / 'qemu.log').open('w') as log:
+            process = subprocess.Popen(command, stdout=log, stderr=log)
+            try:
+                deadline = time.monotonic() + args.timeout
+                while time.monotonic() < deadline:
+                    text = serial.read_text(errors='replace') if serial.exists() else ''
+                    if 'FAILED' in text or 'memory check failed:' in text or 'newlib check failed:' in text or 'TRAP ' in text:
+                        raise AssertionError(text)
+                    if ('memory API and CHERI bounds tests passed' in text and
+                        text.count('SMP memory worker passed') == 2 and
+                        text.count('all floating-point registers and rounding state survived preemption') == 2 and
+                        'LVGL first frame presented' in text and
+                        'dos.library file, directory, and command tests passed' in text and
+                        all(marker in text for marker in args.require_marker)):
+                        (work / 'result.json').write_text(json.dumps({
+                            'passed': True, 'kernel': str(args.kernel.resolve()),
+                            'kernel_sha256': hashlib.sha256(args.kernel.read_bytes()).hexdigest(),
+                            'accel': args.accel, 'harts': 2, 'host_timeout': args.timeout,
+                            'required_markers': args.require_marker,
+                            'program': str(args.program.resolve()) if args.program else None,
+                            'program_sha256': hashlib.sha256(args.program.read_bytes()).hexdigest() if args.program else None,
+                            'serial_log': str(serial),
+                        }, indent=2) + '\n')
+                        print('PASS: CHERI bounds/permissions, memory APIs, both hart workers, LVGL and DOS boot')
+                        if args.output:
+                            print('Evidence: ' + str(work))
+                        return
+                    if process.poll() is not None:
+                        raise AssertionError((work / 'qemu.log').read_text() + '\n' + text)
+                    time.sleep(.1)
+                raise AssertionError('QEMU memory test timed out:\n' + text)
+            finally:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+if __name__ == '__main__':
+    main()

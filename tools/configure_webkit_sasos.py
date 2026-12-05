@@ -1,0 +1,353 @@
+#!/usr/bin/env python3
+"""Attempt real JSCOnly CMake configuration/build with an isolated SASOS toolchain."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shlex
+import sys
+import shutil
+import subprocess
+from probe_newlib_runtime import FLAGS, ROOT, run
+from build_webkit_runtime import REVISION, stage_bmalloc
+from webkit_offset_table import replay_table
+from stage_webkit_cloop import stage_cloop
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def cmake_string(value):
+    value=str(value)
+    equals='='
+    while ']'+equals+']' in value: equals+='='
+    return '['+equals+'['+value+']'+equals+']'
+
+
+def stage_cmake_source(source, destination, overlay):
+    """Copy CMake configuration, symlink unchanged source without editing upstream."""
+    destination.mkdir(exist_ok=True)
+    for entry in source.iterdir():
+        if entry.name in ('.git', 'Source'):
+            continue
+        target = destination / entry.name
+        if not target.exists():
+            target.symlink_to(entry, target_is_directory=entry.is_dir())
+    staged_source = destination / 'Source'
+    staged_source.mkdir(exist_ok=True)
+    for entry in (source / 'Source').iterdir():
+        target = staged_source / entry.name
+        if entry.name == 'cmake':
+            shutil.copytree(entry, target, dirs_exist_ok=True)
+        elif entry.name == 'bmalloc':
+            bmalloc_overlay = stage_bmalloc(source, staged_source)
+        elif not target.exists():
+            target.symlink_to(entry, target_is_directory=entry.is_dir())
+    common = staged_source / 'cmake/WebKitCommon.cmake'
+    original = common.read_text()
+    pinned = subprocess.check_output(['git', '-C', str(source), 'show',
+                                      REVISION + ':Source/cmake/WebKitCommon.cmake'])
+    if common.read_bytes() != pinned:
+        raise RuntimeError('WebKitCommon.cmake differs from pinned upstream')
+    anchor = '    if (UNIX)\n        if (APPLE)'
+    if original.count(anchor) != 1:
+        raise RuntimeError('Pinned WebKit OS detection changed')
+    common.write_text(original.replace(anchor,
+        '    if (CMAKE_SYSTEM_NAME STREQUAL "SASOS")\n'
+        '        set(WTF_OS_SASOS 1)\n'
+        '    elseif (UNIX)\n        if (APPLE)'))
+    platform = staged_source / 'cmake/Platform/SASOS.cmake'
+    platform.parent.mkdir(exist_ok=True)
+    platform.write_text('# SASOS has no implied Unix services or dynamic loader.\n'
+                        'include(Platform/Generic)\nset(CMAKE_DL_LIBS "")\n')
+    options = staged_source / 'cmake/OptionsJSCOnly.cmake'
+    pinned_options = subprocess.check_output(['git', '-C', str(source), 'show',
+                                              REVISION + ':Source/cmake/OptionsJSCOnly.cmake'])
+    if options.read_bytes() != pinned_options or not pinned_options.startswith(b'find_package(Threads REQUIRED)\n'):
+        raise RuntimeError('OptionsJSCOnly.cmake differs from the expected pinned upstream')
+    options.write_text(options.read_text().replace('find_package(Threads REQUIRED)\n',
+        'if (CMAKE_SYSTEM_NAME STREQUAL "SASOS")\n'
+        '    include(SasosThreads)\n'
+        'else ()\n'
+        '    find_package(Threads REQUIRED)\n'
+        'endif ()\n', 1))
+    macros = staged_source / 'cmake/WebKitMacros.cmake'
+    pinned_macros = subprocess.check_output(['git', '-C', str(source), 'show',
+                                            REVISION + ':Source/cmake/WebKitMacros.cmake'])
+    if macros.read_bytes() != pinned_macros:
+        raise RuntimeError('WebKitMacros.cmake differs from pinned upstream')
+    # CMake's copy and symlink commands cannot see Clang's source overlay.
+    # Retain the upstream header lists and select the patched source for export.
+    header_source = '        if (opt_FLATTENED)\n'
+    export_macros = macros.read_text()
+    start = export_macros.index('function(WEBKIT_COPY_FILES ')
+    stop = export_macros.index('endfunction()', export_macros.index('function(WEBKIT_SYMLINK_FILES ', start))
+    export_functions = export_macros[start:stop]
+    if export_functions.count(header_source) != 2:
+        raise RuntimeError('Pinned WebKit header export macros changed')
+    export_functions = export_functions.replace(header_source,
+        '        file(RELATIVE_PATH sasos_relative_source "${CMAKE_SOURCE_DIR}" "${src_file}")\n'
+        f'        set(sasos_overlay {cmake_string(overlay)})\n'
+        '        if (EXISTS "${sasos_overlay}/${sasos_relative_source}")\n'
+        '            set(src_file "${sasos_overlay}/${sasos_relative_source}")\n'
+        '        endif ()\n' + header_source)
+    macros.write_text(export_macros[:start] + export_functions + export_macros[stop:])
+    adapter_dir = ROOT/'apps/browser/webkit/port/cmake'
+    adapter_files = [adapter_dir/name for name in ('SasosThreads.cmake', 'SasosThreadsProbe.cpp', 'SasosICUProbe.cpp')]
+    for adapter in adapter_files:
+        shutil.copyfile(adapter, staged_source/'cmake'/adapter.name)
+    return [common, platform, options, macros, *adapter_files, *bmalloc_overlay]
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--candidate',type=Path,default=ROOT/'build/runtime/newlib-purecap')
+    parser.add_argument('--webkit',type=Path,default=ROOT/'WebKit')
+    parser.add_argument('--output',type=Path,help='Isolated CMake evidence/build directory')
+    parser.add_argument('--ruby',type=Path,help='Real host Ruby interpreter, if not on PATH')
+    parser.add_argument('--jobs',type=int,default=2)
+    parser.add_argument('--build-jsc', action='store_true',
+                        help='Build the JavaScriptCore target after the WTF build')
+    args=parser.parse_args()
+    local_ruby=ROOT/'build/host-tools/bin/ruby'
+    if args.ruby is None and local_ruby.is_file():args.ruby=local_ruby
+    if args.jobs<1:parser.error('--jobs must be positive')
+    candidate,source=args.candidate.resolve(),args.webkit.resolve()
+    for tool in ('cmake','ninja'):
+        if not shutil.which(tool):parser.error(f'host {tool} is required')
+    cxx_path=candidate/'cxx/report.json';port_path=candidate/'webkit-runtime/report.json'
+    if not cxx_path.exists() or not port_path.exists():parser.error('run make webkit-runtime first')
+    cxx=json.loads(cxx_path.read_text());port=json.loads(port_path.read_text())
+    if not cxx['passed'] or not port['passed']:parser.error('runtime/overlay checks did not pass')
+    for path,h in {**port['inputs'],**port['patches']}.items():
+        if digest(Path(path))!=h:parser.error(f'overlay input changed: {path}; run make webkit-runtime')
+    revision=subprocess.check_output(['git','-C',source,'rev-parse','HEAD'],text=True).strip()
+    if revision!=REVISION:parser.error('WebKit revision differs from the recorded baseline')
+    out=args.output.resolve() if args.output else candidate/'webkit-cmake'
+    out.mkdir(parents=True, exist_ok=True)
+    (out/'configure-in-progress').touch()
+    staged=out/'source'
+    overlay=candidate/'webkit-runtime/overlay'
+    cmake_overlay=stage_cmake_source(source,staged,overlay)
+    sdk=Path(cxx['command'][0]).parent
+    sysroot=candidate/'sysroot'
+    resource=Path(subprocess.check_output([sdk/'clang','-print-resource-dir'],text=True).strip())
+    mappings=[]
+    overlay_files = sorted(path for path in overlay.rglob('*') if path.is_file())
+    for path in overlay_files:
+        for base in (source,staged):
+            mappings.append({'type':'file','name':str(base/path.relative_to(overlay)),
+                             'external-contents':str(path)})
+    overlay_digest = hashlib.sha256(''.join(digest(path) for path in overlay_files).encode()).hexdigest()
+    vfs=out/f'source-vfs-{overlay_digest[:16]}.json'
+    vfs.write_text(json.dumps({'version':0,'case-sensitive':True,'use-external-names':False,'roots':mappings},indent=2)+'\n')
+    cflags=[*FLAGS,'-fPIC','-nostdinc','-I',str(sysroot/'usr/include'),
+            '-isystem',str(resource/'include'),'-D__SASOS__=1','-ivfsoverlay',str(vfs)]
+    # Probe executables stay minimal. WebKit itself needs POSIX/XSI declarations
+    # (locale_t, strnlen, ...) that the bare freestanding target hides.
+    webkit_feature_flags = ['-D_GNU_SOURCE']
+    # Application C++ uses normal main linkage. Freestanding C++ mangles main;
+    # with GC enabled that also exposes an installed CHERI LLD PCC-padding bug.
+    # Kernel/runtime compiler flags are unchanged; no OS services are inferred.
+    cxxflags=[f for f in cxx['command'][1:] if f not in ('-MD','-MMD','-ffreestanding')]
+    cxxflags += webkit_feature_flags
+    # Select the staged purecap value/JSValue/register/frame experiments for the
+    # real CMake build; the runtime harness only defined them for its compile checks.
+    cxxflags+=['-DJSC_PURECAP_VALUE_EXPERIMENT=1','-DJSC_PURECAP_JSVALUE_EXPERIMENT=1',
+               '-DJSC_PURECAP_REGISTER_EXPERIMENT=1','-DJSC_PURECAP_FRAME_EXPERIMENT=1',
+               # These are the same operand and isolated-dispatch profiles that
+               # test_webkit_frames.cpp accepts. Without them LLIntCLoop.h
+               # intentionally refuses an unverified engine entry.
+               '-DJSC_PURECAP_CLOOP_OPERAND_EXPERIMENT=1',
+               '-DJSC_PURECAP_CLOOP_DISPATCH_EXPERIMENT=1',
+               '-DJSC_PURECAP_LAYOUT_EXTRACTOR_EXPERIMENT=1','-DUSE_SYSTEM_MALLOC=1',
+               '-idirafter',str(overlay/'Source/WTF/wtf'),
+               '-idirafter',str(overlay/'Source/JavaScriptCore/llint'),
+               '-idirafter',str(overlay/'Source/JavaScriptCore/interpreter'),
+               '-I',str(overlay/'Source/JavaScriptCore/heap'),
+               '-I',str(overlay/'Source/JavaScriptCore')]
+    cxxflags+=['-D__SASOS__=1','-ivfsoverlay',str(vfs),
+               '-idirafter',str(overlay/'Source/WTF'),
+               '-idirafter',str(overlay/'Source/JavaScriptCore/heap'),
+               '-idirafter',str(overlay/'Source/JavaScriptCore/bytecode'),
+               '-idirafter',str(overlay/'Source/JavaScriptCore/runtime')]
+    # Reserve the generated-header search path before writing the toolchain.
+    # The replay header is created only after CMake generates its prerequisites.
+    cxxflags += ['-I', str(out/'build/JavaScriptCore/DerivedSources')]
+    # Headers that exist both in the staged overlay and in the source checkout
+    # must resolve to the patched copy. The VFS mapping alone is not enough:
+    # CMake emits -I entries for real source directories that win the search.
+    # Restrict this precedence to the isolated worktree, never a mixed checkout.
+    if (ROOT/'build/webkit-jsc-source').resolve() == source:
+        cxxflags += ['-I', str(overlay/'Source/JavaScriptCore'),
+                     '-I', str(overlay/'Source/JavaScriptCore/API'),
+                     '-I', str(overlay/'Source/JavaScriptCore/heap'),
+                     '-I', str(overlay/'Source/WTF/wtf')]
+    libc=candidate/'exec-allocator/libc-exec.a';libm=candidate/'build/libm.a';libcxx=candidate/'cxx/libcxx-exec.a'
+    settings={
+        'CMAKE_SYSTEM_NAME':'SASOS','CMAKE_MODULE_PATH':staged/'Source/cmake','CMAKE_SYSTEM_PROCESSOR':'riscv64',
+        'CMAKE_C_COMPILER':sdk/'clang','CMAKE_CXX_COMPILER':sdk/'clang++',
+        'CMAKE_C_COMPILER_TARGET':'riscv64-unknown-elf','CMAKE_CXX_COMPILER_TARGET':'riscv64-unknown-elf',
+        'CMAKE_AR':sdk/'llvm-ar','CMAKE_RANLIB':sdk/'llvm-ranlib','CMAKE_SYSROOT':sysroot,
+        'CMAKE_PREFIX_PATH':sysroot/'usr',
+        'CMAKE_FIND_ROOT_PATH':sysroot,'CMAKE_FIND_ROOT_PATH_MODE_PROGRAM':'NEVER',
+        'CMAKE_FIND_ROOT_PATH_MODE_LIBRARY':'ONLY','CMAKE_FIND_ROOT_PATH_MODE_INCLUDE':'ONLY',
+        'CMAKE_FIND_ROOT_PATH_MODE_PACKAGE':'ONLY','CMAKE_FIND_USE_PACKAGE_REGISTRY':'FALSE',
+        'CMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY':'FALSE',
+        'CMAKE_TRY_COMPILE_TARGET_TYPE':'EXECUTABLE',
+        # Probe projects consume only this toolchain. The real JSC project also
+        # receives the same flags as cache variables, because a --fresh reload of
+        # the toolchain can otherwise discard them.
+        'CMAKE_C_FLAGS_INIT':shlex.join(cflags),'CMAKE_CXX_FLAGS_INIT':shlex.join(cxxflags),
+        # Link-check entry only: this is not an application startup/loader image.
+        'CMAKE_EXE_LINKER_FLAGS_INIT':'-nostdlib -fuse-ld=lld -Wl,-e,main -Wl,--gc-sections',
+        'CMAKE_C_STANDARD_LIBRARIES_INIT':shlex.join(map(str,(libc,libm))),
+        'CMAKE_CXX_STANDARD_LIBRARIES_INIT':shlex.join(map(str,(libcxx,libc,libm))),
+    }
+    toolchain=out/'sasos-toolchain.cmake'
+    toolchain.write_text('# Generated SASOS link-check toolchain; no pthread/ICU availability is preseeded.\n'+
+                         ''.join(f'set({key} {cmake_string(value)})\n' for key,value in settings.items()))
+    env=os.environ.copy()
+    # Ruby reads its backend directly; Clang's VFS overlay does not affect it.
+    # asm.rb appends its own directory, so the staged backend takes precedence.
+    cloop_backend, cloop_patch = stage_cloop(source, out/'offlineasm-backend')
+    env['RUBYLIB'] = str(cloop_backend.parent) + (
+        os.pathsep + env['RUBYLIB'] if env.get('RUBYLIB') else '')
+    for key in ('CMAKE_PREFIX_PATH','ICU_ROOT','ICU_ROOT_DIR','PKG_CONFIG_PATH'):env.pop(key,None)
+    env['PKG_CONFIG_SYSROOT_DIR']=str(sysroot)
+    env['PKG_CONFIG_LIBDIR']=str(sysroot/'usr/lib/pkgconfig')+':'+str(sysroot/'usr/share/pkgconfig')
+    common=['cmake','--fresh','-G','Ninja',f'-DCMAKE_TOOLCHAIN_FILE={toolchain}','-DCMAKE_BUILD_TYPE=Release']
+    projects={
+        'bootstrap':'project(SasosLinkCheck LANGUAGES C CXX)\nadd_executable(c c.c)\nadd_executable(cxx cxx.cpp)\n',
+        'threads':'project(SasosThreads LANGUAGES C CXX)\nfind_package(Threads REQUIRED)\n',
+        'sasos_threads':'project(SasosExecThreads LANGUAGES CXX)\ninclude(SasosThreads)\n'
+                       'add_executable(threads_consumer threads.cpp)\n'
+                       'target_link_libraries(threads_consumer PRIVATE Threads::Threads)\n',
+        'icu':'project(SasosICU LANGUAGES C CXX)\nfind_package(ICU 70.1 REQUIRED COMPONENTS data i18n uc)\n'
+              'add_executable(icu_consumer icu.cpp)\n'
+              'target_link_libraries(icu_consumer PRIVATE ICU::i18n ICU::uc ICU::data)\n',
+    }
+    checks={}
+    for name,body in projects.items():
+        directory=out/f'probe-{name}';directory.mkdir(exist_ok=True)
+        (directory/'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.20)\n'+body)
+        if name=='bootstrap':
+            (directory/'c.c').write_text('#include <stdlib.h>\nint main(void){void*p=malloc(17);free(p);return 0;}\n')
+            (directory/'cxx.cpp').write_text('#include <memory>\nint main(){auto p=std::make_unique<int>(17);return *p==17?0:1;}\n')
+        elif name=='sasos_threads':
+            shutil.copyfile(staged/'Source/cmake/SasosThreadsProbe.cpp', directory/'threads.cpp')
+        elif name=='icu':
+            shutil.copyfile(staged/'Source/cmake/SasosICUProbe.cpp', directory/'icu.cpp')
+        build=out/f'probe-{name}-build'
+        check=run([*common,'-S',directory,'-B',build],out/f'{name}-configure.log',env=env)
+        if name in ('bootstrap','sasos_threads','icu') and check['passed']:
+            check['build']=run(['cmake','--build',build,'--parallel',str(args.jobs)],out/f'{name}-build.log',env=env)
+        checks[name]=check
+    build=out/'build'
+    configure=[*common,'-S',staged,'-B',build,'-DPORT=JSCOnly','-DENABLE_STATIC_JSC=ON',
+               '-DEVENT_LOOP_TYPE=Generic','-DENABLE_JIT=OFF','-DENABLE_DFG_JIT=OFF','-DENABLE_FTL_JIT=OFF',
+               '-DENABLE_WEBASSEMBLY=OFF','-DENABLE_C_LOOP=ON','-DUSE_SYSTEM_MALLOC=ON','-DUSE_MIMALLOC=OFF',
+               '-DUSE_LIBBACKTRACE=OFF','-DENABLE_JSC_GLIB_API=OFF','-DENABLE_TOOLS=OFF',
+               '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON','-DDEVELOPER_MODE=OFF',
+               '-DCMAKE_C_FLAGS='+shlex.join([*cflags, *webkit_feature_flags]),
+               '-DCMAKE_CXX_FLAGS='+shlex.join(cxxflags)]
+    if args.ruby:configure.append(f'-DRuby_EXECUTABLE={args.ruby.resolve()}')
+    # Replay the generated offlineasm offset table with the magic numbers that
+    # asm.rb scans for in the linked extractor binary. asm.rb never executes the
+    # extractor; the static table in .rodata carries header magic, entry magic,
+    # and every offset/size/const value measured with the purecap layouts.
+    checks['webkit_configure']=run(configure,out/'webkit-configure.log',env=env)
+    commands_path = build/'compile_commands.json'
+    commands = json.loads(commands_path.read_text()) if commands_path.exists() else []
+    required_flags = ('-DJSC_PURECAP_VALUE_EXPERIMENT=1', '-DJSC_PURECAP_FRAME_EXPERIMENT=1',
+                      '-DJSC_PURECAP_CLOOP_OPERAND_EXPERIMENT=1',
+                      '-DJSC_PURECAP_CLOOP_DISPATCH_EXPERIMENT=1', '-D__SASOS__=1')
+    missing = [flag for flag in required_flags
+               if not any(flag in shlex.split(entry['command']) for entry in commands)]
+    checks['compile_flags'] = {'passed': bool(commands) and not missing, 'commands': len(commands),
+                               'missing': missing,
+                               'scope': 'Target compile commands, not interpreter runtime'}
+    if args.build_jsc and checks['webkit_configure']['passed'] and checks['compile_flags']['passed']:
+        # These targets do not depend on the final offsets extractor or LLInt
+        # assembly. Build them first even if stale headers already exist.
+        checks['offset_prerequisites'] = run([
+            'cmake', '--build', build, '--target',
+            'JavaScriptCore/DerivedSources/LLIntDesiredOffsets.h',
+            'JavaScriptCore_CopyHeaders', 'JavaScriptCore_CopyPrivateHeaders',
+            'WTF_CopyHeaders', 'bmalloc_CopyHeaders', 'bmalloc_CopyPrivateHeaders',
+            '--parallel', str(args.jobs)], out/'offset-prerequisites.log', env=env)
+    offsets_header = build/'JavaScriptCore/DerivedSources/LLIntDesiredOffsets.h'
+    entries_header = build/'JavaScriptCore/DerivedSources/PurecapOffsetTableEntries.h'
+    if args.build_jsc and checks.get('offset_prerequisites', {}).get('passed', False):
+        replay, configuration_index, entry_count = replay_table(offsets_header.read_text())
+        entries_header.write_text(replay)
+        checks['offset_table'] = {'passed': True, 'configuration_index': configuration_index,
+                                 'entry_count': entry_count,
+                                 'scope': 'Framing only; not interpreter ABI validation'}
+        # Fold the symbolic OFFLINE_ASM_*/sizeof/constValue tokens into literal
+        # values now: the replay emitter appended to LLIntOffsetsExtractor.cpp
+        # must compile without JSC headers, and asm.rb only greps .rodata bytes.
+        (build/'.sasos-fold-flags.json').write_text(__import__('json').dumps(
+            [str(x) for x in cxxflags] + ['-I', str(candidate/'webkit-runtime')]))
+        fold = run([sys.executable, ROOT/'tools/fold_replay.py', entries_header, build,
+                    candidate/'webkit-runtime'], out/'fold-replay.log', env=env)
+        checks['fold_replay']=fold
+        if fold['passed']:
+            checks['llint_generation'] = run([
+                'cmake', '--build', build, '--target',
+                'JavaScriptCore/DerivedSources/LLIntAssembly.h',
+                '--parallel', str(args.jobs)], out/'llint-generation.log', env=env)
+    checks['wtf_build']={'attempted':False,'reason':'WebKit configuration did not complete'}
+    if checks['webkit_configure']['passed'] and checks.get('fold_replay', {'passed': True})['passed']:
+        checks['wtf_build']=run(['cmake','--build',build,'--target','WTF','--parallel',str(args.jobs)],out/'wtf-build.log',env=env)
+        checks['wtf_build']['attempted']=True
+    bootstrap_ok=checks['bootstrap']['passed'] and checks['bootstrap'].get('build',{}).get('passed',False)
+    threads_ok=checks['sasos_threads']['passed'] and checks['sasos_threads'].get('build',{}).get('passed',False)
+    icu_ok=checks['icu']['passed'] and checks['icu'].get('build',{}).get('passed',False)
+    passed=bootstrap_ok and threads_ok and icu_ok and checks['webkit_configure']['passed'] and checks['wtf_build'].get('passed',False)
+    if args.build_jsc:
+        checks['javascriptcore_build'] = {
+            'attempted': False, 'reason': 'SASOS configuration or dependency build failed',
+        }
+        passed = (passed and checks.get('compile_flags', {}).get('passed', False)
+                  and checks.get('offset_prerequisites', {}).get('passed', False)
+                  and checks.get('fold_replay', {}).get('passed', False)
+                  and checks.get('llint_generation', {}).get('passed', False))
+        if passed:
+            checks['javascriptcore_build'] = run(
+                ['cmake', '--build', build, '--target', 'JavaScriptCore', '--parallel', str(args.jobs)],
+                out/'javascriptcore-build.log', env=env)
+            checks['javascriptcore_build']['attempted'] = True
+        passed = passed and checks['javascriptcore_build'].get('passed', False)
+    inputs={str(path):digest(path) for path in (*cmake_overlay,Path(__file__).resolve(),
+        ROOT/'tools/webkit_offset_table.py', ROOT/'tools/fold_replay.py',
+        ROOT/'tools/stage_webkit_cloop.py', cloop_backend, cloop_patch,
+        toolchain,vfs,cxx_path,port_path,libc,libcxx,libm,
+        source/'Source/cmake/OptionsJSCOnly.cmake',source/'Source/cmake/WebKitMacros.cmake',
+        source/'Source/WTF/wtf/PlatformJSCOnly.cmake')}
+    inputs[str(source/'Source/cmake/WebKitCommon.cmake')]=digest(source/'Source/cmake/WebKitCommon.cmake')
+    if args.ruby:inputs[str(args.ruby.resolve())]=digest(args.ruby.resolve())
+    ruby_manifest=ROOT/'build/host-tools/ruby-packages/manifest.json'
+    if args.ruby==local_ruby and ruby_manifest.exists():inputs[str(ruby_manifest)]=digest(ruby_manifest)
+    report={'passed':passed,'revision':revision,'checks':checks,'toolchain':str(toolchain),'inputs':inputs,
+            'bootstrap_is_link_only':True,'host_tools':{t:shutil.which(t) for t in ('cmake','ninja','ruby','perl','python3')},
+            'target_dependency_search':'sysroot only; host programs allowed; executable link checks, no cached successes',
+            'selected_jsc_only_platform':'Upstream non-Windows JSCOnly selects POSIX memory/threading sources; SASOS adaptation remains.',
+            'ruby_override':str(args.ruby) if args.ruby else None,
+            'ready_for_javascriptcore':checks.get('javascriptcore_build', {}).get('passed', False),
+            'scope':'SASOS JSCOnly cross-build. No application link or runtime checks.'}
+    (out/'report.json').write_text(json.dumps(report,indent=2)+'\n')
+    # build_webkit_runtime.py must not restage the overlay from a snapshot this
+    # run only just wrote; the marker is unambiguous even though the driver's
+    # own log name does not follow the output directory.
+    (out/'configure-in-progress').unlink(missing_ok=True)
+    for name,check in checks.items():
+        check_ok=check.get('passed') and check.get('build',{}).get('passed',True)
+        print(('NOT ATTEMPTED' if check.get('attempted') is False else 'PASS' if check_ok else 'BLOCKED')+': '+name)
+    print(f'Evidence: {out/"report.json"}')
+    raise SystemExit(0 if passed else 1)
+
+
+if __name__=='__main__':main()

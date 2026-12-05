@@ -1,0 +1,177 @@
+/* Exercise every callee-saved capability register across a nonlocal jump. */
+.text
+.balign 16
+.global NewlibJumpRegisterProbe
+.type NewlibJumpRegisterProbe,@function
+NewlibJumpRegisterProbe:
+ cincoffset csp,csp,-256
+ csc cs0,0(csp)
+ csc cs1,16(csp)
+ csc cs2,32(csp)
+ csc cs3,48(csp)
+ csc cs4,64(csp)
+ csc cs5,80(csp)
+ csc cs6,96(csp)
+ csc cs7,112(csp)
+ csc cs8,128(csp)
+ csc cs9,144(csp)
+ csc cs10,160(csp)
+ csc cs11,176(csp)
+ csc cra,192(csp)
+ csc ca0,208(csp)
+ csc ca1,224(csp)
+ csc ca2,240(csp)
+ clc cs0,0(ca1)
+ clc cs1,16(ca1)
+ clc cs2,32(ca1)
+ clc cs3,48(ca1)
+ clc cs4,64(ca1)
+ clc cs5,80(ca1)
+ clc cs6,96(ca1)
+ clc cs7,112(ca1)
+ clc cs8,128(ca1)
+ clc cs9,144(ca1)
+ clc cs10,160(ca1)
+ clc cs11,176(ca1)
+ cllc ct0,setjmp
+ cjalr cra,ct0
+ bnez a0,1f
+ cmove cs0,cnull
+ cmove cs1,cnull
+ cmove cs2,cnull
+ cmove cs3,cnull
+ cmove cs4,cnull
+ cmove cs5,cnull
+ cmove cs6,cnull
+ cmove cs7,cnull
+ cmove cs8,cnull
+ cmove cs9,cnull
+ cmove cs10,cnull
+ cmove cs11,cnull
+ clc ca0,208(csp)
+ li a1,42
+ cllc ct0,longjmp
+ cjalr cra,ct0
+1:
+ clc ca2,240(csp)
+ csc cs0,0(ca2)
+ csc cs1,16(ca2)
+ csc cs2,32(ca2)
+ csc cs3,48(ca2)
+ csc cs4,64(ca2)
+ csc cs5,80(ca2)
+ csc cs6,96(ca2)
+ csc cs7,112(ca2)
+ csc cs8,128(ca2)
+ csc cs9,144(ca2)
+ csc cs10,160(ca2)
+ csc cs11,176(ca2)
+ clc cs0,0(csp)
+ clc cs1,16(csp)
+ clc cs2,32(csp)
+ clc cs3,48(csp)
+ clc cs4,64(csp)
+ clc cs5,80(csp)
+ clc cs6,96(csp)
+ clc cs7,112(csp)
+ clc cs8,128(csp)
+ clc cs9,144(csp)
+ clc cs10,160(csp)
+ clc cs11,176(csp)
+ clc cra,192(csp)
+ cincoffset csp,csp,256
+ cret
+.size NewlibJumpRegisterProbe,.-NewlibJumpRegisterProbe
+
+/* The C caller enables FS; preserve its original FP registers and FCSR. */
+.balign 16
+.global NewlibJumpFpProbe
+.type NewlibJumpFpProbe,@function
+NewlibJumpFpProbe:
+ cincoffset csp,csp,-176
+ fsd fs0,0(csp)
+ fsd fs1,8(csp)
+ fsd fs2,16(csp)
+ fsd fs3,24(csp)
+ fsd fs4,32(csp)
+ fsd fs5,40(csp)
+ fsd fs6,48(csp)
+ fsd fs7,56(csp)
+ fsd fs8,64(csp)
+ fsd fs9,72(csp)
+ fsd fs10,80(csp)
+ fsd fs11,88(csp)
+ frcsr t0
+ sd t0,96(csp)
+ csc cra,112(csp)
+ csc ca0,128(csp)
+ csc ca2,160(csp)
+ fld fs0,0(ca1)
+ fld fs1,8(ca1)
+ fld fs2,16(ca1)
+ fld fs3,24(ca1)
+ fld fs4,32(ca1)
+ fld fs5,40(ca1)
+ fld fs6,48(ca1)
+ fld fs7,56(ca1)
+ fld fs8,64(ca1)
+ fld fs9,72(ca1)
+ fld fs10,80(ca1)
+ fld fs11,88(ca1)
+ ld t0,96(ca1)
+ fscsr t0
+ cllc ct0,setjmp
+ cjalr cra,ct0
+ bnez a0,2f
+ fmv.d.x fs0,zero
+ fmv.d.x fs1,zero
+ fmv.d.x fs2,zero
+ fmv.d.x fs3,zero
+ fmv.d.x fs4,zero
+ fmv.d.x fs5,zero
+ fmv.d.x fs6,zero
+ fmv.d.x fs7,zero
+ fmv.d.x fs8,zero
+ fmv.d.x fs9,zero
+ fmv.d.x fs10,zero
+ fmv.d.x fs11,zero
+ fscsr zero
+ clc ca0,128(csp)
+ li a1,43
+ cllc ct0,longjmp
+ cjalr cra,ct0
+2:
+ clc ca2,160(csp)
+ fsd fs0,0(ca2)
+ fsd fs1,8(ca2)
+ fsd fs2,16(ca2)
+ fsd fs3,24(ca2)
+ fsd fs4,32(ca2)
+ fsd fs5,40(ca2)
+ fsd fs6,48(ca2)
+ fsd fs7,56(ca2)
+ fsd fs8,64(ca2)
+ fsd fs9,72(ca2)
+ fsd fs10,80(ca2)
+ fsd fs11,88(ca2)
+ frcsr t0
+ sd t0,96(ca2)
+ fld fs0,0(csp)
+ fld fs1,8(csp)
+ fld fs2,16(csp)
+ fld fs3,24(csp)
+ fld fs4,32(csp)
+ fld fs5,40(csp)
+ fld fs6,48(csp)
+ fld fs7,56(csp)
+ fld fs8,64(csp)
+ fld fs9,72(csp)
+ fld fs10,80(csp)
+ fld fs11,88(csp)
+ ld t0,96(csp)
+ fscsr t0
+ clc cra,112(csp)
+ cincoffset csp,csp,176
+ cret
+.size NewlibJumpFpProbe,.-NewlibJumpFpProbe
+.section .note.GNU-stack,"",@progbits

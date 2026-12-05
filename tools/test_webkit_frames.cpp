@@ -1,0 +1,1447 @@
+#include <JavaScriptCore/StackAlignment.h>
+#include <CallFrame.h>
+#include <CalleeBits.h>
+#include <StackVisitor.h>
+#include <PurecapFrameLayout.h>
+#include <LLIntCLoop.h>
+#include <array>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+using namespace JSC;
+#define CHECK(c) do{if(!(c)){std::fprintf(stderr,"newlib check failed: owned frame %s\n",#c);return 0;}}while(0)
+static void PC(){}
+static int TestBytecodeOperands(JSCell* cell, JSCell* restricted)
+{
+    using Operand = PurecapBytecodeOperand;
+    using Width = Operand::Width;
+    static_assert(CallFrame::thisArgumentOffset() == 5);
+    static_assert(CallFrame::argumentOffset(0) == 6 && CallFrame::argumentOffset(2) == 8);
+    CHECK(VirtualRegister(CallFrameSlot::callee).isHeader());
+    const auto thisRegister = virtualRegisterForArgumentIncludingThis(0);
+    const auto argumentRegister = virtualRegisterForArgumentIncludingThis(1);
+    CHECK(!thisRegister.isHeader() && thisRegister.offset() == 5 && thisRegister.toArgument() == 0);
+    CHECK(argumentRegister.offset() == 6 && argumentRegister.toArgument() == 1);
+    CHECK(virtualRegisterForLocal(0).offset() == -1 && virtualRegisterForLocal(2).toLocal() == 2);
+    CHECK(VirtualRegister(FirstConstantRegisterIndex + 2).toConstantIndex() == 2);
+
+    const std::array args { JSValue(cell), JSValue(6) };
+    const std::array constants { Register(JSValue(restricted)), Register::withInt(42) };
+    PurecapFrameStack stack;
+    CHECK(stack.push(jsUndefined(), args, 2));
+    auto& frame = *stack.top();
+    const auto calleeSlot = static_cast<int>(CallFrameSlot::callee);
+    const auto codeBlockSlot = static_cast<int>(CallFrameSlot::codeBlock);
+    CHECK(frame.readValueRegister(calleeSlot)->isUndefined());
+    CHECK(frame.writeValueRegister(calleeSlot, JSValue(restricted)));
+    CHECK(__builtin_cheri_equal_exact(frame.guaranteedJSValueCallee().asCell(), restricted));
+    CHECK(!frame.readValueRegister(codeBlockSlot) && !frame.writeValueRegister(codeBlockSlot, jsUndefined()));
+    CHECK(!frame.readValueRegister(FirstConstantRegisterIndex) && !frame.writeValueRegister(FirstConstantRegisterIndex, jsUndefined()));
+    CHECK(!frame.writeCatchRegisters(-1, FirstConstantRegisterIndex, JSValue(cell), JSValue(restricted)));
+    CHECK(frame.readValueRegister(-1)->isEmpty());
+    CHECK(!frame.writeCatchRegisters(-1, -2, jsUndefined(), JSValue(restricted)));
+    CHECK(frame.writeCatchRegisters(-1, -2, JSValue(cell), JSValue(restricted)));
+    CHECK(__builtin_cheri_equal_exact(frame.readValueRegister(-1)->asCell(), cell));
+    CHECK(__builtin_cheri_equal_exact(frame.readValueRegister(-2)->asCell(), restricted));
+    CHECK(frame.writeValueRegister(-1, JSValue(restricted)));
+    CHECK(frame.writeValueRegister(-2, jsBoolean(true)));
+    std::array<JSValue, 2> values;
+    CHECK(frame.copyDescendingValues(-1, std::span<JSValue>(values)));
+    CHECK(values[0].isTrue() && __builtin_cheri_equal_exact(values[1].asCell(), restricted));
+    std::array<Register, 2> registers;
+    CHECK(frame.copyDescendingValues(-1, std::span<Register>(registers)));
+    CHECK(registers[0].jsValue().isTrue() && __builtin_cheri_equal_exact(registers[1].unboxedCell(), restricted));
+    CHECK(!frame.copyDescendingValues(-2, std::span<JSValue>(values)));
+    CHECK(!frame.copyDescendingValues(thisRegister.offset(), std::span<JSValue>(values)));
+    CHECK(values[0].isTrue() && __builtin_cheri_equal_exact(values[1].asCell(), restricted));
+    CHECK(frame.copyDescendingValues(0, std::span<JSValue>()));
+    CHECK(frame.writeValueRegister(-1, JSValue()));
+
+    auto local = Operand::decode(std::array<uint8_t, 1> { 0xff }, Width::Narrow);
+    auto secondLocal = Operand::decode(std::array<uint8_t, 2> { 0xfe, 0xff }, Width::Wide16);
+    auto thisValue = Operand::decode(std::array<uint8_t, 1> { 5 }, Width::Narrow);
+    auto argument = Operand::decode(std::array<uint8_t, 1> { 6 }, Width::Narrow);
+    auto missing = Operand::decode(std::array<uint8_t, 1> { 7 }, Width::Narrow);
+    auto constant = Operand::decode(std::array<uint8_t, 1> { 16 }, Width::Narrow);
+    auto constant16 = Operand::decode(std::array<uint8_t, 2> { 65, 0 }, Width::Wide16);
+    auto constant32 = Operand::decode(std::array<uint8_t, 4> { 0, 0, 0, 0x40 }, Width::Wide32);
+    CHECK(local && secondLocal && thisValue && argument && missing && constant && constant16 && constant32);
+    CHECK(local->read(frame, constants)->isEmpty());
+    CHECK(thisValue->write(frame, JSValue(restricted)));
+    CHECK(argument->write(frame, JSValue(7)) && argument->read(frame, constants)->asInt32() == 7);
+    CHECK(missing->read(frame, constants)->isUndefined() && !missing->write(frame, JSValue(9)));
+    CHECK(local->write(frame, *thisValue->read(frame, constants)));
+    CHECK(__builtin_cheri_equal_exact(local->read(frame, constants)->asCell(), restricted));
+    CHECK(secondLocal->write(frame, *constant32->read(frame, constants)));
+    CHECK(__builtin_cheri_equal_exact(secondLocal->read(frame, constants)->asCell(), restricted));
+    CHECK(!constant->write(frame, JSValue(3)));
+    CHECK(__builtin_cheri_equal_exact(constant->read(frame, constants)->asCell(), restricted));
+    CHECK(constant16->read(frame, constants)->asInt32() == 42);
+    CHECK(!constant16->read(frame, {}));
+    CHECK(!Operand::decode(std::array<uint8_t, 1> { 4 }, Width::Narrow));
+    CHECK(!Operand::decode(std::array<uint8_t, 1> { 0 }, Width::Wide16));
+    CHECK(!Operand::decode(std::array<uint8_t, 4> { 0xff, 0xff, 0xff, 0x3f }, Width::Wide32));
+    auto distantLocal = Operand::decode(std::array<uint8_t, 4> { 0, 0, 0, 0x80 }, Width::Wide32);
+    CHECK(distantLocal && !distantLocal->read(frame, constants) && !distantLocal->write(frame, JSValue(9)));
+    CHECK(stack.walk([&](const CallFrame&, size_t) {
+        return !thisValue->write(frame, JSValue(cell)) && !frame.writeValueRegister(calleeSlot, JSValue(cell));
+    }) == PurecapWalkResult::Complete);
+    std::puts("newlib JSC bytecode operands resolve typed frame slots");
+    return 1;
+}
+
+static int TestVarargsDestination(JSCell* restricted)
+{
+    PurecapFrameStack stack;
+    const std::array sourceValues { JSValue(11), JSValue(restricted), JSValue(27) };
+    CHECK(stack.push(jsUndefined(), sourceValues, 0));
+    const auto* source = stack.top();
+
+    const std::array destinationValues { JSValue(19), JSValue(2), JSValue(3) };
+    CHECK(stack.push(jsUndefined(), destinationValues, 0));
+    auto* destination = stack.top();
+    CHECK(destination->replaceForwardedArguments(*source));
+    CHECK(destination->argumentCountIncludingThis() == 3 && destination->thisValue()->asInt32() == 19);
+    CHECK(__builtin_cheri_equal_exact(destination->argument(0)->asCell(), restricted));
+    CHECK(destination->argument(1)->asInt32() == 27 && source->thisValue()->asInt32() == 11);
+
+    const std::array replacement { JSValue(restricted) };
+    CHECK(destination->replaceArguments(replacement));
+    CHECK(destination->argumentCountIncludingThis() == 2 && destination->argument(1)->isUndefined());
+    CHECK(destination->setArgumentCountIncludingThis(3) && destination->argument(1)->isEmpty());
+    CHECK(!destination->replaceArguments(sourceValues));
+    CHECK(destination->argumentCountIncludingThis() == 3 && destination->argument(1)->isEmpty());
+    CHECK(stack.walk([&](const CallFrame&, size_t) {
+        return !destination->replaceArguments(replacement) && !destination->replaceForwardedArguments(*source);
+    }) == PurecapWalkResult::Complete);
+    CHECK(destination->replaceArguments({}) && destination->argumentCountIncludingThis() == 1);
+    CHECK(destination->thisValue()->asInt32() == 19);
+
+    std::puts("newlib JSC varargs destinations preserve typed arguments");
+    return 1;
+}
+
+static int TestCalleeReservation(JSCell* restricted)
+{
+    CallFrame* publishedTop = nullptr;
+    PurecapFrameStack stack(&publishedTop);
+    CHECK(!stack.reserveCallee(jsUndefined(), 1, 0));
+    const std::array parentArguments { JSValue(19) };
+    CHECK(stack.push(jsUndefined(), parentArguments, 0));
+    const auto* parent = stack.top();
+    CHECK(!stack.reserveCallee(jsUndefined(), 0, 0));
+    CHECK(!stack.reserveCallee(jsUndefined(), SIZE_MAX, 0));
+    CHECK(stack.top() == parent && stack.size() == 1);
+
+    auto* pending = stack.reserveCallee(jsUndefined(), 3, 1, PC, nullptr, 17);
+    CHECK(pending && pending->argumentCapacityIncludingThis() == 3);
+    CHECK(!stack.top()->reserveVarargsCallee(3));
+    CHECK(pending->argumentCountIncludingThis() == 1 && pending->thisValue()->isUndefined());
+    CHECK(stack.top() == parent && publishedTop == parent && stack.size() == 1 && !pending->callerFrame());
+    CHECK(!stack.reserveCallee(jsUndefined(), 1, 0) && !stack.pop());
+    CHECK(!stack.push(jsUndefined(), parentArguments, 0));
+
+    const std::array pendingArguments { JSValue(restricted), JSValue(27) };
+    CHECK(pending->replaceArguments(pendingArguments));
+    unsigned liveFrames = 0;
+    CHECK(stack.walk([&](const CallFrame& frame, size_t depth) {
+        ++liveFrames;
+        return &frame == parent && depth == 0;
+    }) == PurecapWalkResult::Complete);
+    CHECK(liveFrames == 1);
+    unsigned pendingRoots = 0;
+    CHECK(StackVisitor::visitValueCells(stack, [&](JSCell* value, const CallFrame& frame,
+        size_t depth, StackVisitor::ValueSlot slot, size_t index) {
+        ++pendingRoots;
+        return &frame == pending && depth == 1 && slot == StackVisitor::ValueSlot::Argument
+            && index == 0 && __builtin_cheri_equal_exact(value, restricted)
+            && !stack.commitCallee() && !stack.discardCallee();
+    }) == PurecapWalkResult::Complete);
+    CHECK(pendingRoots == 1 && stack.discardCallee());
+    CHECK(stack.top() == parent && stack.size() == 1 && !stack.commitCallee());
+
+    auto* varargs = stack.top()->reserveVarargsCallee(3);
+    CHECK(varargs && varargs->argumentCapacityIncludingThis() == 3);
+    CHECK(__builtin_cheri_equal_exact(stack.top()->reserveVarargsCallee(3), varargs));
+    CHECK(!stack.top()->reserveVarargsCallee(2) && !varargs->reserveVarargsCallee(3));
+    CHECK(__builtin_cheri_equal_exact(publishedTop, parent) && stack.discardCallee());
+
+    pending = stack.reserveCallee(jsUndefined(), 3, 0, PC, nullptr, 17);
+    CHECK(pending && pending->replaceArguments(pendingArguments));
+    CHECK(stack.commitCallee() && stack.top() == pending && stack.size() == 2);
+    CHECK(__builtin_cheri_equal_exact(publishedTop, pending));
+    CHECK(!pending->callerFrame()->reserveVarargsCallee(3));
+    CHECK(pending->callerFrame() == parent && pending->callSiteAsRawBits() == 17);
+    CHECK(__builtin_cheri_equal_exact(pending->argument(0)->asCell(), restricted));
+    CHECK(stack.pop() && stack.top() == parent && stack.size() == 1);
+    CHECK(__builtin_cheri_equal_exact(publishedTop, parent));
+    CHECK(stack.pop() && !publishedTop);
+    std::puts("newlib JSC pending callee frames support commit discard and root tracing");
+    return 1;
+}
+
+static int TestCLoopHostCall(JSCell* restricted)
+{
+    using namespace JSC::LLInt;
+    using Status = PurecapExecutionStatus;
+    constexpr auto byte = [](PurecapOpcode opcode) { return static_cast<uint8_t>(opcode); };
+    auto code = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_mov), 0xfe, 5,
+        byte(PurecapOpcode::op_mov), 0xff, 6,
+        byte(PurecapOpcode::op_call), 0xfd, FirstConstantRegisterIndex8, 2, 7, 0, 0,
+        byte(PurecapOpcode::op_ret), 0xfd
+    });
+    const std::array arguments { JSValue(19), JSValue(restricted) };
+    const std::array constants { Register(JSValue(restricted)) };
+    struct State {
+        JSCell* expected;
+        unsigned calls { 0 };
+        bool fail { false };
+    } state { restricted };
+    PurecapHostCall entry {
+        [](void* context, const CallFrame& callee) -> std::optional<JSValue> {
+            auto& state = *static_cast<State*>(context);
+            ++state.calls;
+            if (state.fail || !callee.callerFrame() || callee.argumentCountIncludingThis() != 2
+                || !callee.thisValue()->isInt32() || callee.thisValue()->asInt32() != 19
+                || !__builtin_cheri_equal_exact(callee.callee().asCell(), state.expected)
+                || !__builtin_cheri_equal_exact(callee.argument(0)->asCell(), state.expected))
+                return std::nullopt;
+            return callee.argument(0);
+        }, &state
+    };
+    auto run = [&](PurecapSafepoint safepoint = {}) {
+        return executePurecapSlice(code, arguments, 3, constants, 0, 100, {}, safepoint, entry);
+    };
+    auto result = run();
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), restricted) && state.calls == 1);
+    PurecapSafepoint stopBeforeCall {
+        [](void*, size_t offset, const PurecapExecutionRoots&) { return offset != 6; }
+    };
+    CHECK(run(stopBeforeCall).status == Status::Interrupted && state.calls == 1);
+    state.fail = true;
+    CHECK(run().status == Status::CallFailed && state.calls == 2);
+    code[7] = FirstConstantRegisterIndex8;
+    CHECK(run().status == Status::InvalidOperand && state.calls == 2);
+    code[7] = 0xfd;
+    code[9] = 3;
+    CHECK(run().status == Status::InvalidOperand && state.calls == 2);
+    CHECK(executePurecapSlice(code, arguments, 3, constants).status == Status::UnsupportedOpcode);
+    std::puts("newlib JSC C-loop host calls activate and release typed callee frames");
+    return 1;
+}
+
+static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
+{
+    using namespace JSC::LLInt;
+    using Status = PurecapExecutionStatus;
+    constexpr auto byte = [](PurecapOpcode opcode) { return static_cast<uint8_t>(opcode); };
+    constexpr auto caller = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_mov), 0xfe, 5,
+        byte(PurecapOpcode::op_mov), 0xff, 6,
+        byte(PurecapOpcode::op_call), 0xfd, FirstConstantRegisterIndex8, 2, 7, 0, 0,
+        byte(PurecapOpcode::op_ret), 0xfd
+    });
+    constexpr auto body = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_add), 0xff, 6, FirstConstantRegisterIndex8 + 1, 0, 0,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    const std::array arguments { JSValue(19), JSValue(4) };
+    const std::array callerConstants { Register(JSValue(callee)) };
+    const std::array calleeConstants { Register(JSValue(calleeConstant)), Register(JSValue(7)) };
+    struct State {
+        JSCell* callee;
+        JSCell* calleeConstant;
+        PurecapBytecodeFunction function;
+        bool sawBothPools { false };
+    } state { callee, calleeConstant, { body, calleeConstants, {}, 1, 0 } };
+    PurecapBytecodeCalls resolver {
+        [](void* opaque, JSCell* cell) -> const PurecapBytecodeFunction* {
+            auto& state = *static_cast<State*>(opaque);
+            return __builtin_cheri_equal_exact(cell, state.callee) ? &state.function : nullptr;
+        }, &state
+    };
+    PurecapSafepoint safepoint {
+        [](void* opaque, size_t, const PurecapExecutionRoots& roots) {
+            auto& state = *static_cast<State*>(opaque);
+            unsigned callerRoots = 0;
+            unsigned calleeRoots = 0;
+            auto result = roots.visit([&](JSCell* cell) {
+                callerRoots += __builtin_cheri_equal_exact(cell, state.callee);
+                calleeRoots += __builtin_cheri_equal_exact(cell, state.calleeConstant);
+                return true;
+            });
+            if (calleeRoots)
+                state.sawBothPools = callerRoots >= 2;
+            return result == PurecapWalkResult::Complete;
+        }, &state
+    };
+    auto run = [&](size_t budget) {
+        return executePurecapSlice(caller, arguments, 3, callerConstants, 0, budget, {}, safepoint, {}, resolver);
+    };
+    auto result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->asInt32() == 11);
+    CHECK(state.sawBothPools);
+    CHECK(run(4).status == Status::InstructionLimit);
+    const std::array<uint8_t, 2> readMissingArgument { byte(PurecapOpcode::op_ret), 7 };
+    state.function.formalParametersIncludingThis = 6;
+    state.function.code = readMissingArgument;
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value->isUndefined());
+    state.function.code = std::span(body).first(2);
+    CHECK(run(100).status == Status::Truncated);
+
+    constexpr auto throwingBody = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_wide16), byte(PurecapOpcode::op_throw),
+        FirstConstantRegisterIndex16, 0
+    });
+    state.function = { throwingBody, calleeConstants, {}, 0, 0 };
+    result = run(100);
+    CHECK(result.status == Status::Threw && result.offset == 0 && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    CHECK(run(3).status == Status::InstructionLimit);
+
+    std::array<uint8_t, caller.size() + 6> catchingCaller {};
+    std::copy(caller.begin(), caller.end(), catchingCaller.begin());
+    const auto catchCode = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_catch), 0xff, 0xfd, 0,
+        byte(PurecapOpcode::op_ret), 0xfd
+    });
+    std::copy(catchCode.begin(), catchCode.end(), catchingCaller.begin() + caller.size());
+    const std::array handlers { PurecapExceptionHandler { 6, 13, caller.size() } };
+    auto runCatch = [&](std::span<const PurecapExceptionHandler> table) {
+        return executePurecapSlice(catchingCaller, arguments, 3, callerConstants, 0, 100,
+            {}, safepoint, {}, resolver, table);
+    };
+    CHECK(runCatch(handlers).status == Status::ExceptionUnavailable);
+    resolver.makeException = [](void* opaque, JSValue thrown) -> JSCell* {
+        auto& state = *static_cast<State*>(opaque);
+        return thrown.isCell() && __builtin_cheri_equal_exact(thrown.asCell(), state.calleeConstant)
+            ? state.callee : nullptr;
+    };
+    auto caught = runCatch(handlers);
+    CHECK(caught.status == Status::Returned && caught.value && caught.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(caught.value->asCell(), calleeConstant));
+    const std::array invalid { PurecapExceptionHandler { 6, 13, caller.size() + 1 } };
+    CHECK(runCatch(invalid).status == Status::InvalidExceptionHandler);
+    const std::array exclusiveEnd { PurecapExceptionHandler { 0, 6, caller.size() } };
+    CHECK(runCatch(exclusiveEnd).status == Status::Threw);
+
+    constexpr auto throwUndefined = std::to_array<uint8_t>({ byte(PurecapOpcode::op_throw), 5 });
+    const std::array undefinedThis { jsUndefined() };
+    result = executePurecapSlice(throwUndefined, undefinedThis, 0, {});
+    CHECK(result.status == Status::Threw && result.value && result.value->isUndefined());
+    const std::array reservedValue { JSValue::decode(EncodedJSValue::scribbled()) };
+    CHECK(executePurecapSlice(throwUndefined, reservedValue, 0, {}).status == Status::InvalidOperand);
+    CHECK(executePurecapSlice(std::span(throwUndefined).first(1), undefinedThis, 0, {}).status == Status::Truncated);
+
+    state.function = { caller, callerConstants, {}, 3, 0 };
+    CHECK(run(1000).status == Status::CallDepthLimit);
+    std::puts("newlib JSC nested bytecode calls share budgets and preserve roots");
+    std::puts("newlib JSC C-loop propagates thrown values across callee frames");
+    std::puts("newlib JSC C-loop routes throws to typed catch slots");
+    return 1;
+}
+
+static int TestNativeCalleeSlot(JSCell* restricted)
+{
+    auto* native = reinterpret_cast<NativeCallee*>(restricted);
+    auto encoded = EncodedJSValue::tryNativeCallee(native);
+    CHECK(encoded && !encoded->cellForTracing());
+    CalleeBits bits(native);
+    CHECK(bits && bits.isNativeCallee() && !bits.isCell());
+    CHECK(__builtin_cheri_equal_exact(bits.asNativeCallee(), native));
+    CHECK(bits.encodedBits().sameRepresentation(*encoded));
+    bits = restricted;
+    CHECK(bits.isCell() && !bits.isNativeCallee());
+    CHECK(__builtin_cheri_equal_exact(bits.asCell(), restricted));
+    CHECK(bits.encodedBits().sameRepresentation(CalleeBits::encodeJSCallee(restricted)));
+    bits = static_cast<NativeCallee*>(nullptr);
+    CHECK(!bits && bits.isCell() && !bits.asCell() && bits == CalleeBits::nullCallee());
+    CHECK(!EncodedJSValue::tryNativeCallee(__builtin_cheri_tag_clear(native)));
+
+    PurecapFrameStack stack;
+    const std::array args { jsUndefined() };
+    CHECK(stack.push(jsUndefined(), args, 0));
+    auto* frame = stack.top();
+    frame->setCallee(native);
+    CHECK(frame->isNativeCalleeFrame() && !frame->callee().isCell());
+    CHECK(__builtin_cheri_equal_exact(frame->callee().asNativeCallee(), native));
+    const auto calleeSlot = static_cast<int>(CallFrameSlot::callee);
+    CHECK(!frame->readValueRegister(calleeSlot));
+    CHECK(!frame->setCallee(JSValue::decode(*encoded)));
+
+    unsigned roots = 0;
+    auto visit = [&](JSCell*, const CallFrame&, size_t, StackVisitor::ValueSlot, size_t) {
+        ++roots;
+        return true;
+    };
+    CHECK(StackVisitor::visitValueCells(stack, visit) == PurecapWalkResult::Complete && !roots);
+    CHECK(frame->setCallee(JSValue(restricted)) && !frame->isNativeCalleeFrame());
+    CHECK(StackVisitor::visitValueCells(stack, visit) == PurecapWalkResult::Complete && roots == 1);
+    CHECK(!frame->callerFrame());
+    CHECK(CallFrame::firstNonNativeFrame(nullptr) == nullptr);
+    CHECK(__builtin_cheri_equal_exact(CallFrame::firstNonNativeFrame(frame), frame));
+    for (unsigned depth = 0; depth < 2; ++depth) {
+        CHECK(stack.push(jsUndefined(), args, 0));
+        stack.top()->setCallee(native);
+    }
+    CHECK(__builtin_cheri_equal_exact(CallFrame::firstNonNativeFrame(stack.top()), frame));
+    CHECK(__builtin_cheri_equal_exact(stack.top()->callerFrame()->callerFrame(), frame));
+    frame->setCallee(native);
+    CHECK(!CallFrame::firstNonNativeFrame(stack.top()));
+    std::puts("newlib JSC native callees preserve capabilities without becoming GC roots");
+    return 1;
+}
+
+static int TestCLoopSlice(JSCell* restricted)
+{
+    using namespace JSC::LLInt;
+    using Status = PurecapExecutionStatus;
+    constexpr auto opcode = [](PurecapOpcode value) { return static_cast<uint8_t>(value); };
+    constexpr uint8_t move = opcode(PurecapOpcode::op_mov);
+    constexpr uint8_t ret = opcode(PurecapOpcode::op_ret);
+    constexpr uint8_t wide16 = opcode(PurecapOpcode::op_wide16);
+    constexpr uint8_t wide32 = opcode(PurecapOpcode::op_wide32);
+    constexpr std::array<uint8_t, 15> bytecode {
+        move, 0xff, FirstConstantRegisterIndex8,
+        wide16, move, 0xfe, 0xff, 0xff, 0xff,
+        wide32, ret, 0xfe, 0xff, 0xff, 0xff
+    };
+    const std::array arguments { jsUndefined() };
+    const std::array constants { Register(JSValue(restricted)) };
+
+    auto result = executePurecapSlice(bytecode, arguments, 2, constants);
+    CHECK(result.status == Status::Returned && result.offset == 9 && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), restricted));
+
+    auto execute = [&](std::span<const uint8_t> code) {
+        return executePurecapSlice(code, arguments, 2, constants);
+    };
+    CHECK(execute(std::array<uint8_t, 1> { wide32 }).status == Status::Truncated);
+    CHECK(execute(std::array<uint8_t, 2> { move, 0xff }).status == Status::Truncated);
+    CHECK(execute(std::array<uint8_t, 1> { 0xff }).status == Status::UnsupportedOpcode);
+    CHECK(execute(std::array<uint8_t, 2> { wide16, wide32 }).status == Status::UnsupportedOpcode);
+    CHECK(execute(std::array<uint8_t, 3> { move, FirstConstantRegisterIndex8, 5 }).status == Status::InvalidOperand);
+    CHECK(execute(std::array<uint8_t, 3> { move, 0xff, 0xfe }).status == Status::InvalidOperand);
+    CHECK(execute(std::array<uint8_t, 2> { ret, FirstConstantRegisterIndex8 + 1 }).status == Status::InvalidOperand);
+    CHECK(execute(std::span(bytecode).first(9)).status == Status::MissingReturn);
+    const std::array deleted { Register(JSValue::decode(EncodedJSValue::deleted())) };
+    auto deletedReturn = executePurecapSlice(std::array<uint8_t, 2> { ret, FirstConstantRegisterIndex8 },
+        arguments, 2, deleted);
+    CHECK(deletedReturn.status == Status::InvalidOperand);
+    const std::array scribbled { Register(JSValue::decode(EncodedJSValue::scribbled())) };
+    auto scribbledReturn = executePurecapSlice(std::array<uint8_t, 2> { ret, FirstConstantRegisterIndex8 },
+        arguments, 2, scribbled);
+    CHECK(scribbledReturn.status == Status::InvalidOperand);
+    auto missingArgument = execute(std::array<uint8_t, 2> { ret, 6 });
+    CHECK(missingArgument.status == Status::Returned && missingArgument.value->isUndefined());
+    CHECK(executePurecapSlice(bytecode, {}, 2, constants).status == Status::FrameUnavailable);
+    std::puts("newlib JSC C-loop slice executes move and return bytecodes");
+    return 1;
+}
+
+static int TestCLoopProtoEntry(JSCell* cell)
+{
+    using namespace JSC::LLInt;
+    using Status = PurecapExecutionStatus;
+    constexpr auto ret = static_cast<uint8_t>(PurecapOpcode::op_ret);
+    const std::array actual { JSValue::encode(JSValue(cell)) };
+    const auto* bounded = __builtin_cheri_bounds_set_exact(actual.data(), sizeof(actual));
+    auto* readOnly = __builtin_cheri_perms_and(bounded, ~__CHERI_CAP_PERMISSION_PERMIT_STORE__);
+    ProtoCallFrame proto;
+    proto.setThisValue(jsNumber(42));
+    proto.setArgumentCountIncludingThis(2);
+    proto.setPaddedArgCount(4);
+    proto.args = readOnly;
+    CallFrame* publishedTop = nullptr;
+    auto interruptWhenPublished = [](void* context, size_t, const PurecapExecutionRoots&) {
+        return !*static_cast<CallFrame**>(context);
+    };
+    auto run = [&](uint8_t operand, PurecapSafepoint safepoint = {}) {
+        const std::array<uint8_t, 2> code { ret, operand };
+        return executePurecapProtoCall(proto, { code, {}, {} }, 100, safepoint, {}, {}, &publishedTop);
+    };
+    struct HostEntryState {
+        CallFrame** top;
+        JSCell* cell;
+        unsigned calls { 0 };
+    } hostEntry { &publishedTop, cell };
+    auto inspectHostEntry = [](void* context, const CallFrame& frame) -> std::optional<JSValue> {
+        auto& state = *static_cast<HostEntryState*>(context);
+        ++state.calls;
+        if (!__builtin_cheri_equal_exact(*state.top, &frame) || frame.callerFrame()
+            || frame.argumentCount() != 1 || frame.argumentCapacityIncludingThis() != 4
+            || !frame.getArgumentUnsafe(2).isUndefined() || frame.thisValue()->asInt32() != 42)
+            return std::nullopt;
+        auto value = frame.argument(0);
+        if (!value || !value->isCell() || !__builtin_cheri_equal_exact(value->asCell(), state.cell))
+            return std::nullopt;
+        return value;
+    };
+    auto hostResult = executePurecapProtoHostCall(proto, { inspectHostEntry, &hostEntry }, &publishedTop);
+    CHECK(hostResult.status == Status::Returned && hostEntry.calls == 1 && !publishedTop);
+    CHECK(__builtin_cheri_equal_exact(hostResult.value->asCell(), cell));
+    auto rejectResult = [](void*, const CallFrame&) -> std::optional<JSValue> { return JSValue(); };
+    CHECK(executePurecapProtoHostCall(proto, { rejectResult }, &publishedTop).status == Status::CallFailed && !publishedTop);
+    proto.setArgumentCountIncludingThis(3);
+    CHECK(executePurecapProtoHostCall(proto, { inspectHostEntry, &hostEntry }, &publishedTop).status == Status::FrameUnavailable);
+    CHECK(hostEntry.calls == 1 && !publishedTop);
+    proto.setArgumentCountIncludingThis(2);
+
+    auto result = run(5);
+    CHECK(result.status == Status::Returned && result.value->asInt32() == 42 && !publishedTop);
+    CHECK(run(5, { interruptWhenPublished, &publishedTop }).status == Status::Interrupted && !publishedTop);
+    struct TraceState {
+        CallFrame** top;
+        unsigned polls { 0 };
+    } trace { &publishedTop };
+    auto inspectOffset = [](void* context, size_t offset, const PurecapExecutionRoots&) {
+        auto& state = *static_cast<TraceState*>(context);
+        auto* top = *state.top;
+        if (!top || !top->bytecodeIndex() || top->bytecodeIndex().offset() != offset
+            || top->argumentCount() != 1 || top->argumentCapacityIncludingThis() != 6)
+            return false;
+        ++state.polls;
+        return true;
+    };
+    const std::array<uint8_t, 4> tracedCode {
+        static_cast<uint8_t>(PurecapOpcode::op_nop), static_cast<uint8_t>(PurecapOpcode::op_check_traps), ret, 5
+    };
+    result = executePurecapProtoCall(proto, { tracedCode, {}, {}, 0, 0, {}, 6 }, 100, { inspectOffset, &trace }, {}, {}, &publishedTop);
+    CHECK(result.status == Status::Returned && trace.polls == 2 && !publishedTop);
+
+    result = run(6);
+    CHECK(result.status == Status::Returned && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), cell));
+    result = run(7);
+    CHECK(result.status == Status::Returned && result.value->isUndefined());
+    proto.setArgumentCountIncludingThis(3);
+    CHECK(run(6).status == Status::FrameUnavailable);
+    proto.setArgumentCountIncludingThis(2);
+    proto.args = __builtin_cheri_perms_and(readOnly, ~__CHERI_CAP_PERMISSION_PERMIT_LOAD_CAPABILITY__);
+    CHECK(run(6).status == Status::FrameUnavailable);
+    proto.args = static_cast<const EncodedJSValue*>(
+        __builtin_cheri_address_set(readOnly, __builtin_cheri_address_get(readOnly) + 1));
+    CHECK(run(6).status == Status::FrameUnavailable);
+    proto.args = nullptr;
+    CHECK(run(6).status == Status::FrameUnavailable);
+    proto.setArgumentCountIncludingThis(1);
+    result = run(5);
+    CHECK(result.status == Status::Returned && result.value->asInt32() == 42);
+    proto.setPaddedArgCount(0);
+    CHECK(run(5).status == Status::FrameUnavailable);
+    return 1;
+}
+
+static int TestCLoopArithmetic(JSCell* cell)
+{
+    using namespace JSC::LLInt;
+    using Status = PurecapExecutionStatus;
+    constexpr uint8_t enter = static_cast<uint8_t>(PurecapOpcode::op_enter);
+    constexpr uint8_t add = static_cast<uint8_t>(PurecapOpcode::op_add);
+    constexpr uint8_t ret = static_cast<uint8_t>(PurecapOpcode::op_ret);
+    constexpr uint8_t wide16 = static_cast<uint8_t>(PurecapOpcode::op_wide16);
+    constexpr std::array<uint8_t, 9> code {
+        enter, add, 0xff, FirstConstantRegisterIndex8, FirstConstantRegisterIndex8 + 1, 0, 0, ret, 0xff
+    };
+    constexpr std::array<uint8_t, 15> wideCode {
+        enter, wide16, add, 0xff, 0xff, FirstConstantRegisterIndex16, 0,
+        FirstConstantRegisterIndex16 + 1, 0, 1, 0, 0, 0, ret, 0xff
+    };
+    const std::array arguments { jsUndefined() };
+    auto run = [&](JSValue left, JSValue right, std::span<const uint8_t> instructions) {
+        const std::array constants { Register(left), Register(right) };
+        return executePurecapSlice(instructions, arguments, 2, constants, 1);
+    };
+    auto value = run(JSValue(1), JSValue(2), code);
+    CHECK(value.status == Status::Returned && value.offset == 7 && value.value->asInt32() == 3);
+    value = run(JSValue(INT32_MAX), JSValue(1), wideCode);
+    CHECK(value.status == Status::Returned && value.offset == 13 && value.value->isDouble());
+    CHECK(value.value->asDouble() == 2147483648.0);
+    value = run(jsDoubleNumber(-0.0), jsDoubleNumber(-0.0), code);
+    CHECK(value.status == Status::Returned && std::bit_cast<uint64_t>(value.value->asDouble()) == (UINT64_C(1) << 63));
+    value = run(jsBoolean(true), jsNull(), code);
+    CHECK(value.status == Status::Returned && value.value->asInt32() == 1);
+    CHECK(run(JSValue(cell), JSValue(2), code).status == Status::UnsupportedValueType);
+    CHECK(run(JSValue(1), JSValue(2), std::span(code).first(6)).status == Status::Truncated);
+    auto arithmetic = code;
+    arithmetic[1] = static_cast<uint8_t>(PurecapOpcode::op_sub);
+    value = run(JSValue(3), JSValue(8), arithmetic);
+    CHECK(value.status == Status::Returned && value.value->asInt32() == -5);
+    value = run(JSValue(INT32_MIN), JSValue(1), arithmetic);
+    CHECK(value.status == Status::Returned && value.value->asDouble() == -2147483649.0);
+
+    auto wideArithmetic = wideCode;
+    wideArithmetic[2] = static_cast<uint8_t>(PurecapOpcode::op_mul);
+    value = run(JSValue(INT32_MAX), JSValue(2), wideArithmetic);
+    CHECK(value.status == Status::Returned && value.value->asDouble() == 4294967294.0);
+    value = run(JSValue(0), JSValue(-3), wideArithmetic);
+    CHECK(value.status == Status::Returned && value.value->isDouble());
+    CHECK(std::bit_cast<uint64_t>(value.value->asDouble()) == (UINT64_C(1) << 63));
+
+    arithmetic[1] = static_cast<uint8_t>(PurecapOpcode::op_div);
+    value = run(JSValue(3), JSValue(2), arithmetic);
+    CHECK(value.status == Status::Returned && value.value->asDouble() == 1.5);
+    value = run(JSValue(1), jsDoubleNumber(-0.0), arithmetic);
+    CHECK(value.status == Status::Returned && value.value->asDouble() == -__builtin_inf());
+    value = run(JSValue(0), JSValue(0), arithmetic);
+    CHECK(value.status == Status::Returned && __builtin_isnan(value.value->asDouble()));
+    value = run(JSValue(1), jsUndefined(), arithmetic);
+    CHECK(value.status == Status::Returned && __builtin_isnan(value.value->asDouble()));
+    CHECK(run(JSValue(1), JSValue(cell), arithmetic).status == Status::UnsupportedValueType);
+
+    constexpr std::array<uint8_t, 7> remainder {
+        enter, static_cast<uint8_t>(PurecapOpcode::op_mod), 0xff,
+        FirstConstantRegisterIndex8, FirstConstantRegisterIndex8 + 1, ret, 0xff
+    };
+    value = run(jsDoubleNumber(-5.5), JSValue(2), remainder);
+    CHECK(value.status == Status::Returned && value.value->asDouble() == -1.5);
+    value = run(JSValue(-4), JSValue(2), remainder);
+    CHECK(value.status == Status::Returned && value.value->isDouble());
+    CHECK(std::bit_cast<uint64_t>(value.value->asDouble()) == (UINT64_C(1) << 63));
+    value = run(JSValue(3), jsDoubleNumber(__builtin_inf()), remainder);
+    CHECK(value.status == Status::Returned && value.value->asInt32() == 3);
+    value = run(JSValue(3), jsNull(), remainder);
+    CHECK(value.status == Status::Returned && __builtin_isnan(value.value->asDouble()));
+    value = run(jsDoubleNumber(__builtin_inf()), JSValue(3), remainder);
+    CHECK(value.status == Status::Returned && __builtin_isnan(value.value->asDouble()));
+    CHECK(run(JSValue(cell), JSValue(2), remainder).status == Status::UnsupportedValueType);
+
+    constexpr std::array<uint8_t, 7> exponentiation {
+        enter, static_cast<uint8_t>(PurecapOpcode::op_pow), 0xff,
+        FirstConstantRegisterIndex8, FirstConstantRegisterIndex8 + 1, ret, 0xff
+    };
+    value = run(JSValue(-2), JSValue(3), exponentiation);
+    CHECK(value.status == Status::Returned && value.value->asInt32() == -8);
+    value = run(JSValue(4), jsDoubleNumber(-0.5), exponentiation);
+    CHECK(value.status == Status::Returned && value.value->asDouble() == 0.5);
+    value = run(jsUndefined(), jsNull(), exponentiation);
+    CHECK(value.status == Status::Returned && value.value->asInt32() == 1);
+    value = run(JSValue(1), jsUndefined(), exponentiation);
+    CHECK(value.status == Status::Returned && __builtin_isnan(value.value->asDouble()));
+    value = run(JSValue(-1), jsDoubleNumber(__builtin_inf()), exponentiation);
+    CHECK(value.status == Status::Returned && __builtin_isnan(value.value->asDouble()));
+    value = run(jsDoubleNumber(-0.0), JSValue(3), exponentiation);
+    CHECK(value.status == Status::Returned && value.value->isDouble());
+    CHECK(std::bit_cast<uint64_t>(value.value->asDouble()) == (UINT64_C(1) << 63));
+    value = run(jsDoubleNumber(-0.0), JSValue(-3), exponentiation);
+    CHECK(value.status == Status::Returned && value.value->asDouble() == -__builtin_inf());
+    CHECK(run(JSValue(2), JSValue(cell), exponentiation).status == Status::UnsupportedValueType);
+
+    arithmetic[1] = static_cast<uint8_t>(PurecapOpcode::op_bitand);
+    value = run(jsDoubleNumber(4294967299.75), JSValue(6), arithmetic);
+    CHECK(value.status == Status::Returned && value.value->asInt32() == 2);
+    arithmetic[1] = static_cast<uint8_t>(PurecapOpcode::op_bitor);
+    value = run(jsUndefined(), jsBoolean(true), arithmetic);
+    CHECK(value.status == Status::Returned && value.value->asInt32() == 1);
+    wideArithmetic[2] = static_cast<uint8_t>(PurecapOpcode::op_bitxor);
+    value = run(jsDoubleNumber(-2147483648.75), JSValue(-1), wideArithmetic);
+    CHECK(value.status == Status::Returned && value.value->asInt32() == INT32_MAX);
+    CHECK(run(JSValue(cell), JSValue(1), wideArithmetic).status == Status::UnsupportedValueType);
+
+    auto shift = std::to_array<uint8_t>({ static_cast<uint8_t>(PurecapOpcode::op_lshift),
+        0xff, FirstConstantRegisterIndex8, FirstConstantRegisterIndex8 + 1, 0, ret, 0xff });
+    value = run(JSValue(1), JSValue(-1), shift);
+    CHECK(value.status == Status::Returned && value.value->asInt32() == INT32_MIN);
+    shift[0] = static_cast<uint8_t>(PurecapOpcode::op_rshift);
+    value = run(JSValue(-8), jsDoubleNumber(33.75), shift);
+    CHECK(value.status == Status::Returned && value.value->asInt32() == -4);
+    auto unsignedShift = std::to_array<uint8_t>({ static_cast<uint8_t>(PurecapOpcode::op_urshift),
+        0xff, FirstConstantRegisterIndex8, FirstConstantRegisterIndex8 + 1, ret, 0xff });
+    value = run(JSValue(-1), jsDoubleNumber(__builtin_inf()), unsignedShift);
+    CHECK(value.status == Status::Returned && value.value->isDouble() && value.value->asDouble() == 4294967295.0);
+    value = run(JSValue(-1), JSValue(33), unsignedShift);
+    CHECK(value.status == Status::Returned && value.value->asInt32() == INT32_MAX);
+
+    value = executePurecapSlice(std::array<uint8_t, 3> { enter, ret, 0xff }, arguments, 2, {}, 1);
+    CHECK(value.status == Status::Returned && value.value->isUndefined());
+    CHECK(executePurecapSlice(std::array<uint8_t, 3> { enter, ret, 0xfe }, arguments, 2, {}, 1).status == Status::InvalidOperand);
+    CHECK(executePurecapSlice(std::array<uint8_t, 2> { enter, enter }, arguments, 2, {}, 1).status == Status::UnsupportedOpcode);
+    CHECK(executePurecapSlice(std::array<uint8_t, 2> { wide16, enter }, arguments, 2, {}, 1).status == Status::UnsupportedOpcode);
+    CHECK(executePurecapSlice(code, arguments, 1, {}, 2).status == Status::FrameUnavailable);
+    std::puts("newlib JSC C-loop initializes variables and executes numeric arithmetic");
+    return 1;
+}
+
+static int TestCLoopUnaryArithmetic(JSCell* cell)
+{
+    using namespace JSC::LLInt;
+    using Status = PurecapExecutionStatus;
+    constexpr auto byte = [](PurecapOpcode opcode) { return static_cast<uint8_t>(opcode); };
+    constexpr uint8_t constant = FirstConstantRegisterIndex8;
+    constexpr std::array<uint8_t, 7> negate {
+        byte(PurecapOpcode::op_negate), 0xff, constant, 0, 0, byte(PurecapOpcode::op_ret), 0xff
+    };
+    constexpr std::array<uint8_t, 11> increment {
+        byte(PurecapOpcode::op_mov), 0xff, constant,
+        byte(PurecapOpcode::op_wide16), byte(PurecapOpcode::op_inc), 0xff, 0xff, 1, 0,
+        byte(PurecapOpcode::op_ret), 0xff
+    };
+    auto run = [](std::span<const uint8_t> code, JSValue input) {
+        const std::array arguments { jsUndefined(), input };
+        const std::array constants { Register(input) };
+        return executePurecapSlice(code, arguments, 1, constants);
+    };
+
+    auto result = run(negate, JSValue(0));
+    CHECK(result.status == Status::Returned && result.value->isDouble());
+    CHECK(std::bit_cast<uint64_t>(result.value->asDouble()) == (UINT64_C(1) << 63));
+    result = run(negate, JSValue(INT32_MIN));
+    CHECK(result.status == Status::Returned && result.value->isDouble() && result.value->asDouble() == 2147483648.0);
+    result = run(negate, jsUndefined());
+    CHECK(result.status == Status::Returned && __builtin_isnan(result.value->asDouble()));
+    CHECK(run(negate, JSValue(cell)).status == Status::UnsupportedValueType);
+    CHECK(run(std::span(negate).first(4), JSValue(1)).status == Status::Truncated);
+
+    result = run(increment, JSValue(INT32_MAX));
+    CHECK(result.status == Status::Returned && result.offset == 9);
+    CHECK(result.value->isDouble() && result.value->asDouble() == 2147483648.0);
+    result = run(increment, jsNull());
+    CHECK(result.status == Status::Returned && result.value->asInt32() == 1);
+    constexpr auto decrement = std::to_array<uint8_t>({ byte(PurecapOpcode::op_dec), 6, 0, byte(PurecapOpcode::op_ret), 6 });
+    result = run(decrement, jsDoubleNumber(1.5));
+    CHECK(result.status == Status::Returned && result.value->isDouble() && result.value->asDouble() == 0.5);
+    constexpr auto invalidWrite = std::to_array<uint8_t>({ byte(PurecapOpcode::op_inc), constant, 0 });
+    CHECK(run(invalidWrite, JSValue(1)).status == Status::InvalidOperand);
+    constexpr auto toNumber = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_to_number), 0xff, constant, 0, byte(PurecapOpcode::op_ret), 0xff
+    });
+    constexpr auto toNumeric = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_wide16), byte(PurecapOpcode::op_to_numeric),
+        0xff, 0xff, FirstConstantRegisterIndex16, 0, 0, 0, byte(PurecapOpcode::op_ret), 0xff
+    });
+    result = run(toNumber, jsBoolean(false));
+    CHECK(result.status == Status::Returned && result.offset == 4 && result.value->asInt32() == 0);
+    result = run(toNumeric, jsUndefined());
+    CHECK(result.status == Status::Returned && result.offset == 8 && __builtin_isnan(result.value->asDouble()));
+    result = run(toNumeric, jsDoubleNumber(-0.0));
+    CHECK(result.status == Status::Returned && result.value->isDouble());
+    CHECK(std::bit_cast<uint64_t>(result.value->asDouble()) == (UINT64_C(1) << 63));
+    CHECK(run(toNumber, JSValue(cell)).status == Status::UnsupportedValueType);
+    CHECK(run(std::span(toNumeric).first(7), jsNull()).status == Status::Truncated);
+    auto bitNot = toNumber;
+    bitNot[0] = byte(PurecapOpcode::op_bitnot);
+    result = run(bitNot, jsDoubleNumber(-0.0));
+    CHECK(result.status == Status::Returned && result.value->asInt32() == -1);
+    result = run(bitNot, jsDoubleNumber(4294967297.5));
+    CHECK(result.status == Status::Returned && result.value->asInt32() == -2);
+    CHECK(run(bitNot, JSValue(cell)).status == Status::UnsupportedValueType);
+    auto toUnsigned = toNumeric;
+    toUnsigned[1] = byte(PurecapOpcode::op_unsigned);
+    result = run(toUnsigned, JSValue(-1));
+    CHECK(result.status == Status::Returned && result.value->isDouble()
+        && result.value->asDouble() == 4294967295.0);
+    result = run(toUnsigned, jsDoubleNumber(4294967297.5));
+    CHECK(result.status == Status::Returned && result.value->asInt32() == 1);
+    for (auto input : { jsDoubleNumber(-0.0), jsDoubleNumber(__builtin_inf()), jsUndefined() }) {
+        result = run(toUnsigned, input);
+        CHECK(result.status == Status::Returned && result.value->isInt32() && !result.value->asInt32());
+    }
+    CHECK(run(toUnsigned, JSValue(cell)).status == Status::UnsupportedValueType);
+    std::puts("newlib JSC C-loop executes unary numeric arithmetic");
+    return 1;
+}
+
+static int TestCLoopUnsignedComparisons(JSCell* cell)
+{
+    using namespace JSC::LLInt;
+    using Status = PurecapExecutionStatus;
+    constexpr auto byte = [](PurecapOpcode opcode) { return static_cast<uint8_t>(opcode); };
+    constexpr auto ret = byte(PurecapOpcode::op_ret);
+    auto comparison = std::to_array<uint8_t>({ byte(PurecapOpcode::op_below), 0xff, 6, 7, ret, 0xff });
+    auto branch = std::to_array<uint8_t>({ byte(PurecapOpcode::op_wide16),
+        byte(PurecapOpcode::op_jbelow), 6, 0, 7, 0, 10, 0, ret, 6, ret, 7 });
+    auto run = [](std::span<const uint8_t> code, JSValue lhs, JSValue rhs) {
+        const std::array arguments { jsUndefined(), lhs, rhs };
+        return executePurecapSlice(code, arguments, 1, {});
+    };
+    auto matches = [&](JSValue lhs, JSValue rhs, bool expected) {
+        auto value = run(comparison, lhs, rhs);
+        auto jump = run(branch, lhs, rhs);
+        return value.status == Status::Returned && value.value && value.value->isBoolean()
+            && value.value->asBoolean() == expected
+            && jump.status == Status::Returned && jump.offset == (expected ? 10u : 8u);
+    };
+    CHECK(matches(JSValue(1), JSValue(-1), true));
+    CHECK(matches(JSValue(-1), JSValue(1), false));
+    CHECK(matches(JSValue(INT32_MIN), JSValue(INT32_MAX), false));
+    CHECK(matches(JSValue(-1), JSValue(-1), false));
+    comparison[0] = byte(PurecapOpcode::op_beloweq);
+    branch[1] = byte(PurecapOpcode::op_jbeloweq);
+    CHECK(matches(JSValue(-1), JSValue(-1), true));
+    CHECK(matches(JSValue(INT32_MAX), JSValue(INT32_MIN), true));
+    CHECK(run(comparison, jsDoubleNumber(1.0), JSValue(2)).status == Status::UnsupportedValueType);
+    CHECK(run(branch, JSValue(1), JSValue(cell)).status == Status::UnsupportedValueType);
+    branch[6] = 9;
+    CHECK(run(branch, JSValue(0), JSValue(0)).status == Status::InvalidBranchTarget);
+
+    std::puts("newlib JSC C-loop executes unsigned Int32 comparisons and branches");
+    return 1;
+}
+
+static int TestCLoopValuePredicates(JSCell* cell)
+{
+    using namespace JSC::LLInt;
+    using Status = PurecapExecutionStatus;
+    constexpr auto byte = [](PurecapOpcode opcode) { return static_cast<uint8_t>(opcode); };
+    auto run = [&](PurecapOpcode opcode, uint8_t source, JSValue argument, size_t variables = 0) {
+        const std::array arguments { jsUndefined(), argument };
+        const std::array code {
+            byte(PurecapOpcode::op_enter), byte(opcode), uint8_t { 0xff },
+            source, byte(PurecapOpcode::op_ret), uint8_t { 0xff }
+        };
+        return executePurecapSlice(code, arguments, 2, {}, variables);
+    };
+    auto matches = [](const PurecapExecutionResult& result, bool expected) {
+        return result.status == Status::Returned && result.value && result.value->isBoolean()
+            && result.value->asBoolean() == expected;
+    };
+    for (auto value : { jsBoolean(false), jsBoolean(true) }) {
+        CHECK(matches(run(PurecapOpcode::op_is_boolean, 6, value), true));
+        CHECK(matches(run(PurecapOpcode::op_is_number, 6, value), false));
+    }
+    for (auto value : { JSValue(0), jsDoubleNumber(-0.0), jsDoubleNumber(__builtin_nan("")),
+        jsDoubleNumber(__builtin_inf()) }) {
+        CHECK(matches(run(PurecapOpcode::op_is_number, 6, value), true));
+        CHECK(matches(run(PurecapOpcode::op_is_boolean, 6, value), false));
+    }
+    for (auto value : { jsNull(), jsUndefined(), JSValue(cell) }) {
+        CHECK(matches(run(PurecapOpcode::op_is_number, 6, value), false));
+        CHECK(matches(run(PurecapOpcode::op_is_boolean, 6, value), false));
+        CHECK(matches(run(PurecapOpcode::op_is_empty, 6, value), false));
+    }
+    CHECK(matches(run(PurecapOpcode::op_is_empty, 0xff, jsUndefined()), true));
+    CHECK(matches(run(PurecapOpcode::op_is_empty, 0xff, jsUndefined(), 1), false));
+    CHECK(run(PurecapOpcode::op_is_empty, 0xfd, jsUndefined()).status == Status::InvalidOperand);
+    CHECK(run(PurecapOpcode::op_is_number, 0xfe, jsUndefined()).status == Status::InvalidOperand);
+
+    constexpr std::array primitivePredicates {
+        PurecapOpcode::op_typeof_is_undefined, PurecapOpcode::op_typeof_is_object,
+        PurecapOpcode::op_typeof_is_function, PurecapOpcode::op_is_object,
+        PurecapOpcode::op_is_callable, PurecapOpcode::op_is_constructor
+    };
+    for (auto opcode : primitivePredicates) {
+        CHECK(matches(run(opcode, 6, jsUndefined()), opcode == PurecapOpcode::op_typeof_is_undefined));
+        CHECK(matches(run(opcode, 6, jsNull()), opcode == PurecapOpcode::op_typeof_is_object));
+        CHECK(matches(run(opcode, 6, jsBoolean(true)), false));
+        CHECK(matches(run(opcode, 6, JSValue(42)), false));
+        CHECK(run(opcode, 6, JSValue(cell)).status == Status::UnsupportedValueType);
+        CHECK(run(opcode, 0xfe, jsUndefined()).status == Status::InvalidOperand);
+    }
+
+    std::puts("newlib JSC C-loop classifies Boolean Number and Empty slots");
+    return 1;
+}
+
+static int TestCLoopArguments(JSCell* cell)
+{
+    using namespace JSC::LLInt;
+    using Status = PurecapExecutionStatus;
+    constexpr auto byte = [](PurecapOpcode opcode) { return static_cast<uint8_t>(opcode); };
+    const std::array arguments { jsBoolean(true), JSValue(cell) };
+    auto get = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_wide16), byte(PurecapOpcode::op_get_argument),
+        0xff, 0xff, 1, 0, 0, 0, byte(PurecapOpcode::op_ret), 0xff
+    });
+    auto result = executePurecapSlice(get, arguments, 1, {});
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), cell));
+    get[4] = 0;
+    result = executePurecapSlice(get, arguments, 1, {});
+    CHECK(result.status == Status::Returned && result.value && result.value->isTrue());
+    get[4] = 2;
+    result = executePurecapSlice(get, arguments, 1, {});
+    CHECK(result.status == Status::Returned && result.value && result.value->isUndefined());
+    get[4] = get[5] = 0xff;
+    CHECK(executePurecapSlice(get, arguments, 1, {}).status == Status::InvalidOperand);
+
+    auto count = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_argument_count), 0xff, byte(PurecapOpcode::op_ret), 0xff
+    });
+    for (size_t slots : { 1, 2 }) {
+        result = executePurecapSlice(count, std::span(arguments).first(slots), 1, {});
+        CHECK(result.status == Status::Returned && result.value && result.value->isInt32());
+        CHECK(result.value->asInt32() == static_cast<int32_t>(slots) - 1);
+    }
+    count[1] = FirstConstantRegisterIndex8;
+    CHECK(executePurecapSlice(count, arguments, 1, {}).status == Status::InvalidOperand);
+    return 1;
+}
+
+static int TestCLoopNullish(JSCell* cell)
+{
+    using namespace JSC::LLInt;
+    using Status = PurecapExecutionStatus;
+    constexpr auto byte = [](PurecapOpcode opcode) { return static_cast<uint8_t>(opcode); };
+    constexpr auto ret = byte(PurecapOpcode::op_ret);
+    auto run = [](std::span<const uint8_t> code, JSValue value) {
+        const std::array arguments { jsUndefined(), value, jsUndefined() };
+        return executePurecapSlice(code, arguments, 1, {});
+    };
+    auto matches = [](const PurecapExecutionResult& result, bool expected) {
+        return result.status == Status::Returned && result.value && result.value->isBoolean()
+            && result.value->asBoolean() == expected;
+    };
+    auto nan = jsDoubleNumber(__builtin_nan(""));
+    constexpr auto isNullish = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_is_undefined_or_null), 0xff, 6, ret, 0xff
+    });
+    auto nullish = std::to_array<uint8_t>({ byte(PurecapOpcode::op_wide16),
+        byte(PurecapOpcode::op_jundefined_or_null), 6, 0, 8, 0, ret, 6, ret, 7 });
+    auto nonNullish = nullish;
+    nonNullish[1] = byte(PurecapOpcode::op_jnundefined_or_null);
+    auto returnsAt = [](const PurecapExecutionResult& result, size_t offset) {
+        return result.status == Status::Returned && result.offset == offset;
+    };
+    for (auto value : { jsUndefined(), jsNull() }) {
+        CHECK(matches(run(isNullish, value), true));
+        CHECK(returnsAt(run(nullish, value), 8));
+        CHECK(returnsAt(run(nonNullish, value), 6));
+    }
+    for (auto value : { jsBoolean(false), JSValue(0), nan, JSValue(cell) }) {
+        CHECK(matches(run(isNullish, value), false));
+        auto result = run(nullish, value);
+        CHECK(returnsAt(result, 6));
+        if (value.isCell())
+            CHECK(__builtin_cheri_equal_exact(result.value->asCell(), cell));
+        CHECK(returnsAt(run(nonNullish, value), 8));
+    }
+    nullish[4] = 7;
+    CHECK(run(nullish, jsNull()).status == Status::InvalidBranchTarget);
+
+    std::puts("newlib JSC C-loop executes nullish predicates and branches");
+    return 1;
+}
+
+static int TestCLoopPrimitiveLogic(JSCell* cell)
+{
+    using namespace JSC::LLInt;
+    using Status = PurecapExecutionStatus;
+    constexpr auto byte = [](PurecapOpcode opcode) { return static_cast<uint8_t>(opcode); };
+    constexpr auto logicalNot = std::to_array<uint8_t>({ byte(PurecapOpcode::op_not), 0xff, 6, byte(PurecapOpcode::op_ret), 0xff });
+    constexpr auto strictEq = std::to_array<uint8_t>({ byte(PurecapOpcode::op_stricteq), 0xff, 6, 7, byte(PurecapOpcode::op_ret), 0xff });
+    auto strictNeq = strictEq;
+    strictNeq[0] = byte(PurecapOpcode::op_nstricteq);
+    auto run = [](std::span<const uint8_t> code, JSValue left, JSValue right = jsUndefined()) {
+        const std::array arguments { jsUndefined(), left, right };
+        return executePurecapSlice(code, arguments, 1, {});
+    };
+    auto matches = [](const PurecapExecutionResult& result, bool expected) {
+        return result.status == Status::Returned && result.value && result.value->isBoolean()
+            && result.value->asBoolean() == expected;
+    };
+
+    auto nan = jsDoubleNumber(__builtin_nan(""));
+    for (auto value : { jsUndefined(), jsNull(), jsBoolean(false), JSValue(0), jsDoubleNumber(-0.0), nan })
+        CHECK(matches(run(logicalNot, value), true));
+    for (auto value : { jsBoolean(true), JSValue(-1), jsDoubleNumber(0.5), jsDoubleNumber(__builtin_inf()) })
+        CHECK(matches(run(logicalNot, value), false));
+    CHECK(matches(run(strictEq, JSValue(0), jsDoubleNumber(-0.0)), true));
+    CHECK(matches(run(strictEq, JSValue(1), jsDoubleNumber(1.0)), true));
+    CHECK(matches(run(strictEq, jsNull(), jsNull()), true));
+    CHECK(matches(run(strictEq, jsUndefined(), jsUndefined()), true));
+    CHECK(matches(run(strictEq, jsNull(), jsUndefined()), false));
+    CHECK(matches(run(strictEq, jsBoolean(true), JSValue(1)), false));
+    CHECK(matches(run(strictEq, nan, nan), false));
+    CHECK(matches(run(strictNeq, nan, nan), true));
+    CHECK(matches(run(strictNeq, jsBoolean(false), jsBoolean(false)), false));
+    CHECK(run(logicalNot, JSValue(cell)).status == Status::UnsupportedValueType);
+    CHECK(run(strictEq, JSValue(cell), JSValue(cell)).status == Status::UnsupportedValueType);
+    CHECK(run(std::span(strictEq).first(3), JSValue(1)).status == Status::Truncated);
+    auto eq = strictEq;
+    eq[0] = byte(PurecapOpcode::op_eq);
+    auto neq = eq;
+    neq[0] = byte(PurecapOpcode::op_neq);
+    CHECK(matches(run(eq, jsNull(), jsUndefined()), true));
+    CHECK(matches(run(eq, jsBoolean(true), JSValue(1)), true));
+    CHECK(matches(run(eq, jsDoubleNumber(-0.0), jsBoolean(false)), true));
+    CHECK(matches(run(eq, JSValue(0), jsNull()), false));
+    CHECK(matches(run(eq, jsUndefined(), jsBoolean(false)), false));
+    CHECK(matches(run(neq, nan, nan), true));
+    CHECK(matches(run(neq, JSValue(1), jsBoolean(true)), false));
+    CHECK(run(eq, JSValue(cell), jsNull()).status == Status::UnsupportedValueType);
+
+    auto eqNull = logicalNot;
+    eqNull[0] = byte(PurecapOpcode::op_eq_null);
+    CHECK(matches(run(eqNull, jsUndefined()), true));
+    CHECK(matches(run(eqNull, JSValue(0)), false));
+    eqNull[0] = byte(PurecapOpcode::op_neq_null);
+    CHECK(matches(run(eqNull, jsNull()), false));
+    CHECK(run(eqNull, JSValue(cell)).status == Status::UnsupportedValueType);
+
+    constexpr auto ret = byte(PurecapOpcode::op_ret);
+    auto branch = std::to_array<uint8_t>({ byte(PurecapOpcode::op_wide16),
+        byte(PurecapOpcode::op_jeq), 6, 0, 7, 0, 10, 0, ret, 6, ret, 7 });
+    auto branched = run(branch, jsBoolean(true), JSValue(1));
+    CHECK(branched.status == Status::Returned && branched.offset == 10);
+    branch[1] = byte(PurecapOpcode::op_jneq);
+    branched = run(branch, jsBoolean(true), JSValue(1));
+    CHECK(branched.status == Status::Returned && branched.offset == 8);
+    branch[6] = 9;
+    CHECK(run(branch, nan, nan).status == Status::InvalidBranchTarget);
+    branch[6] = 10;
+    branch[1] = byte(PurecapOpcode::op_jstricteq);
+    branched = run(branch, JSValue(0), jsDoubleNumber(-0.0));
+    CHECK(branched.status == Status::Returned && branched.offset == 10);
+    branched = run(branch, jsBoolean(true), JSValue(1));
+    CHECK(branched.status == Status::Returned && branched.offset == 8);
+    branched = run(branch, jsNull(), jsUndefined());
+    CHECK(branched.status == Status::Returned && branched.offset == 8);
+    CHECK(run(branch, JSValue(cell), JSValue(cell)).status == Status::UnsupportedValueType);
+    branch[1] = byte(PurecapOpcode::op_jnstricteq);
+    branched = run(branch, nan, nan);
+    CHECK(branched.status == Status::Returned && branched.offset == 10);
+    auto nullBranch = std::to_array<uint8_t>({ byte(PurecapOpcode::op_jeq_null), 6, 5, ret, 6, ret, 5 });
+    branched = run(nullBranch, jsUndefined());
+    CHECK(branched.status == Status::Returned && branched.offset == 5);
+    nullBranch[0] = byte(PurecapOpcode::op_jneq_null);
+    branched = run(nullBranch, jsNull());
+    CHECK(branched.status == Status::Returned && branched.offset == 3);
+    auto strictBranch = std::to_array<uint8_t>({ byte(PurecapOpcode::op_jstricteq), 6, 7, 6, ret, 6, ret, 7 });
+    branched = run(strictBranch, jsNull(), jsNull());
+    CHECK(branched.status == Status::Returned && branched.offset == 6);
+    strictBranch[3] = 5;
+    CHECK(run(strictBranch, jsNull(), jsNull()).status == Status::InvalidBranchTarget);
+
+    std::puts("newlib JSC C-loop executes primitive logical operations");
+    return 1;
+}
+
+static int TestCLoopBranches(JSCell* cell)
+{
+    using namespace JSC::LLInt;
+    using Status = PurecapExecutionStatus;
+    constexpr auto byte = [](PurecapOpcode opcode) { return static_cast<uint8_t>(opcode); };
+    constexpr auto jump = byte(PurecapOpcode::op_jmp);
+    constexpr auto jtrue = byte(PurecapOpcode::op_jtrue);
+    constexpr auto jfalse = byte(PurecapOpcode::op_jfalse);
+    constexpr auto wide16 = byte(PurecapOpcode::op_wide16);
+    constexpr auto wide32 = byte(PurecapOpcode::op_wide32);
+    constexpr auto move = byte(PurecapOpcode::op_mov);
+    constexpr auto dec = byte(PurecapOpcode::op_dec);
+    constexpr auto nop = byte(PurecapOpcode::op_nop);
+    constexpr auto ret = byte(PurecapOpcode::op_ret);
+    constexpr auto select = std::to_array<uint8_t>({ jfalse, 6, 5, ret, 6, ret, 5 });
+    auto run = [](std::span<const uint8_t> code, JSValue input, size_t budget = 100) {
+        const std::array arguments { JSValue(17), input };
+        return executePurecapSlice(code, arguments, 1, {}, 0, budget);
+    };
+
+    auto result = run(select, jsDoubleNumber(__builtin_nan("")));
+    CHECK(result.status == Status::Returned && result.offset == 5 && result.value->asInt32() == 17);
+    result = run(select, JSValue(3));
+    CHECK(result.status == Status::Returned && result.offset == 3 && result.value->asInt32() == 3);
+    CHECK(run(select, JSValue(cell)).status == Status::UnsupportedValueType);
+
+    constexpr auto forward = std::to_array<uint8_t>({ wide16, jump, 6, 0, ret, 6, ret, 5 });
+    result = run(forward, JSValue(3));
+    CHECK(result.status == Status::Returned && result.offset == 6 && result.value->asInt32() == 17);
+    constexpr auto loop = std::to_array<uint8_t>({
+        move, 0xff, 6, dec, 0xff, 0,
+        wide32, jtrue, 0xff, 0xff, 0xff, 0xff, 0xfd, 0xff, 0xff, 0xff,
+        ret, 0xff
+    });
+    result = run(loop, JSValue(3));
+    CHECK(result.status == Status::Returned && result.offset == 16 && result.value->asInt32() == 0);
+    result = run(std::to_array<uint8_t>({ nop, jump, 0xff }), jsUndefined(), 4);
+    CHECK(result.status == Status::InstructionLimit && result.offset == 0);
+
+    CHECK(run(std::to_array<uint8_t>({ jump, 0 }), jsUndefined()).status == Status::InvalidBranchTarget);
+    CHECK(run(std::to_array<uint8_t>({ jump, 0xff }), jsUndefined()).status == Status::InvalidBranchTarget);
+    CHECK(run(std::to_array<uint8_t>({ jump, 2 }), jsUndefined()).status == Status::InvalidBranchTarget);
+    CHECK(run(std::to_array<uint8_t>({ jump, 3, wide16, ret, 5, 0 }), jsUndefined()).status == Status::InvalidBranchTarget);
+    CHECK(run(std::to_array<uint8_t>({ jump, 3, ret, 5 }), jsUndefined()).status == Status::InvalidBranchTarget);
+    CHECK(run(std::to_array<uint8_t>({ jtrue, 6 }), JSValue(1)).status == Status::Truncated);
+    std::puts("newlib JSC C-loop executes bounded branches and validates targets");
+    return 1;
+}
+
+static int TestCLoopNumericComparisons(JSCell* cell)
+{
+    using namespace JSC::LLInt;
+    using Status = PurecapExecutionStatus;
+    constexpr auto byte = [](PurecapOpcode opcode) { return static_cast<uint8_t>(opcode); };
+    constexpr auto ret = byte(PurecapOpcode::op_ret);
+    auto code = std::to_array<uint8_t>({ 0, 6, 6, 7, ret, 6 });
+    auto run = [&](JSValue left, JSValue right) {
+        const std::array arguments { jsUndefined(), left, right };
+        return executePurecapSlice(code, arguments, 0, {});
+    };
+    auto returnsBoolean = [](const PurecapExecutionResult& result, bool expected) {
+        return result.status == Status::Returned && result.value && result.value->isBoolean()
+            && result.value->asBoolean() == expected;
+    };
+
+    struct ComparisonCase {
+        PurecapOpcode opcode;
+        bool ascending;
+        bool equal;
+    };
+    constexpr ComparisonCase cases[] {
+        { PurecapOpcode::op_less, true, false },
+        { PurecapOpcode::op_lesseq, true, true },
+        { PurecapOpcode::op_greater, false, false },
+        { PurecapOpcode::op_greatereq, false, true },
+    };
+    const auto nan = jsDoubleNumber(__builtin_nan(""));
+    for (const auto& test : cases) {
+        code[0] = byte(test.opcode);
+        CHECK(returnsBoolean(run(JSValue(1), jsDoubleNumber(2.5)), test.ascending));
+        CHECK(returnsBoolean(run(jsDoubleNumber(2.5), JSValue(1)), !test.ascending));
+        CHECK(returnsBoolean(run(JSValue(0), jsDoubleNumber(-0.0)), test.equal));
+        CHECK(returnsBoolean(run(nan, JSValue(2)), false));
+        CHECK(returnsBoolean(run(JSValue(2), nan), false));
+        CHECK(returnsBoolean(run(JSC::jsNull(), JSC::jsBoolean(true)), test.ascending));
+        CHECK(returnsBoolean(run(JSC::jsBoolean(true), JSC::jsNull()), !test.ascending));
+        CHECK(returnsBoolean(run(JSC::jsBoolean(false), JSC::jsNull()), test.equal));
+        CHECK(returnsBoolean(run(JSC::jsUndefined(), JSC::jsNull()), false));
+        CHECK(returnsBoolean(run(JSC::jsNull(), JSC::jsUndefined()), false));
+    }
+    CHECK(run(JSValue(2), JSValue(cell)).status == Status::UnsupportedValueType);
+    code[2] = 0xff;
+    CHECK(run(JSValue(1), JSValue(2)).status == Status::InvalidOperand);
+
+    constexpr auto wideCode = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_wide16), byte(PurecapOpcode::op_less),
+        0xff, 0xff, 6, 0, 7, 0, ret, 0xff
+    });
+    const std::array arguments { jsUndefined(), JSValue(1), jsDoubleNumber(__builtin_inf()) };
+    CHECK(returnsBoolean(executePurecapSlice(wideCode, arguments, 1, {}), true));
+    CHECK(executePurecapSlice(std::span(wideCode).first(7), arguments, 1, {}).status == Status::Truncated);
+    std::puts("newlib JSC C-loop stores numeric comparison results");
+    return 1;
+}
+
+static int TestCLoopNumericBranches(JSCell* cell)
+{
+    using namespace JSC::LLInt;
+    using Status = PurecapExecutionStatus;
+    constexpr auto byte = [](PurecapOpcode opcode) { return static_cast<uint8_t>(opcode); };
+    constexpr auto ret = byte(PurecapOpcode::op_ret);
+    constexpr auto inc = byte(PurecapOpcode::op_inc);
+    constexpr auto loopHint = byte(PurecapOpcode::op_loop_hint);
+    constexpr auto checkTraps = byte(PurecapOpcode::op_check_traps);
+    constexpr auto wide16 = byte(PurecapOpcode::op_wide16);
+    constexpr auto jless = byte(PurecapOpcode::op_jless);
+    constexpr auto jnless = byte(PurecapOpcode::op_jnless);
+    constexpr auto loop = std::to_array<uint8_t>({
+        loopHint, checkTraps, inc, 6, 0, wide16, jless, 6, 0, 7, 0, 0xfb, 0xff, ret, 6
+    });
+    const std::array loopArguments { jsUndefined(), JSValue(0), JSValue(5) };
+    auto result = executePurecapSlice(loop, loopArguments, 0, {});
+    CHECK(result.status == Status::Returned && result.offset == 13 && result.value->asInt32() == 5);
+    CHECK(executePurecapSlice(loop, loopArguments, 0, {}, 0, 3).status == Status::InstructionLimit);
+
+    PurecapSafepoint interruptAtTrapCheck {
+        [](void*, size_t offset, const PurecapExecutionRoots&) { return offset != 1; }
+    };
+    result = executePurecapSlice(loop, loopArguments, 0, {}, 0, 100, {}, interruptAtTrapCheck);
+    CHECK(result.status == Status::Interrupted && result.offset == 1);
+
+    auto branch = std::to_array<uint8_t>({ jless, 6, 7, 6, ret, 6, ret, 7 });
+    auto run = [&](JSValue left, JSValue right) {
+        const std::array arguments { jsUndefined(), left, right };
+        return executePurecapSlice(branch, arguments, 0, {});
+    };
+    struct BranchCase {
+        PurecapOpcode opcode;
+        size_t increasingOffset;
+        size_t equalOffset;
+        size_t unorderedOffset;
+    };
+    constexpr BranchCase cases[] {
+        { PurecapOpcode::op_jless, 6, 4, 4 },
+        { PurecapOpcode::op_jlesseq, 6, 6, 4 },
+        { PurecapOpcode::op_jgreater, 4, 4, 4 },
+        { PurecapOpcode::op_jgreatereq, 4, 6, 4 },
+        { PurecapOpcode::op_jnless, 4, 6, 6 },
+        { PurecapOpcode::op_jnlesseq, 4, 4, 6 },
+        { PurecapOpcode::op_jngreater, 6, 6, 6 },
+        { PurecapOpcode::op_jngreatereq, 6, 4, 6 },
+    };
+    auto nan = jsDoubleNumber(__builtin_nan(""));
+    auto returnsAt = [](const PurecapExecutionResult& execution, size_t offset) {
+        return execution.status == Status::Returned && execution.offset == offset;
+    };
+    for (const auto& test : cases) {
+        branch[0] = byte(test.opcode);
+        CHECK(returnsAt(run(JSValue(1), jsDoubleNumber(2.5)), test.increasingOffset));
+        CHECK(returnsAt(run(JSValue(0), jsDoubleNumber(-0.0)), test.equalOffset));
+        CHECK(returnsAt(run(nan, JSValue(2)), test.unorderedOffset));
+        CHECK(returnsAt(run(JSC::jsNull(), JSC::jsBoolean(true)), test.increasingOffset));
+        CHECK(returnsAt(run(JSC::jsBoolean(false), JSC::jsNull()), test.equalOffset));
+        CHECK(returnsAt(run(JSC::jsUndefined(), JSC::jsNull()), test.unorderedOffset));
+        CHECK(run(JSValue(cell), JSValue(2)).status == Status::UnsupportedValueType);
+    }
+
+    branch[0] = jnless;
+    branch[2] = 0xff;
+    CHECK(run(JSValue(1), JSValue(2)).status == Status::InvalidOperand);
+    branch[2] = 7;
+    branch[3] = 1;
+    CHECK(run(nan, JSValue(2)).status == Status::InvalidBranchTarget);
+    std::puts("newlib JSC C-loop executes numeric comparison branches and loop hints");
+    return 1;
+}
+
+static int TestCLoopOutOfLineJumps()
+{
+    using namespace JSC::LLInt;
+    using Status = PurecapExecutionStatus;
+    constexpr auto byte = [](PurecapOpcode opcode) { return static_cast<uint8_t>(opcode); };
+    constexpr auto jump = byte(PurecapOpcode::op_jmp);
+    constexpr auto ret = byte(PurecapOpcode::op_ret);
+    std::array<uint8_t, 133> distantBranches;
+    distantBranches.fill(byte(PurecapOpcode::op_nop));
+    distantBranches[0] = jump;
+    distantBranches[1] = 0;
+    distantBranches[2] = ret;
+    distantBranches[3] = 5;
+    distantBranches[131] = jump;
+    distantBranches[132] = 0;
+    const std::array arguments { JSValue(42) };
+    auto run = [&](std::span<const uint8_t> code, std::span<const PurecapOutOfLineJump> targets, size_t budget = 10) {
+        return executePurecapSlice(code, arguments, 0, {}, 0, budget, targets);
+    };
+
+    constexpr std::array targets { PurecapOutOfLineJump { 0, 131 }, PurecapOutOfLineJump { 131, -129 } };
+    auto result = run(distantBranches, targets);
+    CHECK(result.status == Status::Returned && result.offset == 2 && result.value->asInt32() == 42);
+    result = run(distantBranches, std::span(targets).first(1));
+    CHECK(result.status == Status::InvalidBranchTarget && result.offset == 131);
+
+    constexpr auto wide = std::to_array<uint8_t>({ byte(PurecapOpcode::op_wide16), jump, 0, 0, ret, 5 });
+    constexpr std::array wideTarget { PurecapOutOfLineJump { 0, 4 } };
+    CHECK(run(wide, wideTarget).status == Status::Returned);
+    constexpr std::array middleOfInstruction { PurecapOutOfLineJump { 0, 1 } };
+    CHECK(run(wide, middleOfInstruction).status == Status::InvalidBranchTarget);
+    constexpr std::array duplicate { wideTarget[0], wideTarget[0] };
+    CHECK(run(wide, duplicate).status == Status::InvalidBranchTarget);
+    constexpr std::array unsorted { targets[1], targets[0] };
+    CHECK(run(distantBranches, unsorted).status == Status::InvalidBranchTarget);
+    constexpr std::array outsideCode { PurecapOutOfLineJump { 0, INT32_MIN } };
+    CHECK(run(wide, outsideCode).status == Status::InvalidBranchTarget);
+
+    constexpr std::array selfTarget { PurecapOutOfLineJump { 0, 0 } };
+    result = run(std::to_array<uint8_t>({ jump, 0 }), selfTarget, 3);
+    CHECK(result.status == Status::InstructionLimit && result.offset == 0);
+    std::puts("newlib JSC C-loop resolves out-of-line branch targets");
+    return 1;
+}
+
+static int TestCLoopSafepoints(JSCell* argumentCell, JSCell* constantCell)
+{
+    using namespace JSC::LLInt;
+    using Status = PurecapExecutionStatus;
+    constexpr auto byte = [](PurecapOpcode opcode) { return static_cast<uint8_t>(opcode); };
+    constexpr auto move = byte(PurecapOpcode::op_mov);
+    constexpr auto code = std::to_array<uint8_t>({
+        move, 0xff, FirstConstantRegisterIndex8,
+        move, 0xfe, 7,
+        byte(PurecapOpcode::op_dec), 0xfe, 0,
+        byte(PurecapOpcode::op_jtrue), 0xfe, 0xfd,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    const std::array arguments { jsUndefined(), JSValue(argumentCell), JSValue(3) };
+    const std::array constants { Register(JSValue(constantCell)), Register::withInt(42) };
+    struct State {
+        JSCell* argument;
+        JSCell* constant;
+        size_t polls { 0 };
+        bool valid { true };
+        bool interrupt { false };
+    };
+    auto callback = [](void* context, size_t nextOffset, const PurecapExecutionRoots& roots) {
+        auto& state = *static_cast<State*>(context);
+        bool atEntry = state.polls++ == 0;
+        size_t visited = 0;
+        state.valid &= nextOffset == (atEntry ? 0 : 6);
+        auto stopped = roots.visit([](JSCell*) { return false; });
+        auto walked = roots.visit([&](JSCell* cell) {
+            auto* expected = visited++ == 0 ? state.argument : state.constant;
+            state.valid &= __builtin_cheri_equal_exact(cell, expected);
+            return true;
+        });
+        state.valid &= visited == (atEntry ? 2 : 3) && stopped == PurecapWalkResult::Stopped
+            && walked == PurecapWalkResult::Complete;
+        return atEntry || !state.interrupt;
+    };
+
+    State running { argumentCell, constantCell };
+    auto result = executePurecapSlice(code, arguments, 2, constants, 0, 20, {}, { callback, &running });
+    CHECK(running.valid && running.polls == 3);
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), constantCell));
+    State interrupted { argumentCell, constantCell };
+    interrupted.interrupt = true;
+    result = executePurecapSlice(code, arguments, 2, constants, 0, 20, {}, { callback, &interrupted });
+    CHECK(interrupted.valid && interrupted.polls == 2);
+    CHECK(result.status == Status::Interrupted && result.offset == 6 && !result.value);
+    std::puts("newlib JSC C-loop safepoints expose live capability roots");
+    return 1;
+}
+
+extern "C" int NewlibJscFrameSelfTest()
+{
+    static_assert(stackAlignmentBytes() == alignof(Register));
+    static_assert(stackAlignmentRegisters() == 1 && logStackAlignmentRegisters() == 0);
+    static_assert(roundArgumentCountToAlignFrame(3) == 3);
+    static_assert(roundLocalRegisterCountForFramePointerOffset(5) == 5);
+    static_assert(roundArgumentCountToAlignFrame(UINT_MAX) == UINT_MAX);
+    alignas(Register) unsigned char alignedSlot[sizeof(Register)] {};
+    CHECK(isStackAligned(alignedSlot) && !isStackAligned(alignedSlot + 1));
+    static_assert(SASOS_EXP_VALUE_BYTES == sizeof(EncodedJSValue));
+    static_assert(SASOS_EXP_VALUE_ALIGNMENT == alignof(EncodedJSValue));
+    static_assert(SASOS_EXP_REGISTER_ALIGNMENT == alignof(Register));
+    static_assert(SASOS_EXP_FRAME_HEADER_ALIGNMENT == alignof(PurecapCallFrameHeader));
+    static_assert(SASOS_EXP_VALUE_PAYLOAD_OFFSET % alignof(JSCell*) == 0);
+    static_assert(SASOS_EXP_REGISTER_BYTES==sizeof(Register));
+    static_assert(SASOS_EXP_FRAME_HEADER_BYTES==sizeof(PurecapCallFrameHeader));
+    static_assert(SASOS_EXP_FRAME_CALLEE_OFFSET==offsetof(PurecapCallFrameHeader,callee));
+    static_assert(SASOS_EXP_FRAME_COUNT_OFFSET==offsetof(PurecapCallFrameHeader,argumentCountIncludingThis));
+    auto raw=static_cast<unsigned char*>(std::malloc(256));CHECK(raw);
+    auto p=reinterpret_cast<JSCell*>(__builtin_cheri_bounds_set_exact(raw+32,16));
+    auto ro=__builtin_cheri_perms_and(p,~(__CHERI_CAP_PERMISSION_PERMIT_STORE__|__CHERI_CAP_PERMISSION_PERMIT_STORE_CAPABILITY__));
+    const auto encodedCell = JSValue::encode(JSValue(ro));
+    const auto* cellBytes = reinterpret_cast<const unsigned char*>(&encodedCell);
+    uint32_t kind = 0;
+    std::memcpy(&kind, cellBytes + SASOS_EXP_VALUE_KIND_OFFSET, sizeof(kind));
+    CHECK(kind == SASOS_EXP_VALUE_KIND_CELL);
+    JSCell* copiedCell = nullptr;
+    std::memmove(&copiedCell, cellBytes + SASOS_EXP_VALUE_PAYLOAD_OFFSET, sizeof(copiedCell));
+    CHECK(__builtin_cheri_equal_exact(copiedCell, ro));
+    const auto encodedDouble = EncodedJSValue::number(-0.0);
+    const auto* doubleBytes = reinterpret_cast<const unsigned char*>(&encodedDouble);
+    std::memcpy(&kind, doubleBytes + SASOS_EXP_VALUE_KIND_OFFSET, sizeof(kind));
+    CHECK(kind == SASOS_EXP_VALUE_KIND_DOUBLE);
+    uint64_t doubleBits = 0;
+    std::memcpy(&doubleBits, doubleBytes + SASOS_EXP_VALUE_PAYLOAD_OFFSET, sizeof(doubleBits));
+    CHECK(doubleBits == (UINT64_C(1) << 63));
+    CHECK(TestCLoopUnsignedComparisons(ro));
+    CHECK(TestCLoopValuePredicates(ro));
+    CHECK(TestCLoopArguments(ro));
+    CHECK(TestCLoopNullish(ro));
+    CHECK(TestBytecodeOperands(p, ro));
+    CHECK(TestVarargsDestination(ro));
+    CHECK(TestCalleeReservation(ro));
+    CHECK(TestNativeCalleeSlot(ro));
+    CHECK(TestCLoopHostCall(ro));
+    CHECK(TestCLoopBytecodeCall(ro, p));
+    CHECK(TestCLoopSlice(ro));
+    CHECK(TestCLoopProtoEntry(ro));
+    CHECK(TestCLoopArithmetic(ro));
+    CHECK(TestCLoopUnaryArithmetic(ro));
+    CHECK(TestCLoopPrimitiveLogic(ro));
+    CHECK(TestCLoopBranches(ro));
+    CHECK(TestCLoopNumericComparisons(ro));
+    CHECK(TestCLoopNumericBranches(ro));
+    CHECK(TestCLoopOutOfLineJumps());
+    CHECK(TestCLoopSafepoints(p, ro));
+    std::array<JSValue,3> args={JSValue(ro),JSValue(p),JSValue(17)};
+    PurecapFrameStack stack;
+    CHECK(!stack.top()&&stack.size()==0&&!stack.pop());
+    CHECK(stack.walk([](const CallFrame&,size_t){return false;})==PurecapWalkResult::Complete);
+    CHECK(!stack.push(JSValue(p),{},0)&&stack.size()==0);
+    CHECK(!stack.push(JSValue(p),args,SIZE_MAX)&&stack.size()==0);
+    auto code=reinterpret_cast<CodeBlock*>(__builtin_cheri_bounds_set_exact(raw+64,16));
+    CHECK(stack.push(JSValue(p),args,2,PC,code,11));
+    CallFrame* first=stack.top();CHECK(first&&stack.size()==1&&!first->callerFrame());
+    CHECK(first->local(0)->isEmpty()&&first->localCount()==2);
+    CHECK(first->setLocal(0,JSValue(ro)));
+    CHECK(first->argument(2)->isUndefined()&&!first->setArgument(2,JSValue(19)));
+    CHECK(first->argumentCount()==2&&first->getArgumentUnsafe(SIZE_MAX).isUndefined());
+    CHECK(__builtin_cheri_equal_exact(first->uncheckedArgument(0).asCell(),p));
+    CHECK(__builtin_cheri_equal_exact(first->newTarget().asCell(),ro));
+    CHECK(!first->setArgumentCountIncludingThis(0)&&!first->setArgumentCountIncludingThis(4));
+    CHECK(first->codeBlock()==code&&first->callSiteAsRawBits()==11);
+    CHECK(first->setCodeBlock(nullptr)&&!first->codeBlock());
+    CHECK(first->setCodeBlock(code)&&__builtin_cheri_equal_exact(first->codeBlock(),code));
+    CHECK(__builtin_cheri_equal_exact(first->header().returnPC,PC));
+    CHECK(__builtin_cheri_equal_exact(first->returnPCForInspection(), reinterpret_cast<void*>(PC)));
+    CHECK(first->recordBytecodeOffset(7) && first->bytecodeIndex().offset() == 7);
+    CHECK(!first->recordBytecodeOffset(SIZE_MAX) && first->bytecodeIndex().offset() == 7);
+    CHECK(!stack.push(JSValue(p),args,SIZE_MAX)&&stack.top()==first);
+    std::array<JSValue,1> innerArgs={JSValue(ro)};
+    CHECK(stack.push(JSValue(ro),innerArgs,1,PC,nullptr,22));
+    CallFrame* second=stack.top();CHECK(second!=first&&second->callerFrame()==first);
+    unsigned firstAndCallers = 0;
+    CHECK(StackVisitor::visitFrom(first, [&](const CallFrame& frame, size_t depth) {
+        ++firstAndCallers;
+        return __builtin_cheri_equal_exact(&frame, first) && depth == 0 && !stack.pop();
+    }) == PurecapWalkResult::Complete);
+    CHECK(firstAndCallers == 1);
+    CHECK(StackVisitor::visitFrom(second, [](const CallFrame&, size_t) { return false; }) == PurecapWalkResult::Stopped);
+    CHECK(first->setCallSiteIndex(BytecodeIndex(7).asBits()));
+    CHECK(second->setCodeBlock(code) && second->setCallSiteIndex(BytecodeIndex(13).asBits()));
+    auto bothMatch = [&](CodeBlock* block, BytecodeIndex index) {
+        return __builtin_cheri_equal_exact(block, code) && index.offset() >= 7;
+    };
+    auto handler = StackVisitor::findHandlerFrame(second, bothMatch);
+    CHECK(__builtin_cheri_equal_exact(handler.match, second) && handler.last == second);
+    second->setCallee(reinterpret_cast<NativeCallee*>(ro));
+    handler = StackVisitor::findHandlerFrame(second, bothMatch);
+    CHECK(__builtin_cheri_equal_exact(handler.match, first) && handler.last == first);
+    handler = StackVisitor::findHandlerFrame(second, [](CodeBlock*, BytecodeIndex) { return false; });
+    CHECK(!handler.match && __builtin_cheri_equal_exact(handler.last, first));
+    CHECK(second->setCallee(JSValue(ro)) && second->setCodeBlock(nullptr));
+    CHECK(second->setCallSiteIndex(22));
+
+    CHECK(first->setCallSiteIndex(12)&&first->setArgument(1,JSValue(-7)));
+    CHECK(__builtin_cheri_equal_exact(second->header().callerFrame,&first->header()));
+    size_t visits=0;bool mutationsBlocked=true,reentrantBlocked=true,order=true;
+    auto result=StackVisitor::visit(stack,[&](const CallFrame& frame,size_t index){
+        order=order&&(&frame==(index?first:second));visits++;
+        mutationsBlocked=mutationsBlocked&&!stack.pop()&&!stack.push(JSValue(p),innerArgs,0)
+            &&!first->setLocal(0,JSValue(0))&&!second->setCallee(JSValue(0))
+            &&!first->setArgumentCountIncludingThis(1)&&!second->setCallSiteIndex(33)
+            &&!first->setCodeBlock(nullptr);
+        reentrantBlocked=reentrantBlocked&&stack.walk([](const CallFrame&,size_t){return true;})==PurecapWalkResult::Reentrant;
+        return true;
+    });
+    CHECK(result==PurecapWalkResult::Complete&&visits==2&&order&&mutationsBlocked&&reentrantBlocked);
+    CHECK(__builtin_cheri_equal_exact(first->codeBlock(),code));
+    CHECK(first->setCallSiteIndex(13)); // Walk guard was released.
+    CHECK(StackVisitor::visit(stack,[](const CallFrame&,size_t){return false;})==PurecapWalkResult::Stopped);
+    size_t roots=0;bool rootMetadata=true;
+    result=StackVisitor::visitValueCells(stack,[&](JSCell* cell,const CallFrame& frame,size_t depth,StackVisitor::ValueSlot kind,size_t index){
+        auto expected=depth==0||kind==StackVisitor::ValueSlot::This||kind==StackVisitor::ValueSlot::Local?ro:p;
+        rootMetadata=rootMetadata&&__builtin_cheri_equal_exact(cell,expected);
+        rootMetadata=rootMetadata&&(&frame==(depth?first:second));
+        if(kind==StackVisitor::ValueSlot::Argument)rootMetadata=rootMetadata&&index==0;
+        roots++;return true;
+    });
+    CHECK(result==PurecapWalkResult::Complete&&roots==6&&rootMetadata);
+    CHECK(first->setArgumentCountIncludingThis(1));
+    roots=0;
+    CHECK(StackVisitor::visitValueCells(stack,[&](JSCell*,const CallFrame&,size_t,StackVisitor::ValueSlot,size_t){roots++;return true;})==PurecapWalkResult::Complete&&roots==5);
+    CHECK(first->setArgumentCountIncludingThis(3));
+    auto& corrupt=const_cast<PurecapCallFrameHeader&>(second->header());
+    auto original=corrupt.callerFrame;
+    corrupt.callerFrame=__builtin_cheri_tag_clear(original);
+    CHECK(StackVisitor::visit(stack,[](const CallFrame&,size_t){return true;})==PurecapWalkResult::InvalidFrame);
+    corrupt.callerFrame=original;
+    corrupt.argumentCountIncludingThis=2;
+    CHECK(StackVisitor::visit(stack,[](const CallFrame&,size_t){return true;})==PurecapWalkResult::InvalidFrame);
+    corrupt.argumentCountIncludingThis=1;
+    CHECK(second->setCallSiteIndex(24)); // Failure also released the walk guard.
+    CHECK(stack.pop()&&stack.top()==first&&stack.size()==1);
+    CHECK(__builtin_cheri_equal_exact(stack.top()->thisValue()->asCell(),ro));
+    CHECK(!first->setZombieFrame(JSValue(0), code));
+    CHECK(first->setZombieFrame(JSValue(p), code));
+    CHECK(first->argumentCount() == 0 && first->thisValue()->isUndefined() && first->local(0)->isEmpty());
+    CHECK(!first->bytecodeIndex() && __builtin_cheri_equal_exact(first->codeBlock(), code));
+    CHECK(__builtin_cheri_equal_exact(first->callee().asCell(), p));
+    first->clearReturnPC();
+    CHECK(!first->returnPCForInspection());
+    CHECK(stack.pop()&&!stack.top()&&!stack.pop());
+    // Many frames are destroyed iteratively, with stable parent addresses.
+    for(unsigned i=0;i<192;i++)CHECK(stack.push(JSValue(p),innerArgs,0));
+    visits=0;CHECK(stack.walk([&](const CallFrame&,size_t){visits++;return true;})==PurecapWalkResult::Complete&&visits==192);
+    while(stack.pop()){}CHECK(stack.size()==0);
+    {PurecapFrameStack automatic;for(unsigned i=0;i<32;i++)CHECK(automatic.push(JSValue(p),innerArgs,1));}
+    std::free(raw);
+    std::puts("newlib JSC owned frames, managed walking and value-cell enumeration passed");
+    return 1;
+}
