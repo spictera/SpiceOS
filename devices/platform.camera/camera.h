@@ -1,5 +1,5 @@
-#ifndef SASOS_CAMERA_H
-#define SASOS_CAMERA_H
+#ifndef SPICEOS_CAMERA_H
+#define SPICEOS_CAMERA_H
 
 #define CAMERA_DEVICE_NAME  "camera.device"
 #define CAMERA_WIDTH        80

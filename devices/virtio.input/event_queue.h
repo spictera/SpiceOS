@@ -1,5 +1,5 @@
-#ifndef SASOS_INPUT_EVENT_QUEUE_H
-#define SASOS_INPUT_EVENT_QUEUE_H
+#ifndef SPICEOS_INPUT_EVENT_QUEUE_H
+#define SPICEOS_INPUT_EVENT_QUEUE_H
 #include "input.h"
 #define INPUT_EVENT_CAPACITY 2048u
 /* Serialized by the driver's gate. On overflow discard the stale backlog and
