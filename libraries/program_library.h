@@ -1,0 +1,16 @@
+#ifndef SASOS_PROGRAM_LIBRARY_H
+#define SASOS_PROGRAM_LIBRARY_H
+
+#include <exec/types.h>
+
+#define PROGRAM_LIBRARY_NAME    "program.library"
+#define PROGRAM_LIBRARY_VERSION 1
+
+/* Loaded images remain resident while their tasks/widgets/callbacks are alive. */
+typedef struct ProgramLibrary {
+	Library_t library;
+	void *(*Load)(const char *path,int *error);
+} ProgramLibrary_t;
+
+extern ProgramLibrary_t ProgramLibrary;
+#endif

@@ -1,0 +1,52 @@
+#ifndef SASOS_PROGRAM_IMAGE_H
+#define SASOS_PROGRAM_IMAGE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define PROGRAM_IMAGE_MAGIC   UINT64_C(0x315050414f534153)
+#define PROGRAM_IMAGE_VERSION 1
+#define PROGRAM_LINK_ADDRESS  UINT64_C(0x10000)
+#define PROGRAM_IMAGE_LIMIT   (8u*1024u*1024u)
+
+typedef struct ProgramImageHeader {
+	uint64_t magic,version,link_address,image_size,memory_size,entry_offset,reloc_offset,reloc_size;
+} ProgramImageHeader;
+
+typedef struct ProgramCapReloc {
+	uint64_t location,object,offset,size,permissions;
+} ProgramCapReloc;
+
+_Static_assert(sizeof(ProgramImageHeader) == 64,"program header layout");
+_Static_assert(sizeof(ProgramCapReloc) == 40,"program relocation layout");
+
+static inline int ProgramImageValid(const ProgramImageHeader *h,size_t file_size)
+{
+	return h &&
+		h->magic        == PROGRAM_IMAGE_MAGIC &&
+		h->version      == PROGRAM_IMAGE_VERSION &&
+		h->link_address == PROGRAM_LINK_ADDRESS &&
+		h->image_size   >= sizeof(*h) &&
+		h->image_size   == file_size &&
+		h->image_size   <= h->memory_size &&
+		h->memory_size  <= PROGRAM_IMAGE_LIMIT &&
+		h->entry_offset >= sizeof(*h) &&
+		h->entry_offset <  h->image_size &&
+		h->reloc_offset <= h->image_size &&
+		!(h->reloc_offset%16) &&
+		h->reloc_size<=h->image_size-h->reloc_offset &&
+		!(h->reloc_size%sizeof(ProgramCapReloc));
+}
+
+static inline int ProgramRelocValid(const ProgramImageHeader *h,const ProgramCapReloc *r)
+{
+	return r &&
+		r->location >= h->link_address &&
+		r->location-h->link_address <= h->memory_size-16 &&
+		!(r->location%16) &&
+		r->object >= h->link_address &&
+		r->object-h->link_address <= h->memory_size &&
+		r->size <= h->memory_size-(r->object-h->link_address) &&
+		r->offset <= r->size;
+}
+#endif
