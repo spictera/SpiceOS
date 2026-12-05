@@ -1,0 +1,41 @@
+#include "service.h"
+#include <exec/execbase.h>
+#include <proto/exec.h>
+int NetworkingCall(MessagePort_t *port, NetworkingRequest_t *r)
+{
+	if (!port || !r || !__builtin_cheri_tag_get(r) || __builtin_cheri_sealed_get(r)) return NET_EINVAL;
+	uint64_t a=__builtin_cheri_address_get(r), b=__builtin_cheri_base_get(r);
+	size_t size=__builtin_cheri_length_get(r);
+	size_t perms=__CHERI_CAP_PERMISSION_PERMIT_LOAD__ | 
+		__CHERI_CAP_PERMISSION_PERMIT_STORE__ |
+		__CHERI_CAP_PERMISSION_PERMIT_LOAD_CAPABILITY__ | 
+		__CHERI_CAP_PERMISSION_PERMIT_STORE_CAPABILITY__;
+	if (a<b || a-b>size || sizeof(*r)>size-(a-b) || (__builtin_cheri_perms_get(r)&perms)!=perms || r->message.queued)
+		return NET_EINVAL;
+
+	MessagePort_t *reply = CreateMsgPort();
+	if (!reply) return NET_ENOSPC;
+
+	r->message.next=NULL; r->message.reply_port=reply; r->message.payload=r;
+	r->version=NETWORKING_PROTOCOL_VERSION; r->result=NET_EIO;
+
+	if (!PutMsg(port,&r->message)) 
+	{ 
+		DeleteMsgPort(reply); 
+		return NET_EIO; 
+	}
+
+	/* A successful PutMsg transfers the request until a matching reply. Never
+	 * abandon an in-flight stack request on a client-side timeout. */
+	Message_t *message;
+	do 
+	{ 
+		WaitPort(reply); 
+		message=GetMsg(reply); 
+	} while (message!=&r->message);
+
+	int result=r->result;
+	DeleteMsgPort(reply);
+
+	return result;
+}
