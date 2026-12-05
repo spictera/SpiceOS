@@ -44,6 +44,9 @@ def main():
         for option in ("USB", "USB_XHCI_HCD", "USB_XHCI_PCI", "USB_STORAGE", "CMD_USB",
                        "CMD_ELF", "USE_BOOTCOMMAND"):
             config += ["--enable", option]
+        # QEMU starts every hart in its device tree. An early availability
+        # mask can omit a hart before U-Boot sends its relocation IPI.
+        config += ["--disable", "AVAILABLE_HARTS"]
         config += ["--set-val", "BOOTDELAY", "1", "--set-str", "BOOTCOMMAND", BOOT_COMMAND]
         subprocess.run(config, cwd=root, check=True)
         build = ["make", f"-j{args.jobs}", "CC=clang --target=riscv64-linux-gnu",
