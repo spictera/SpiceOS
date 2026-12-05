@@ -1,0 +1,1056 @@
+CHERI=/home/daleto/cheri/output/sdk/bin
+QEMU=/home/daleto/cheri/output/sdk/bin
+# Override explicitly to compare a private low-latency emulator build.
+QEMU_SYSTEM ?= $(QEMU)/qemu-system-riscv64cheri
+
+# Keep the legacy, often full, 32-entry image intact.
+DISK_IMAGE ?= qemu-sasosfs-standalone.img
+DISPLAY_BACKEND ?= sdl
+CAMERA_SHM ?=
+CAMERA_QMP ?=
+ifneq ($(strip $(CAMERA_SHM)),)
+QEMU_CAMERA = -object memory-backend-file,id=cam0,size=8192,share=on,mem-path="$(CAMERA_SHM)" -device ivshmem-plain,memdev=cam0
+endif
+ifneq ($(strip $(CAMERA_QMP)),)
+QEMU_CAMERA_QMP = -qmp unix:"$(CAMERA_QMP)",server=on,wait=off
+endif
+QEMU_AUDIO_BACKEND ?= sdl,id=snd0
+POINTER_DEVICE ?= virtio-tablet-device
+
+CC=$(CHERI)/clang
+LD=$(CHERI)/ld.lld
+OBJCOPY=$(CHERI)/llvm-objcopy
+
+#         -march=rv64gxcheri \
+#         -march=rv64gcxcheri \
+
+CFLAGS = -target riscv64-unknown-freebsd-purecap \
+         -march=rv64gxcheri -mabi=l64pc128 \
+         -mno-relax -ffreestanding -nostdlib -O2 -static \
+         -fno-plt -fno-pic \
+	 -I .
+
+LWIP_DIR = third_party/lwip
+LWIP_BUILD = build/lwip
+LWIP_CPPFLAGS = -I. -I$(LWIP_DIR)/src/include -include string.h
+LWIP_SOURCES = \
+	$(LWIP_DIR)/src/core/def.c \
+	$(LWIP_DIR)/src/core/dns.c \
+	$(LWIP_DIR)/src/core/inet_chksum.c \
+	$(LWIP_DIR)/src/core/init.c \
+	$(LWIP_DIR)/src/core/ip.c \
+	$(LWIP_DIR)/src/core/mem.c \
+	$(LWIP_DIR)/src/core/memp.c \
+	$(LWIP_DIR)/src/core/netif.c \
+	$(LWIP_DIR)/src/core/pbuf.c \
+	$(LWIP_DIR)/src/core/raw.c \
+	$(LWIP_DIR)/src/core/stats.c \
+	$(LWIP_DIR)/src/core/sys.c \
+	$(LWIP_DIR)/src/core/tcp.c \
+	$(LWIP_DIR)/src/core/tcp_in.c \
+	$(LWIP_DIR)/src/core/tcp_out.c \
+	$(LWIP_DIR)/src/core/timeouts.c \
+	$(LWIP_DIR)/src/core/udp.c \
+	$(LWIP_DIR)/src/core/ipv4/dhcp.c \
+	$(LWIP_DIR)/src/core/ipv4/acd.c \
+	$(LWIP_DIR)/src/core/ipv4/etharp.c \
+	$(LWIP_DIR)/src/core/ipv4/icmp.c \
+	$(LWIP_DIR)/src/core/ipv4/ip4.c \
+	$(LWIP_DIR)/src/core/ipv4/ip4_addr.c \
+	$(LWIP_DIR)/src/netif/ethernet.c
+LWIP_OBJECTS = $(patsubst $(LWIP_DIR)/src/%.c,$(LWIP_BUILD)/%.o,$(LWIP_SOURCES))
+
+LDFLAGS = -fuse-ld=lld -T kernel.ld -Wl,--build-id=none
+# Specific flags for filsystem service
+USER_LDFLAGS = -fuse-ld=lld -T user.ld -Wl,--build-id=none
+FILESYSTEM_BUILD = build/filesystem
+FILESYSTEM_OBJECTS = $(FILESYSTEM_BUILD)/sasos_fs.o \
+	$(FILESYSTEM_BUILD)/filesystem_service.o \
+	$(FILESYSTEM_BUILD)/module_header.o \
+	$(FILESYSTEM_BUILD)/uart.o
+
+EXEC_DIR = exec
+EXEC_BUILD = build/exec
+MEMORY_SOURCES = exec/memory_platform.c \
+	exec/memory_physical.c \
+	exec/memory_slab.c \
+	exec/memory_allocator.c \
+	exec/ExecAllocMem.c \
+	exec/ExecFreeMem.c \
+	exec/ExecAllocVec.c \
+	exec/ExecFreeVec.c \
+	exec/ExecAvailMem.c \
+	exec/ExecAllocAbs.c \
+	exec/ExecCreateMemList.c \
+	exec/ExecAddMemList.c \
+	exec/ExecRemMemList.c \
+	exec/ExecAllocPooled.c  \
+	exec/ExecCreatePool.c  \
+	exec/ExecDeletePool.c  \
+	exec/ExecFreePooled.c
+
+EXEC_SOURCES = $(MEMORY_SOURCES) \
+	exec/task_join.c \
+	exec/wait_word.c \
+	exec/task_storage.c \
+	exec/BlockCurrentTask.c \
+	exec/DisableTimerInterrupts.c \
+	exec/ExecAddDevice.c \
+	exec/ExecAddHead.c \
+	exec/ExecAddLibrary.c \
+	exec/ExecAddTail.c \
+	exec/ExecAddTask.c \
+	exec/ExecCloseLibrary.c \
+	exec/ExecCreateIORequest.c \
+	exec/ExecCreateMsgPort.c \
+	exec/ExecCloseDevice.c \
+	exec/ExecDoIO.c \
+	exec/ExecCurrentHart.c \
+	exec/CurrentTask.c \
+	exec/ExecDeleteIORequest.c \
+	exec/ExecDeleteMsgPort.c \
+	exec/ExecEnableHartInterrupts.c \
+	exec/ExecEnqueue.c \
+	exec/ExecInsert.c \
+	exec/ExecFindTask.c \
+	exec/ExecGetMsg.c \
+	exec/ExecNewList.c \
+	exec/ExecOpenDevice.c \
+	exec/ExecOpenLibrary.c \
+	exec/ExecRemHead.c \
+	exec/ExecRemLibrary.c \
+	exec/ExecRemove.c \
+	exec/ExecRemTail.c \
+	exec/ExecPutMsg.c \
+	exec/ExecReplyMsg.c \
+	exec/ExecWaitPort.c \
+	exec/ExecWakeTask.c \
+	exec/InitExecLibrary.c \
+	exec/IsMessagePort.c \
+	exec/MessageCredentials.c \
+	exec/kernel_services.c \
+	exec/Lock.c \
+	exec/SignalHart.c \
+	exec/RestoreTimerInterrupts.c \
+	exec/Unlock.c \
+
+EXEC_H = \
+	exec/task_join.h \
+	exec/wait_word.h \
+	exec/task_storage.h \
+	exec/smp_config.h \
+	exec/ctx_offsets.h \
+	exec/ports.h \
+	exec/types.h \
+	exec/lists.h \
+	exec/io.h \
+	exec/devices.h \
+	exec/execbase.h \
+	exec/internal.h \
+	exec/memory.h \
+	exec/memory_page.h \
+	exec/memory_internal.h \
+	exec/memory_capability.h
+
+EXEC_OBJECTS = $(patsubst $(EXEC_DIR)/%.c,$(EXEC_BUILD)/%.o,$(EXEC_SOURCES))
+
+DEVICE_SOURCES = \
+	devices/EnumerateVirtioDevices.c \
+	devices/FindDevice.c \
+	devices/FindDeviceByDriver.c \
+	devices/driver_io.c \
+	devices/GetDeviceAt.c \
+	devices/GetDeviceCount.c \
+	devices/LockDevices.c \
+	devices/RegisterDevice.c \
+	devices/RegisterPciAudio.c \
+	devices/RegisterPlatformDevice.c \
+	devices/UnlockDevices.c \
+	devices/VirtioRegisters.c \
+	devices/VirtioTypeName.c \
+	devices/device_drivers.c \
+	devices/device_service.c \
+	devices/main.c \
+	devices/virtio.block/block.c \
+	devices/virtio.block/device.c \
+	devices/virtio.gpu/gpu.c \
+	devices/virtio.gpu/device.c \
+	devices/virtio.input/input.c \
+	devices/virtio.input/device.c \
+	devices/virtio.network/network.c \
+	devices/virtio.network/device.c \
+	devices/virtio.network/ethernet.c \
+	devices/virtio.entropy/entropy.c \
+	devices/virtio.entropy/device.c \
+	devices/platform.audio/ac97_audio.c \
+	devices/platform.camera/device.c \
+	devices/platform.serial/uart.c \
+	devices/platform.serial/device.c \
+	devices/platform.rtc/rtc.c \
+	devices/platform.rtc/device.c
+DEVICE_OBJECTS = $(patsubst devices/%.c,build/devices/%.o,$(DEVICE_SOURCES))
+
+SERVICE_SOURCES = \
+	services/FindService.c \
+	services/ServiceStart.c \
+	services/StartFilesystemService.c \
+	services/StartNetworkingService.c \
+	services/service_registry.c
+SERVICE_OBJECTS = $(patsubst services/%.c,build/services/%.o,$(SERVICE_SOURCES))
+
+FILESYSTEM_CLIENT_OBJECT = build/filesystem/fs_client.o
+
+CLANG_RESOURCE_INC := $(shell $(CC) -print-resource-dir)/include
+
+ESPEAK_DIR = third_party/espeak-ng
+ESPEAK_BUILD = build/espeak-purecap
+ESPEAK_CFLAGS = $(filter-out -I . -fno-pic,$(CFLAGS)) \
+	-nostdinc \
+	-I$(abspath apps/speak/compat) \
+	-isystem $(abspath $(NEWLIB_PURECAP)/sysroot/usr/include) \
+	-isystem $(CLANG_RESOURCE_INC) \
+	-idirafter $(abspath .) \
+	-D_GNU_SOURCE \
+	-fPIC -fno-builtin \
+	-ffunction-sections -fdata-sections
+
+all: $(DISK_IMAGE) $(EXEC_OBJECTS) kernel.elf workbench.bin modplayer.bin mp3player.bin videoplayer.bin narrator.bin icon-package host-espeak-data
+	python3 tools/prepare_standalone_image.py $(DISK_IMAGE)
+	python3 tools/install_workbench.py $(DISK_IMAGE) workbench.bin
+	python3 tools/install_modplayer.py $(DISK_IMAGE) modplayer.bin
+	python3 tools/install_mp3player.py $(DISK_IMAGE) mp3player.bin
+	python3 tools/install_videoplayer.py $(DISK_IMAGE) videoplayer.bin
+	python3 tools/install_icons.py $(DISK_IMAGE)
+	python3 tools/install_espeak_data.py $(DISK_IMAGE) narrator.bin
+
+trap.o: trap.S exec/ctx_offsets.h exec/smp_config.h
+	$(CC) $(CFLAGS) -c $< -o $@
+
+boot.o: boot.S exec/smp_config.h filesystem_service.bin networking_service.bin
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(FILESYSTEM_BUILD):
+	mkdir -p $@
+
+$(FILESYSTEM_BUILD)/sasos_fs.o: sasos_fs.c sasos_fs.h devices/virtio.block/block.h proto/exec.h exec/execbase.h exec/ports.h | $(FILESYSTEM_BUILD)
+	$(CC) $(CFLAGS) -fno-builtin -c $< -o $@
+
+$(FILESYSTEM_BUILD)/filesystem_service.o: filesystem/filesystem_service.c sasos_fs.h | $(FILESYSTEM_BUILD)
+	$(CC) $(CFLAGS) -fno-builtin -c $< -o $@
+
+$(FILESYSTEM_BUILD)/module_header.o: filesystem/module_header.S user.ld | $(FILESYSTEM_BUILD)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+filesystem_service.elf: $(FILESYSTEM_OBJECTS) user.ld
+	$(CC) $(CFLAGS) $(USER_LDFLAGS) $(FILESYSTEM_OBJECTS) -o $@
+
+filesystem_service.bin: filesystem_service.elf
+	$(OBJCOPY) -O binary $< $@
+
+exec.o: exec.c exec/types.h libraries/device_library.h devices/virtio.block/block.h libraries/dos_library.h libraries/display_library.h devices/virtio.gpu/gpu.h devices/virtio.input/input.h services/service.h services/filesystem_service.h sasos_fs.h kernel_services.h devices/virtio.network/network.h devices/virtio.entropy/entropy.h
+	$(CC) $(CFLAGS) -c $< -o $@
+
+build/libraries/network_library.o: libraries/network_library.c libraries/network_library.h networking/service.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+WORKBENCH_BUILD = build/workbench
+LVGL_DIR = third_party/lvgl
+LVGL_BUILD = build/lvgl
+LVGL_SOURCES = $(shell find $(LVGL_DIR)/src -name '*.c')
+LVGL_OBJECTS = $(patsubst $(LVGL_DIR)/src/%.c,$(LVGL_BUILD)/%.o,$(LVGL_SOURCES))
+WB_INCLUDES = -I workbench/include -I $(LVGL_DIR) -DLV_CONF_INCLUDE_SIMPLE
+WB_CFLAGS = $(CFLAGS) $(WB_INCLUDES) -Oz -ffunction-sections -fdata-sections -MMD -MP
+WORKBENCH_OBJECTS = $(WORKBENCH_BUILD)/package.o $(WORKBENCH_BUILD)/main.o $(WORKBENCH_BUILD)/file_associations.o \
+	$(WORKBENCH_BUILD)/uart.o \
+	$(WORKBENCH_BUILD)/lvgl_backend.o \
+	$(WORKBENCH_BUILD)/lvgl_desktop.o $(WORKBENCH_BUILD)/gesture.o \
+	$(WORKBENCH_BUILD)/sasos_ui.o \
+	$(WORKBENCH_BUILD)/lvgl_memory.o \
+	$(WORKBENCH_BUILD)/lvgl_font.o \
+	$(WORKBENCH_BUILD)/lvgl_font_extra.o \
+	$(WORKBENCH_BUILD)/keymap.o \
+	$(WORKBENCH_BUILD)/keymap_preferences.o \
+	$(WORKBENCH_BUILD)/string.o \
+	$(WORKBENCH_BUILD)/module_header.o
+
+# Rendering and input handling must keep pace with the audio producer.
+$(LVGL_OBJECTS) $(WORKBENCH_BUILD)/lvgl_backend.o $(WORKBENCH_BUILD)/lvgl_desktop.o: WB_CFLAGS += -O2
+$(LVGL_OBJECTS) $(WORKBENCH_BUILD)/lvgl_backend.o $(WORKBENCH_BUILD)/lvgl_desktop.o: Makefile
+
+$(WORKBENCH_BUILD):
+	mkdir -p $@
+
+$(WORKBENCH_BUILD)/main.o: workbench/main.c workbench/include/lvgl_backend.h workbench/include/lv_conf.h | $(WORKBENCH_BUILD)
+	$(CC) $(WB_CFLAGS) -c $< -o $@
+
+$(WORKBENCH_BUILD)/sasos_ui.o: sasos_ui.c sasos_ui.h workbench/include/lv_conf.h | $(WORKBENCH_BUILD)
+	$(CC) $(WB_CFLAGS) -fno-builtin -c $< -o $@
+
+$(WORKBENCH_BUILD)/%.o: workbench/src/%.c workbench/include/lvgl_backend.h workbench/include/lv_conf.h | $(WORKBENCH_BUILD)
+	$(CC) $(WB_CFLAGS) -fno-builtin -c $< -o $@
+
+$(LVGL_BUILD)/%.o: $(LVGL_DIR)/src/%.c workbench/include/lv_conf.h
+	mkdir -p $(@D)
+	$(CC) $(WB_CFLAGS) -fno-builtin -c $< -o $@
+
+$(WORKBENCH_BUILD)/module_header.o: workbench/module_header.S workbench/desiree_icons.argb workbench/user.ld | $(WORKBENCH_BUILD)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(WORKBENCH_BUILD)/load.o: workbench/load.c workbench/load.h workbench/module.h libraries/dos_library.h $(EXEC_H) | $(WORKBENCH_BUILD)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+include apps/browser/netsurf.mk
+include apps/wasm/wamr.mk
+
+WORKBENCH_OBJECTS += $(WORKBENCH_BUILD)/wb_wasm_host.o
+workbench.elf: $(WORKBENCH_OBJECTS) $(LVGL_OBJECTS) $(BROWSER_ENGINE_OBJECTS) $(BROWSER_OBJECTS) $(WAMR_LIB) workbench/user.ld
+	$(CC) $(CFLAGS) -fuse-ld=lld -T workbench/user.ld -Wl,--build-id=none -Wl,--gc-sections $(WORKBENCH_OBJECTS) $(LVGL_OBJECTS) $(BROWSER_ENGINE_OBJECTS) $(BROWSER_OBJECTS) $(WAMR_LIB) -o $@
+
+workbench.bin: workbench.elf
+	$(OBJCOPY) -O binary $< $@
+
+kernel_string.o: kernel_string.c string.h stdlib.h
+	$(CC) $(CFLAGS) -fno-builtin -c $< -o $@
+
+lwip_port.o: lwip_port.c lwip_port.h lwipopts.h arch/cc.h devices/virtio.network/network.h devices/virtio.entropy/entropy.h
+	$(CC) $(CFLAGS) $(LWIP_CPPFLAGS) -c $< -o $@
+
+$(LWIP_BUILD):
+	mkdir -p $@
+
+$(LWIP_BUILD)/%.o: $(LWIP_DIR)/src/%.c | $(LWIP_BUILD)
+	mkdir -p $(@D)
+	$(CC) $(NET_CFLAGS) -c $< -o $@
+
+$(EXEC_BUILD):
+	mkdir -p $@
+
+EXEC_PARK_H = exec/task_park.h exec/task_registers.h exec/register_snapshot.h
+$(EXEC_BUILD)/kernel_services.o $(EXEC_BUILD)/task_join.o: $(EXEC_PARK_H)
+
+$(EXEC_BUILD)/%.o: $(EXEC_DIR)/%.c $(EXEC_H) | $(EXEC_BUILD)
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+build/services/%.o: services/%.c services/service.h services/service_internal.h $(EXEC_H)
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+build/services/StartFilesystemService.o: services/filesystem_service.h filesystem/module.h
+
+$(FILESYSTEM_CLIENT_OBJECT): filesystem/fs_client.c sasos_fs.h services/service.h $(EXEC_H)
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+build/libraries/device_library.o: libraries/device_library.c libraries/device_library.h devices/virtio.h exec/types.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+build/devices:
+	mkdir -p $@
+
+build/devices/platform.rtc/rtc.o build/devices/platform.rtc/device.o: devices/platform.rtc/rtc.h
+
+build/devices/%.o: devices/%.c devices/virtio.h devices/driver.h libraries/device_library.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+build/libraries/dos_library.o: libraries/dos_library.c libraries/dos_library.h sasos_fs.h services/service.h kernel_services.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+kernel.o: kernel.c services/filesystem_service.h exec/types.h exec/ctx_offsets.h exec/smp_config.h kernel_services.h
+	$(CC) $(CFLAGS) -c $< -o $@
+
+trap_c.o: trap_c.c $(EXEC_H)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+KERNEL_OBJECTS = build/installer/package.o $(EXEC_OBJECTS) $(DEVICE_OBJECTS) $(SERVICE_OBJECTS) $(FILESYSTEM_CLIENT_OBJECT) $(WORKBENCH_BUILD)/load.o boot.o kernel.o trap.o trap_c.o exec.o build/libraries/device_library.o build/libraries/dos_library.o build/libraries/display_library.o kernel_string.o build/libc/string.o build/libraries/network_library.o build/libraries/location_library.o build/libraries/program_library.o build/networking/client.o
+
+build/installer/package.o: installer/package.c installer/package.h libraries/dos_library.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(WORKBENCH_BUILD)/package.o: installer/package.c installer/package.h libraries/dos_library.h | $(WORKBENCH_BUILD)
+	$(CC) $(WB_CFLAGS) -c $< -o $@
+
+$(WORKBENCH_BUILD)/lvgl_desktop.o: workbench/src/spice_commands.inc workbench/src/spice_shell.inc installer/package.h
+exec.o: installer/package.h
+
+kernel.elf: $(KERNEL_OBJECTS) filesystem_service.bin networking_service.bin kernel.ld
+	$(CC) $(CFLAGS) $(LDFLAGS) $(KERNEL_OBJECTS) -o $@
+
+$(DISK_IMAGE):
+	@if [ ! -e "$@" ]; then truncate -s 16M "$@"; fi
+
+icon-package:
+	python3 tools/make_icons.py
+	python3 tools/make_native_icons.py
+
+PACKAGE_VERSION ?= 0.1.0
+DESKTOP_PACKAGE ?= build/sasos-desktop.saspkg
+
+.PHONY: desktop-package
+desktop-package: workbench.bin videoplayer.bin narrator.bin icon-package host-espeak-data
+	mkdir -p "$(dir $(DESKTOP_PACKAGE))"
+	python3 tools/package_desktop.py "$(DESKTOP_PACKAGE)" --version "$(PACKAGE_VERSION)"
+
+NATIVE_DESKTOP_PACKAGE ?= build/sasos-desktop.native.saspkg
+INSTALLER_PACKAGE ?= $(NATIVE_DESKTOP_PACKAGE)
+
+.PHONY: native-desktop-package kernel-install.elf
+native-desktop-package: $(NATIVE_DESKTOP_PACKAGE)
+
+$(NATIVE_DESKTOP_PACKAGE): kernel.elf workbench.bin videoplayer.bin narrator.bin icon-package host-espeak-data tools/package_desktop.py tools/pack_native.py tools/saspkg.py
+	mkdir -p "$(@D)"
+	python3 tools/package_desktop.py "$@" --native --version "$(PACKAGE_VERSION)"
+
+APP_PACKAGE_DIR ?= build/packages
+SCUMMVM_PROGRAM ?= build/scummvm/ScummVM
+SCUMMVM_PACKAGE_VERSION ?= 2.9.1
+
+.PHONY: app-packages scummvm-package modplayer-package mp3player-package
+app-packages: scummvm-package modplayer-package mp3player-package
+
+scummvm-package:
+	@test -f "$(SCUMMVM_PROGRAM)" || { echo "Build ScummVM first (see apps/scummvm/README.md)"; exit 1; }
+	python3 tools/package_app.py scummvm "$(SCUMMVM_PROGRAM)" "$(APP_PACKAGE_DIR)/scummvm.saspkg" --version "$(SCUMMVM_PACKAGE_VERSION)"
+
+modplayer-package: modplayer.bin
+	python3 tools/package_app.py modplayer "$<" "$(APP_PACKAGE_DIR)/modplayer.saspkg" --version "$(PACKAGE_VERSION)"
+
+mp3player-package: mp3player.bin
+	python3 tools/package_app.py mp3player "$<" "$(APP_PACKAGE_DIR)/mp3player.saspkg" --version "$(PACKAGE_VERSION)"
+
+kernel-install.elf: $(KERNEL_OBJECTS) filesystem_service.bin networking_service.bin kernel.ld installer/boot_payload.S $(INSTALLER_PACKAGE)
+	mkdir -p build/installer
+	$(CC) $(CFLAGS) -DINSTALLER_PACKAGE_PATH='"$(abspath $(INSTALLER_PACKAGE))"' -c installer/boot_payload.S -o build/installer/boot_payload.o
+	$(CC) $(CFLAGS) $(LDFLAGS) $(KERNEL_OBJECTS) build/installer/boot_payload.o -o $@
+
+INSTALLER_FIRMWARE ?= build/sasos-installer-fw.bin
+INSTALLER_USB ?= build/sasos-installer-usb.img
+MTOOLS_MCOPY ?= mcopy
+QEMU_BOOT_ARGS ?= -bios none -kernel kernel.elf
+QEMU_BOOT_FILES ?= kernel.elf
+QEMU_SMP ?= 4
+
+.PHONY: installer-firmware installer-usb run-usb-installer run-bootable-disk
+installer-firmware: $(INSTALLER_FIRMWARE)
+installer-usb: $(INSTALLER_USB)
+
+$(INSTALLER_FIRMWARE): $(UBOOT_ARCHIVE) installer/uboot/sasosload.c tools/build_installer_firmware.py
+	@test -n "$(UBOOT_ARCHIVE)" || { echo "Set UBOOT_ARCHIVE to the U-Boot v2025.10 source tarball"; exit 1; }
+	python3 tools/build_installer_firmware.py "$(UBOOT_ARCHIVE)" "$@" --llvm-bin "$(CHERI)"
+
+$(INSTALLER_USB): kernel-install.elf tools/make_installer_usb.py
+	mkdir -p "$(@D)"
+	python3 tools/make_installer_usb.py kernel-install.elf "$@" --mcopy "$(MTOOLS_MCOPY)"
+
+run-usb-installer: $(INSTALLER_FIRMWARE)
+	@test -f "$(INSTALLER_USB)" || { echo "Run make installer-usb to build the installer media"; exit 1; }
+	test -f "$(DISK_IMAGE)"
+	$(QEMU_SYSTEM) -M virt -accel tcg,thread=single -m 1G -smp 2 -cpu any -display none -serial stdio \
+		-bios "$(INSTALLER_FIRMWARE)" -global virtio-mmio.force-legacy=false \
+		-device qemu-xhci,id=xhci \
+		-drive "if=none,id=installusb,format=raw,readonly=on,file=$(INSTALLER_USB)" \
+		-device usb-storage,bus=xhci.0,drive=installusb \
+		-drive "if=none,id=disk0,format=raw,file=$(DISK_IMAGE)" \
+		-device virtio-blk-device,drive=disk0
+
+run-bootable-disk: $(INSTALLER_FIRMWARE)
+	$(MAKE) run-installed QEMU_SMP=2 QEMU_BOOT_FILES= QEMU_BOOT_ARGS='-bios "$(INSTALLER_FIRMWARE)"'
+
+# A separate persistent image keeps existing installations untouched.
+.PHONY: run-standalone
+run-standalone:
+	python3 tools/prepare_standalone_image.py qemu-sasosfs-standalone.img
+	$(MAKE) run DISK_IMAGE=qemu-sasosfs-standalone.img
+
+run: kernel.elf workbench.bin modplayer.bin mp3player.bin videoplayer.bin narrator.bin $(DISK_IMAGE) icon-package host-espeak-data
+	python3 tools/prepare_standalone_image.py $(DISK_IMAGE)
+	python3 tools/install_workbench.py $(DISK_IMAGE) workbench.bin
+	python3 tools/install_modplayer.py $(DISK_IMAGE) modplayer.bin
+	python3 tools/install_mp3player.py $(DISK_IMAGE) mp3player.bin
+	python3 tools/install_videoplayer.py $(DISK_IMAGE) videoplayer.bin
+	python3 tools/install_icons.py $(DISK_IMAGE)
+	python3 tools/install_espeak_data.py $(DISK_IMAGE) narrator.bin
+	$(MAKE) run-installed
+
+.PHONY: run-installed
+run-installed: $(QEMU_BOOT_FILES)
+	test -f "$(DISK_IMAGE)"
+	$(QEMU_SYSTEM) \
+		-M virt \
+		-accel tcg,thread=single \
+		-m 1G \
+		-smp $(QEMU_SMP) \
+		-cpu any \
+		-display $(DISPLAY_BACKEND) \
+		-serial stdio \
+		$(QEMU_BOOT_ARGS) \
+		-global virtio-mmio.force-legacy=false \
+		-drive if=none,id=disk0,format=raw,file=$(DISK_IMAGE) \
+		-audiodev $(QEMU_AUDIO_BACKEND) \
+		-device AC97,audiodev=snd0 \
+		$(QEMU_CAMERA) \
+		$(QEMU_CAMERA_QMP) \
+		-device virtio-blk-device,drive=disk0 \
+		-device virtio-keyboard-device \
+		-device virtio-gpu-device,xres=1280,yres=800 \
+		-device $(POINTER_DEVICE) \
+		-netdev user,id=net0 \
+		-device virtio-net-device,netdev=net0 \
+		-object rng-random,id=rng0,filename=/dev/urandom \
+		-device virtio-rng-device,rng=rng0
+
+clean:
+	rm -f *.o *.elf *.bin
+	rm -rf $(LWIP_BUILD)
+	rm -rf $(EXEC_BUILD)
+	rm -rf build/videoplayer build/mp3player build/modplayer build/browser build/libraries build/devices build/services $(FILESYSTEM_BUILD) $(WORKBENCH_BUILD) $(LVGL_BUILD) $(NET_BUILD) build/tests
+
+build/libraries/display_library.o: libraries/display_library.c libraries/display_library.h devices/virtio.gpu/gpu.h devices/virtio.input/input.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+$(WORKBENCH_BUILD)/lvgl_desktop.o: workbench/include/lvgl_icons.h libraries/dos_library.h libraries/display_library.h
+$(WORKBENCH_BUILD)/lvgl_backend.o: libraries/display_library.h devices/virtio.input/input.h
+$(EXEC_BUILD)/InitExecLibrary.o: libraries/display_library.h
+
+.PHONY: test-lvgl
+test-lvgl: kernel.elf workbench.bin
+	python3 tools/test_lvgl_qemu.py --qemu $(QEMU_SYSTEM) --disk $(DISK_IMAGE)
+
+-include $(WORKBENCH_OBJECTS:.o=.d) $(LVGL_OBJECTS:.o=.d)
+
+HOST_CC ?= cc
+.PHONY: test-lvgl-memory
+.PHONY: test-browser-runtime
+test-browser-runtime:
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -Wall -Wextra -pthread -fsanitize=address,undefined -g -O1 tools/test_browser_runtime.c -o build/tests/test-browser-runtime
+	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-browser-runtime
+
+test-lvgl-memory:
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -Wall -Wextra -Iworkbench/include -I$(LVGL_DIR) -DLV_CONF_INCLUDE_SIMPLE -DWB_LVGL_MEMORY_HOST_TEST tools/test_lvgl_memory.c workbench/src/lvgl_memory.c -o build/tests/test-lvgl-memory
+	build/tests/test-lvgl-memory
+
+MEMORY_ALGORITHM_SOURCES = $(filter-out exec/memory_platform.c exec/ExecAllocPooled.c exec/ExecCreatePool.c exec/ExecDeletePool.c exec/ExecFreePooled.c,$(MEMORY_SOURCES))
+.PHONY: test-exec-memory-host
+test-exec-memory-host:
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O1 -g -Wall -Wextra -pthread -DEXEC_MEMORY_HOST_TEST -I. -Itools tools/test_exec_memory_host.c $(MEMORY_ALGORITHM_SOURCES) -o build/tests/test-exec-memory
+	build/tests/test-exec-memory
+
+build/tests/exec-memory-test.o: exec.c $(EXEC_H)
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DEXEC_MEMORY_SELF_TEST -c $< -o $@
+
+build/tests/exec-memory-cases.o: tools/test_exec_memory_kernel.c tools/exec_memory_cases.h $(EXEC_PARK_H) $(EXEC_H)
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -Itools -c $< -o $@
+
+build/tests/trap-memory-test.o: trap.S exec/ctx_offsets.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DEXEC_FPU_TEST_CLOBBER -c $< -o $@
+
+kernel-memory-test.elf: kernel.elf build/tests/exec-memory-test.o build/tests/exec-memory-cases.o build/tests/trap-memory-test.o
+	$(CC) $(CFLAGS) $(LDFLAGS) $(filter-out exec.o trap.o,$(KERNEL_OBJECTS)) build/tests/exec-memory-test.o build/tests/exec-memory-cases.o build/tests/trap-memory-test.o -o $@
+
+.PHONY: test-exec-memory
+test-exec-memory: test-exec-memory-host kernel-memory-test.elf workbench.bin
+	python3 tools/test_exec_memory_qemu.py --qemu $(QEMU_SYSTEM) --disk $(DISK_IMAGE)
+
+
+NET_BUILD = build/networking
+TLS_DIR = third_party/mbedtls-networking
+TLS_BUILD = build/networking/tls
+NET_INCLUDES = -I networking/include -I $(LWIP_DIR)/src/include -I $(TLS_DIR)/include
+NET_CFLAGS = $(CFLAGS) $(NET_INCLUDES) -DMBEDTLS_CONFIG_FILE='"net_tls_config.h"' -Os -fno-builtin -ffunction-sections -fdata-sections -MMD -MP -include string.h
+TLS_SOURCES = $(wildcard $(TLS_DIR)/library/*.c)
+TLS_OBJECTS = $(patsubst $(TLS_DIR)/library/%.c,$(TLS_BUILD)/%.o,$(TLS_SOURCES))
+NET_OBJECTS = $(addprefix $(NET_BUILD)/,main.o tls.o libc.o string.o stdlib.o lwip_port.o uart.o module_header.o)
+
+$(NET_BUILD)/client.o: networking/client.c networking/service.h $(EXEC_H)
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(NET_BUILD)/%.o: networking/%.c networking/service.h networking/internal.h networking/include/net_tls_config.h
+	mkdir -p $(@D)
+	$(CC) $(NET_CFLAGS) -c $< -o $@
+
+$(NET_BUILD)/lwip_port.o: lwip_port.c lwipopts.h arch/cc.h
+	mkdir -p $(@D)
+	$(CC) $(NET_CFLAGS) -c $< -o $@
+
+$(NET_BUILD)/module_header.o: networking/module_header.S networking/user.ld
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(TLS_BUILD)/%.o: $(TLS_DIR)/library/%.c networking/include/net_tls_config.h
+	mkdir -p $(@D)
+	$(CC) $(NET_CFLAGS) -c $< -o $@
+
+networking_service.elf: $(NET_OBJECTS) $(LWIP_OBJECTS) $(TLS_OBJECTS) networking/user.ld
+	$(CC) $(CFLAGS) -fuse-ld=lld -T networking/user.ld -Wl,--build-id=none,--gc-sections $(NET_OBJECTS) $(LWIP_OBJECTS) $(TLS_OBJECTS) -o $@
+
+networking_service.bin: networking_service.elf
+	$(OBJCOPY) -O binary $< $@
+
+build/services/StartNetworkingService.o: services/networking_service.h networking/module.h
+$(EXEC_BUILD)/InitExecLibrary.o: devices/virtio.network/ethernet.h
+-include $(NET_OBJECTS:.o=.d) $(TLS_OBJECTS:.o=.d) $(LWIP_OBJECTS:.o=.d)
+
+$(LWIP_OBJECTS): lwipopts.h arch/cc.h networking/include/net_tls_config.h
+
+
+build/tests/network-entry.o: exec.c $(EXEC_H) services/networking_service.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DEXEC_NETWORK_SELF_TEST -c $< -o $@
+
+build/tests/network-cases.o: tools/test_networking_kernel.c build/tests/network_fixture.h networking/service.h libraries/network_library.h
+	$(CC) $(CFLAGS) -Ibuild/tests -c $< -o $@
+
+kernel-network-test.elf: kernel.elf build/tests/network-entry.o build/tests/network-cases.o
+	$(CC) $(CFLAGS) $(LDFLAGS) $(filter-out exec.o,$(KERNEL_OBJECTS)) build/tests/network-entry.o build/tests/network-cases.o -o $@
+
+.PHONY: test-networking
+test-networking:
+	python3 tools/test_networking_qemu.py --qemu $(QEMU_SYSTEM) --disk $(DISK_IMAGE)
+
+exec.o: services/networking_service.h networking/module.h networking/service.h
+
+build/devices/virtio.network/ethernet.o: networking/service.h services/service.h $(EXEC_H)
+build/libraries/network_library.o: services/service.h
+$(EXEC_BUILD)/InitExecLibrary.o: libraries/network_library.h
+
+$(FILESYSTEM_BUILD)/ac97_audio.o: devices/platform.audio/ac97_audio.c devices/platform.audio/audio.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(WORKBENCH_BUILD)/ac97_audio.o: devices/platform.audio/ac97_audio.c devices/platform.audio/audio.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(FILESYSTEM_BUILD)/uart.o: devices/platform.serial/uart.c devices/platform.serial/uart.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(WORKBENCH_BUILD)/uart.o: devices/platform.serial/uart.c devices/platform.serial/uart.h
+	mkdir -p $(@D)
+	$(CC) $(WB_CFLAGS) -c $< -o $@
+
+$(NET_BUILD)/uart.o: devices/platform.serial/uart.c devices/platform.serial/uart.h
+	mkdir -p $(@D)
+	$(CC) $(NET_CFLAGS) -c $< -o $@
+
+$(EXEC_BUILD)/ExecOpenDevice.o: devices/driver.h
+$(FILESYSTEM_BUILD)/filesystem_service.o: devices/platform.serial/uart.h
+kernel.o: devices/platform.serial/uart.h
+-include $(DEVICE_OBJECTS:.o=.d)
+
+.PHONY: test-device-layout
+test-device-layout:
+	python3 tools/test_networking_qemu.py --qemu $(QEMU_SYSTEM) --disk $(DISK_IMAGE) --reorder-devices
+
+-include $(wildcard build/libraries/*.d)
+
+
+$(WORKBENCH_BUILD)/keymap.o: libraries/keymap/keymap.c libraries/keymap/keymap.h
+	mkdir -p $(@D)
+	$(CC) $(WB_CFLAGS) -c $< -o $@
+
+.PHONY: test-keymap-host test-keymap
+test-keymap-host:
+	python3 tools/test_keymap.py
+test-keymap: kernel.elf workbench.bin
+	python3 tools/test_lvgl_qemu.py --keyboard
+
+.PHONY: test-browser-javascript
+test-browser-javascript:
+	python3 tools/test_browser_javascript.py
+
+build/libraries/program_library.o: libraries/program_library.c libraries/program_library.h libraries/program_image.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -fno-builtin -MMD -MP -c $< -o $@
+
+$(EXEC_BUILD)/InitExecLibrary.o: libraries/program_library.h
+
+include apps/modplayer/modplayer.mk
+include apps/mp3player/mp3player.mk
+include apps/videoplayer/videoplayer.mk
+
+# Compile the same freestanding string implementation into each isolated image.
+build/libc/string.o: libc/string.c string.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -fno-builtin -c $< -o $@
+$(WORKBENCH_BUILD)/string.o: libc/string.c string.h | $(WORKBENCH_BUILD)
+	$(CC) $(WB_CFLAGS) -fno-builtin -c $< -o $@
+$(NET_BUILD)/string.o: libc/string.c string.h
+	mkdir -p $(@D)
+	$(CC) $(NET_CFLAGS) -c $< -o $@
+$(NET_BUILD)/stdlib.o: kernel_string.c stdlib.h
+	mkdir -p $(@D)
+	$(CC) $(NET_CFLAGS) -c $< -o $@
+
+.PHONY: test-libc-string
+test-libc-string:
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -Wall -Wextra -fno-builtin -fsanitize=undefined -g tools/test_libc_string.c libc/string.c -o build/tests/test-libc-string
+	build/tests/test-libc-string
+
+# Isolated candidate evaluation; a failed ABI/build check returns nonzero.
+NEWLIB_ARCHIVE ?=
+.PHONY: probe-newlib-runtime
+probe-newlib-runtime:
+	python3 tools/probe_newlib_runtime.py --sdk "$(CHERI)/.." $(if $(NEWLIB_ARCHIVE),--archive "$(NEWLIB_ARCHIVE)")
+
+NEWLIB_PURECAP = build/runtime/newlib-purecap
+NEWLIB_EXEC_ARCHIVE = $(NEWLIB_PURECAP)/exec-allocator/libc-exec.a
+.PHONY: probe-newlib-purecap test-newlib-runtime
+probe-newlib-purecap:
+	python3 tools/probe_newlib_runtime.py --patched --sdk "$(CHERI)/.." $(if $(NEWLIB_ARCHIVE),--archive "$(NEWLIB_ARCHIVE)")
+
+include apps/speak/speak.mk
+
+# Prepare the experimental sysroot with probe-newlib-purecap before this build.
+build/tests/newlib-memory-cases.o: tools/test_exec_memory_kernel.c tools/exec_memory_cases.h $(EXEC_PARK_H) $(EXEC_H)
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -Itools -DNEWLIB_ABI_SELF_TEST -c $< -o $@
+build/tests/newlib-runtime.o: tools/test_newlib_runtime_kernel.c $(NEWLIB_PURECAP)/sysroot/usr/include/machine/setjmp.h
+	mkdir -p $(@D)
+	$(CC) $(filter-out -I .,$(CFLAGS)) -I$(NEWLIB_PURECAP)/sysroot/usr/include -I. -fno-builtin -c $< -o $@
+build/tests/newlib-jump-probe.o: tools/newlib_jump_register_probe.S
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+build/tests/newlib-setjmp.o: libc/riscv/setjmp.S
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+NEWLIB_TEST_OBJECTS = build/tests/newlib-wait-word-test.o build/tests/newlib-application-kernel.o build/tests/newlib-locks-test.o build/tests/newlib-context-test.o build/tests/newlib-alloc-test.o build/tests/newlib-memcpy.o build/tests/newlib-memmove.o build/tests/newlib-memory-cases.o build/tests/newlib-runtime.o build/tests/newlib-jump-probe.o build/tests/newlib-setjmp.o
+kernel-newlib-test.elf: kernel.elf build/tests/exec-memory-test.o build/tests/trap-memory-test.o $(NEWLIB_TEST_OBJECTS) $(NEWLIB_EXEC_ARCHIVE)
+	$(CC) $(CFLAGS) $(LDFLAGS) $(filter-out exec.o trap.o,$(KERNEL_OBJECTS)) build/tests/exec-memory-test.o build/tests/trap-memory-test.o $(NEWLIB_TEST_OBJECTS) $(NEWLIB_EXEC_ARCHIVE) -Wl,--gc-sections -o $@
+test-newlib-runtime: kernel-newlib-test.elf workbench.bin build/tests/newlib-application.bin
+	python3 tools/test_exec_memory_qemu.py --kernel kernel-newlib-test.elf --qemu $(QEMU_SYSTEM) --disk $(DISK_IMAGE) --accel tcg,thread=single --fresh-disk --require-marker 'newlib capability jumps, mixed varargs and object copies passed' --require-marker 'newlib Exec allocator ownership, alignment, failures and reentrancy passed' --require-marker 'newlib task-local malloc, errno, strtok and task-exit cleanup passed' --require-marker 'newlib retargetable locks, recursive ownership and cross-task exclusion passed' --require-marker 'newlib capability-preserving qsort and qsort_r passed' --program build/tests/newlib-application.bin --require-marker 'newlib loaded application stdio, DOS descriptors and clocks passed' --require-marker 'newlib loaded startup, constructors, exit callbacks and stream cleanup passed'
+
+NEWLIB_MACHINE = $(NEWLIB_PURECAP)/sources/newlib-4.6.0.20260123/newlib/libc/machine/riscv
+build/tests/newlib-memcpy.o: $(NEWLIB_MACHINE)/memcpy.c libc/string.c
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -I$(NEWLIB_PURECAP)/sysroot/usr/include -fno-builtin -Dmemcpy=NewlibMemcpy -c $< -o $@
+build/tests/newlib-memmove.o: $(NEWLIB_MACHINE)/memmove.c libc/string.c
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -I$(NEWLIB_PURECAP)/sysroot/usr/include -fno-builtin -Dmemcpy=NewlibMemcpy -Dmemmove=NewlibMemmove -c $< -o $@
+
+# Browser aliases share the tested runtime implementation.
+build/browser/freetype/jump.o: libc/riscv/setjmp.S
+
+.PHONY: newlib-exec-allocator test-newlib-allocator-host
+NEWLIB_ADAPTER_SOURCES = $(wildcard libc/newlib/exec_*.c libc/newlib/exec_*.h) devices/platform.rtc/rtc.h devices/virtio.entropy/entropy.h
+$(NEWLIB_EXEC_ARCHIVE): $(NEWLIB_ADAPTER_SOURCES) libc/newlib/exec_locks.c libc/newlib/exec_locks.h libc/newlib/exec_locks_backend.c tools/build_newlib_exec_allocator.py tools/probe_newlib_runtime.py libc/newlib/exec_alloc.c libc/newlib/exec_alloc_backend.c libc/newlib/exec_alloc.h libc/newlib/exec_context.c libc/newlib/exec_context.h exec/register_snapshot.h $(EXEC_H) proto/exec.h $(NEWLIB_PURECAP)/build/libc.a
+	python3 tools/build_newlib_exec_allocator.py --sdk "$(CHERI)/.." --candidate $(NEWLIB_PURECAP)
+newlib-exec-allocator: $(NEWLIB_EXEC_ARCHIVE)
+test-newlib-allocator-host:
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -fno-builtin -pthread -fsanitize=address,undefined -g -O1 -DSASOS_NEWLIB_ALLOC_HOST_TEST tools/test_newlib_exec_alloc_host.c libc/newlib/exec_alloc.c -o build/tests/test-newlib-exec-alloc
+	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-newlib-exec-alloc
+
+build/tests/newlib-alloc-test.o: tools/test_newlib_alloc_kernel.c $(NEWLIB_PURECAP)/sysroot/usr/include/malloc.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -I$(NEWLIB_PURECAP)/sysroot/usr/include -fno-builtin -c $< -o $@
+
+build/tests/newlib-context-test.o: tools/test_newlib_context_kernel.c libc/newlib/exec_context.h $(EXEC_H) $(NEWLIB_PURECAP)/sysroot/usr/include/sys/config.h
+	mkdir -p $(@D)
+	$(CC) $(filter-out -I .,$(CFLAGS)) -I$(NEWLIB_PURECAP)/sysroot/usr/include -I. -fno-builtin -c $< -o $@
+
+.PHONY: test-newlib-locks-host
+test-newlib-locks-host:
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -g -O1 -DSASOS_NEWLIB_LOCK_HOST_TEST tools/test_newlib_locks_host.c libc/newlib/exec_locks.c -o build/tests/test-newlib-locks
+	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-newlib-locks
+
+build/tests/newlib-locks-test.o: tools/test_newlib_locks_kernel.c $(NEWLIB_PURECAP)/sysroot/usr/include/sys/lock.h
+	mkdir -p $(@D)
+	$(CC) $(filter-out -I .,$(CFLAGS)) -I$(NEWLIB_PURECAP)/sysroot/usr/include -I. -fno-builtin -c $< -o $@
+
+# An isolated loaded-image acceptance application; production apps keep their runtime.
+NEWLIB_APP_FLAGS = $(filter-out -I . -fno-pic,$(CFLAGS)) -I$(NEWLIB_PURECAP)/sysroot/usr/include -I. -fPIC -fno-builtin -ffunction-sections -fdata-sections
+build/tests/newlib-application-kernel.o: tools/test_newlib_application_kernel.c
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+build/tests/newlib-application.o: tools/test_newlib_application.c libc/newlib/exec_startup.h $(NEWLIB_EXEC_ARCHIVE)
+	mkdir -p $(@D)
+	$(CC) $(NEWLIB_APP_FLAGS) -c $< -o $@
+build/tests/newlib-application-header.o: apps/common/program_header.S
+	mkdir -p $(@D)
+	$(CC) $(NEWLIB_APP_FLAGS) -c $< -o $@
+build/tests/newlib-application.elf: build/tests/newlib-application.o build/tests/newlib-application-header.o $(NEWLIB_EXEC_ARCHIVE) apps/common/program.ld
+	$(CC) $(filter-out -fno-pic,$(CFLAGS)) -fPIC -fuse-ld=lld -T apps/common/program.ld -Wl,--build-id=none -Wl,--gc-sections $(filter %.o %.a,$^) -o $@
+build/tests/newlib-application.bin: build/tests/newlib-application.elf
+	$(OBJCOPY) -O binary $< $@
+
+# First isolated browser-dependency build against the experimental newlib runtime.
+NEWLIB_BROTLI = $(NEWLIB_PURECAP)/brotli
+NEWLIB_BROTLI_SOURCES = $(wildcard third_party/brotli/c/common/*.c third_party/brotli/c/common/*.h third_party/brotli/c/dec/*.c third_party/brotli/c/dec/*.h third_party/brotli/c/include/brotli/*.h)
+.PHONY: newlib-brotli test-newlib-brotli
+$(NEWLIB_BROTLI)/report.json: tools/build_newlib_brotli.py tools/probe_newlib_runtime.py apps/browser/sources.lock.json $(NEWLIB_BROTLI_SOURCES) $(NEWLIB_EXEC_ARCHIVE)
+	python3 tools/build_newlib_brotli.py --sdk "$(CHERI)/.." --candidate $(NEWLIB_PURECAP)
+newlib-brotli: $(NEWLIB_BROTLI)/report.json
+
+build/tests/newlib-brotli-cases.o: tools/test_newlib_brotli.c tools/newlib_brotli_fixture.h $(NEWLIB_BROTLI)/report.json
+	mkdir -p $(@D)
+	$(CC) $(NEWLIB_APP_FLAGS) -c $< -o $@
+build/tests/newlib-brotli-application.o: tools/test_newlib_application.c libc/newlib/exec_startup.h $(NEWLIB_BROTLI)/report.json
+	mkdir -p $(@D)
+	$(CC) $(NEWLIB_APP_FLAGS) -DSASOS_NEWLIB_BROTLI_TEST -c $< -o $@
+build/tests/newlib-brotli-application.elf: build/tests/newlib-brotli-application.o build/tests/newlib-brotli-cases.o build/tests/newlib-application-header.o $(NEWLIB_BROTLI)/report.json apps/common/program.ld
+	$(CC) $(filter-out -fno-pic,$(CFLAGS)) -fPIC -fuse-ld=lld -T apps/common/program.ld -Wl,--build-id=none -Wl,--gc-sections $(filter %.o,$^) $(NEWLIB_BROTLI)/libbrotlidec.a $(NEWLIB_BROTLI)/libbrotlicommon.a $(NEWLIB_EXEC_ARCHIVE) -o $@
+build/tests/newlib-brotli-application.bin: build/tests/newlib-brotli-application.elf
+	$(OBJCOPY) -O binary $< $@
+test-newlib-brotli: kernel-newlib-test.elf workbench.bin build/tests/newlib-brotli-application.bin
+	python3 tools/test_exec_memory_qemu.py --kernel kernel-newlib-test.elf --qemu $(QEMU_SYSTEM) --accel tcg,thread=single --fresh-disk --program build/tests/newlib-brotli-application.bin --require-marker 'newlib Brotli streaming, truncation and allocation-failure cleanup passed' --require-marker 'newlib loaded startup, constructors, exit callbacks and stream cleanup passed' --require-marker 'newlib task-local malloc, errno, strtok and task-exit cleanup passed' --require-marker 'newlib retargetable locks, recursive ownership and cross-task exclusion passed' --require-marker 'newlib capability-preserving qsort and qsort_r passed' $(if $(NEWLIB_BROTLI_TEST_OUTPUT),--output "$(NEWLIB_BROTLI_TEST_OUTPUT)")
+
+# C++ foundation uses only the matching LLVM libc++ source headers and newlib.
+NEWLIB_CXX = $(NEWLIB_PURECAP)/cxx
+.PHONY: newlib-cxx test-newlib-cxx
+$(NEWLIB_CXX)/report.json: tools/build_newlib_cxx.py tools/test_newlib_cxx.cpp libc/newlib/exec_cxx.cpp $(NEWLIB_EXEC_ARCHIVE)
+	python3 tools/build_newlib_cxx.py --sdk "$(CHERI)/.." --candidate $(NEWLIB_PURECAP)
+newlib-cxx: $(NEWLIB_CXX)/report.json
+
+build/tests/newlib-cxx-application.o: tools/test_newlib_application.c libc/newlib/exec_startup.h $(NEWLIB_CXX)/report.json
+	mkdir -p $(@D)
+	$(CC) $(NEWLIB_APP_FLAGS) -DSASOS_NEWLIB_CXX_TEST -c $< -o $@
+build/tests/newlib-cxx-application.elf: build/tests/newlib-cxx-application.o build/tests/newlib-application-header.o $(NEWLIB_CXX)/report.json apps/common/program.ld
+	$(CC) $(filter-out -fno-pic,$(CFLAGS)) -fPIC -fuse-ld=lld -T apps/common/program.ld -Wl,--build-id=none -Wl,--gc-sections $(filter %.o,$^) $(NEWLIB_CXX)/acceptance.o $(NEWLIB_CXX)/libcxx-exec.a $(NEWLIB_EXEC_ARCHIVE) -o $@
+build/tests/newlib-cxx-application.bin: build/tests/newlib-cxx-application.elf
+	$(OBJCOPY) -O binary $< $@
+test-newlib-cxx: kernel-newlib-test.elf workbench.bin build/tests/newlib-cxx-application.bin
+	python3 tools/test_exec_memory_qemu.py --kernel kernel-newlib-test.elf --qemu $(QEMU_SYSTEM) --accel tcg,thread=single --fresh-disk --program build/tests/newlib-cxx-application.bin --require-marker 'newlib C++ containers, capability copies and aligned allocation passed' --require-marker 'newlib C++ global and local static destructors passed' --require-marker 'newlib loaded startup, constructors, exit callbacks and stream cleanup passed' --require-marker 'newlib task-local malloc, errno, strtok and task-exit cleanup passed' --require-marker 'newlib retargetable locks, recursive ownership and cross-task exclusion passed' --require-marker 'newlib capability-preserving qsort and qsort_r passed'
+
+.PHONY: probe-webkit-runtime
+probe-webkit-runtime: $(NEWLIB_CXX)/report.json
+	python3 tools/probe_webkit_runtime.py --candidate $(NEWLIB_PURECAP)
+
+NEWLIB_WTF = $(NEWLIB_PURECAP)/webkit-runtime
+.PHONY: webkit-runtime test-webkit-runtime
+$(NEWLIB_WTF)/report.json: tools/build_webkit_runtime.py apps/browser/webkit/port/SasosBmalloc.cpp apps/browser/webkit/port/SasosAtomicRef.h apps/browser/webkit/port/SasosMetaAllocatorCapabilities.h apps/browser/webkit/port/SasosStackBounds.h apps/browser/webkit/port/SasosStackSnapshot.h apps/browser/webkit/port/SasosRootCandidates.h apps/browser/webkit/port/SasosHeapBlockLookup.h apps/browser/webkit/port/SasosThreadingPrimitivesInlines.h apps/browser/webkit/port/SasosWeakRefState.h apps/browser/webkit/port/SasosThreadSafeWeakRefCounted.h tools/test_webkit_memory.cpp tools/test_webkit_values.cpp tools/test_webkit_jsvalue.cpp tools/test_webkit_registers.cpp tools/test_webkit_frames.cpp apps/browser/webkit/port/PurecapBytecodeOperand.h apps/browser/webkit/port/PurecapCLoopSlice.h apps/browser/webkit/port/PurecapFrameStack.h apps/browser/webkit/port/PurecapStackVisitor.h apps/browser/webkit/port/PurecapRegister.h apps/browser/webkit/port/PurecapCallFrameStorage.h apps/browser/webkit/port/PurecapJSValue.h apps/browser/webkit/port/PurecapEncodedJSValue.h apps/browser/webkit/port/PurecapValueProfileBucket.h apps/browser/webkit/port/HeapBlockSize.h apps/browser/webkit/port/RopeStringFibers.h $(wildcard apps/browser/webkit/patches/*.patch) $(NEWLIB_CXX)/report.json
+	python3 tools/build_webkit_runtime.py --candidate $(NEWLIB_PURECAP)
+webkit-runtime: $(NEWLIB_WTF)/report.json
+build/tests/webkit-runtime-application.o: tools/test_newlib_application.c libc/newlib/exec_startup.h $(NEWLIB_WTF)/report.json
+	mkdir -p $(@D)
+	$(CC) $(NEWLIB_APP_FLAGS) -DSASOS_NEWLIB_CXX_TEST -DSASOS_NEWLIB_WTF_TEST -DSASOS_NEWLIB_THREADS_TEST -c $< -o $@
+build/tests/webkit-runtime-application.elf: build/tests/webkit-runtime-application.o build/tests/newlib-thread-keys-cases.o build/tests/newlib-thread-sync-cases.o build/tests/newlib-threads-cases.o build/tests/newlib-application-header.o $(NEWLIB_WTF)/report.json $(NEWLIB_PURECAP)/build/libm.a apps/common/program.ld
+	$(CC) $(filter-out -fno-pic,$(CFLAGS)) -fPIC -fuse-ld=lld -T apps/common/program.ld -Wl,--build-id=none -Wl,--gc-sections $(filter %.o,$^) $(NEWLIB_WTF)/acceptance.o $(NEWLIB_WTF)/os-allocator.o $(NEWLIB_WTF)/page-block.o $(NEWLIB_WTF)/value-acceptance.o $(NEWLIB_WTF)/primitive-acceptance.o $(NEWLIB_WTF)/register-acceptance.o $(NEWLIB_WTF)/frame-acceptance.o $(NEWLIB_CXX)/acceptance.o $(NEWLIB_CXX)/libcxx-exec.a $(NEWLIB_PURECAP)/build/libm.a $(NEWLIB_EXEC_ARCHIVE) -o $@
+build/tests/webkit-runtime-application.bin: build/tests/webkit-runtime-application.elf
+	$(OBJCOPY) -O binary $< $@
+test-webkit-runtime: kernel-newlib-test.elf workbench.bin build/tests/webkit-runtime-application.bin
+	python3 tools/test_exec_memory_qemu.py --kernel kernel-newlib-test.elf --qemu $(QEMU_SYSTEM) --accel tcg,thread=single --timeout 300 --fresh-disk --program build/tests/webkit-runtime-application.bin --require-marker 'newlib JSC bytecode operands resolve typed frame slots' --require-marker 'newlib JSC C-loop routes throws to typed catch slots' --require-marker 'newlib JSC C-loop propagates thrown values across callee frames' --require-marker 'newlib JSC nested bytecode calls share budgets and preserve roots' --require-marker 'newlib JSC C-loop host calls activate and release typed callee frames' --require-marker 'newlib JSC native callees preserve capabilities without becoming GC roots' --require-marker 'newlib JSC pending callee frames support commit discard and root tracing' --require-marker 'newlib JSC varargs destinations preserve typed arguments' --require-marker 'newlib JSC C-loop slice executes move and return bytecodes' --require-marker 'newlib JSC C-loop initializes variables and executes numeric arithmetic' --require-marker 'newlib JSC C-loop executes unary numeric arithmetic' --require-marker 'newlib JSC C-loop executes unsigned Int32 comparisons and branches' --require-marker 'newlib JSC C-loop classifies Boolean Number and Empty slots' --require-marker 'newlib JSC C-loop executes nullish predicates and branches' --require-marker 'newlib JSC C-loop executes primitive logical operations' --require-marker 'newlib JSC C-loop executes bounded branches and validates targets' --require-marker 'newlib JSC C-loop stores numeric comparison results' --require-marker 'newlib JSC C-loop executes numeric comparison branches and loop hints' --require-marker 'newlib JSC C-loop resolves out-of-line branch targets' --require-marker 'newlib JSC C-loop safepoints expose live capability roots' --require-marker 'newlib JSC owned frames, managed walking and value-cell enumeration passed' --require-marker 'newlib JSC register slots and typed frame metadata passed' --require-marker 'newlib JSC code origins preserve inline frame capabilities' --require-marker 'newlib JSC rope snapshots publish flat string capabilities' --require-marker 'newlib JSC rope string secondary fibers preserve capabilities' --require-marker 'newlib JSC value profile buckets publish complete capability records' --require-marker 'newlib WTF compact pointer tuples preserve capabilities without packing' --require-marker 'newlib JSC StrongBlock free-list links preserve capabilities' --require-marker 'newlib JSC typed and value handle slots preserve capability and primitive representations' --require-marker 'newlib JSValue primitive consumers, numeric boundaries and capability ABI passed' --require-marker 'newlib JSC tagged value states, capability slots and tracing extraction passed' --require-marker 'newlib current task CPU clock advances while scheduled and excludes sleep' --require-marker 'Exec cooperative park and resume preserve a stable snapshot' --require-marker 'Exec task exit delivered through its ordinary message port' --require-marker 'Exec retirement reclaims unread message credentials' --require-marker 'Exec ordinary messages bypass the sender credential table' --require-marker 'Exec saved-task root registers preserve capabilities' --require-marker 'newlib JSC stack snapshot preserves capability slots' --require-marker 'newlib JSC native root candidates preserve capability metadata' --require-marker 'newlib JSC heap lookup preserves registered block authority' --require-marker 'newlib WTF page reservations and decommit passed' --require-marker 'newlib WTF purecap classification and capability-preserving small copies passed' --require-marker 'newlib C++ containers, capability copies and aligned allocation passed' --require-marker 'newlib C++ global and local static destructors passed' --require-marker 'newlib loaded startup, constructors, exit callbacks and stream cleanup passed' --require-marker 'newlib task-local malloc, errno, strtok and task-exit cleanup passed' --require-marker 'newlib retargetable locks, recursive ownership and cross-task exclusion passed' --require-marker 'newlib scheduler wait-word sleeping, bounded wake and race handoffs passed' --require-marker 'newlib contended libc lock sleeps and resumes passed' $(if $(WEBKIT_RUNTIME_TEST_OUTPUT),--output "$(WEBKIT_RUNTIME_TEST_OUTPUT)") --require-marker 'newlib AddTask thread wrappers, join retirement, cleanup and capability results passed' --require-marker 'newlib Exec pthread mutex ownership, contention and condition signal/broadcast passed' --require-marker 'newlib Exec pthread keys, destructor iterations and once publication/retry passed'
+
+.PHONY: probe-webkit-purecap
+probe-webkit-purecap: $(NEWLIB_WTF)/report.json
+	python3 tools/probe_webkit_runtime.py --candidate $(NEWLIB_PURECAP) --patched
+
+.PHONY: configure-webkit-sasos
+configure-webkit-sasos: $(NEWLIB_WTF)/report.json
+	python3 tools/configure_webkit_sasos.py --candidate $(NEWLIB_PURECAP)
+
+.PHONY: build-javascriptcore-sasos
+build-javascriptcore-sasos: $(NEWLIB_WTF)/report.json
+	python3 tools/configure_webkit_sasos.py --candidate $(NEWLIB_PURECAP) --build-jsc
+
+ICU_SOURCE_ARCHIVE ?= build/runtime/icu-source/icu4c-78.3-sources.tgz
+.PHONY: newlib-icu-data
+newlib-icu-data: $(NEWLIB_EXEC_ARCHIVE)
+	python3 tools/build_newlib_icu_data.py --sdk "$(CHERI)/.." --candidate $(NEWLIB_PURECAP) --archive "$(ICU_SOURCE_ARCHIVE)"
+
+.PHONY: probe-newlib-icu
+probe-newlib-icu: $(NEWLIB_CXX)/report.json
+	python3 tools/build_newlib_icu_data.py --sdk "$(CHERI)/.." --candidate $(NEWLIB_PURECAP) --archive "$(ICU_SOURCE_ARCHIVE)" --probe-sources
+
+.PHONY: newlib-icu
+newlib-icu: $(NEWLIB_CXX)/report.json newlib-icu-data
+	python3 tools/build_newlib_icu.py --sdk "$(CHERI)/.." --candidate $(NEWLIB_PURECAP) --archive "$(ICU_SOURCE_ARCHIVE)"
+
+# Sleeping synchronization acceptance shares the two-hart runtime workers.
+build/tests/newlib-wait-word-test.o: tools/test_exec_wait_word_kernel.c $(EXEC_H)
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+.PHONY: test-newlib-sleeping-locks
+test-newlib-sleeping-locks: kernel-newlib-test.elf workbench.bin build/tests/newlib-application.bin
+	python3 tools/test_exec_memory_qemu.py --kernel kernel-newlib-test.elf --qemu $(QEMU_SYSTEM) --accel tcg,thread=single --timeout 300 --fresh-disk --program build/tests/newlib-application.bin --require-marker 'newlib scheduler wait-word sleeping, bounded wake and race handoffs passed' --require-marker 'newlib contended libc lock sleeps and resumes passed' --require-marker 'newlib retargetable locks, recursive ownership and cross-task exclusion passed' --require-marker 'newlib task-local malloc, errno, strtok and task-exit cleanup passed' --require-marker 'newlib loaded startup, constructors, exit callbacks and stream cleanup passed' $(if $(NEWLIB_SLEEP_TEST_OUTPUT),--output "$(NEWLIB_SLEEP_TEST_OUTPUT)")
+
+build/tests/newlib-threads-cases.o: tools/test_newlib_threads.c $(NEWLIB_EXEC_ARCHIVE)
+	mkdir -p $(@D)
+	$(CC) $(NEWLIB_APP_FLAGS) -c $< -o $@
+
+build/tests/newlib-thread-sync-cases.o: tools/test_newlib_thread_sync.c $(NEWLIB_EXEC_ARCHIVE)
+	mkdir -p $(@D)
+	$(CC) $(NEWLIB_APP_FLAGS) -c $< -o $@
+
+build/tests/newlib-thread-keys-cases.o: tools/test_newlib_thread_keys.c $(NEWLIB_EXEC_ARCHIVE)
+	mkdir -p $(@D)
+	$(CC) $(NEWLIB_APP_FLAGS) -c $< -o $@
+
+# Isolated scheduler test: no device, desktop or service tasks can wake sleepers.
+build/tests/exec-deadline-test.o: exec.c $(EXEC_H)
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DEXEC_DEADLINE_SELF_TEST -c $< -o $@
+build/tests/exec-deadline-cases.o: tools/test_exec_deadline_kernel.c $(EXEC_H)
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+kernel-deadline-test.elf: kernel.elf build/tests/exec-deadline-test.o build/tests/exec-deadline-cases.o
+	$(CC) $(CFLAGS) $(LDFLAGS) $(filter-out exec.o,$(KERNEL_OBJECTS)) $(filter %.o,$^) -o $@
+.PHONY: test-exec-deadlines
+test-exec-deadlines: kernel-deadline-test.elf
+	python3 tools/test_exec_deadline_qemu.py --kernel $< --qemu $(QEMU_SYSTEM) $(if $(EXEC_DEADLINE_TEST_OUTPUT),--output "$(EXEC_DEADLINE_TEST_OUTPUT)")
+
+.PHONY: test-mp3player-host test-mp3player
+test-mp3player-host:
+	python3 tools/test_mp3player.py
+test-mp3player: kernel.elf workbench.bin modplayer.bin mp3player.bin
+	python3 tools/test_lvgl_qemu.py --mp3player --accel tcg,thread=single --qemu $(QEMU_SYSTEM)
+
+.PHONY: test-input-event-queue
+test-input-event-queue:
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -iquote . -fsanitize=address,undefined -g -O1 tools/test_input_event_queue.c -o build/tests/test-input-event-queue
+	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-input-event-queue
+
+.PHONY: test-audio-drag
+test-audio-drag: kernel.elf workbench.bin modplayer.bin mp3player.bin
+	python3 tools/test_lvgl_qemu.py --audio-drag --display-size 1280x800 --accel tcg,thread=single --qemu $(QEMU_SYSTEM)
+
+.PHONY: test-videoplayer-host test-videoplayer
+test-videoplayer-host:
+	python3 tools/test_videoplayer.py
+test-videoplayer: kernel.elf workbench.bin videoplayer.bin
+	python3 tools/test_lvgl_qemu.py --videoplayer --accel tcg,thread=single --qemu $(QEMU_SYSTEM)
+
+.PHONY: test-sasosfs-capacity
+test-sasosfs-capacity:
+	python3 tools/test_sasosfs_capacity.py
+
+.PHONY: test-video-interaction test-gui-damage
+test-video-interaction: kernel.elf workbench.bin videoplayer.bin
+	python3 tools/test_lvgl_qemu.py --video-drag --display-size 1280x800 --accel tcg,thread=single --qemu $(QEMU_SYSTEM)
+test-gui-damage:
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -iquote . -fsanitize=address,undefined -g -O1 tools/test_dirty_rects.c -o build/tests/test-dirty-rects
+	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-dirty-rects
+
+.PHONY: qemu-low-latency
+qemu-low-latency:
+	python3 tools/build_low_latency_qemu.py
+
+# A high-priority DOS caller must sleep so a lower-priority owner can resume.
+build/tests/dos-lock-entry.o: exec.c $(EXEC_H)
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DEXEC_DOS_LOCK_SELF_TEST -c $< -o $@
+build/tests/dos-lock-library.o: libraries/dos_library.c libraries/dos_library.h exec/wait_word.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DEXEC_DOS_LOCK_SELF_TEST -c $< -o $@
+build/tests/dos-lock-cases.o: tools/test_dos_lock_kernel.c $(EXEC_H)
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+kernel-dos-lock-test.elf: kernel.elf build/tests/dos-lock-entry.o build/tests/dos-lock-library.o build/tests/dos-lock-cases.o
+	$(CC) $(CFLAGS) $(LDFLAGS) $(filter-out exec.o build/libraries/dos_library.o,$(KERNEL_OBJECTS)) $(filter %.o,$^) -o $@
+.PHONY: test-dos-lock
+test-dos-lock: kernel-dos-lock-test.elf
+	python3 tools/test_dos_lock_qemu.py --kernel $< --qemu $(QEMU_SYSTEM) $(if $(DOS_LOCK_TEST_OUTPUT),--output "$(DOS_LOCK_TEST_OUTPUT)")
+
+build/tests/fs-scale-entry.o: exec.c $(EXEC_H) sasos_fs.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DEXEC_FS_SCALE_SELF_TEST -c $< -o $@
+build/tests/fs-scale-cases.o: tools/test_filesystem_scale_kernel.c libraries/dos_library.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+kernel-fs-scale-test.elf: kernel.elf build/tests/fs-scale-entry.o build/tests/fs-scale-cases.o
+	$(CC) $(CFLAGS) $(LDFLAGS) $(filter-out exec.o,$(KERNEL_OBJECTS)) $(filter %.o,$^) -o $@
+.PHONY: test-file-associations-host test-filesystem-scale
+test-file-associations-host:
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -g -O1 -iquote . -Iworkbench/include -DWB_ASSOC_HOST_TEST -fsanitize=address,undefined tools/test_file_associations.c workbench/src/file_associations.c -o build/tests/test-file-associations
+	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-file-associations
+test-filesystem-scale: kernel-fs-scale-test.elf workbench.bin
+	python3 tools/test_filesystem_scale_qemu.py --qemu $(QEMU_SYSTEM)
+
+
+build/libraries/location_library.o: libraries/location_library.c libraries/location_library.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+$(EXEC_BUILD)/InitExecLibrary.o: libraries/location_library.h
+
+$(WORKBENCH_BUILD)/lvgl_desktop.o: workbench/src/desktop_settings.inc workbench/include/native_icon.h workbench/include/native_icon_assets.h libraries/location_library.h networking/settings.h
+
+
+build/tests/desktop-settings-entry.o: exec.c $(EXEC_H)
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DEXEC_DESKTOP_SETTINGS_SELF_TEST -c $< -o $@
+build/tests/desktop-settings-cases.o: tools/test_desktop_settings_kernel.c libraries/location_library.h networking/service.h devices/platform.audio/audio.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+kernel-desktop-settings-test.elf: kernel.elf build/tests/desktop-settings-entry.o build/tests/desktop-settings-cases.o
+	$(CC) $(CFLAGS) $(LDFLAGS) $(filter-out exec.o,$(KERNEL_OBJECTS)) $(filter %.o,$^) -o $@
+
+exec.o build/tests/desktop-settings-entry.o: workbench/identity.h
+$(NET_BUILD)/main.o: networking/settings.h workbench/identity.h
+.PHONY: test-desktop-settings-host test-desktop-settings
+test-desktop-settings-host:
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -Wall -Wextra -Wno-misleading-indentation -g -O1 -fsanitize=address,undefined -iquote . -Iworkbench/include tools/test_desktop_settings_host.c -o build/tests/test-desktop-settings
+	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-desktop-settings
+test-desktop-settings: kernel-desktop-settings-test.elf workbench.bin
+	python3 tools/test_desktop_settings_qemu.py --qemu $(QEMU_SYSTEM) $(if $(DESKTOP_SETTINGS_TEST_OUTPUT),--output "$(DESKTOP_SETTINGS_TEST_OUTPUT)")
+
+workbench/include/native_icon_assets.h: tools/make_native_icons.py
+	python3 tools/make_native_icons.py
+
+$(WORKBENCH_BUILD)/lvgl_backend.o: workbench/src/lvgl_input_worker.inc
+
+build/tests/fs-move-cases.o: tools/test_filesystem_move_kernel.c libraries/dos_library.h sasos_fs.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+kernel-fs-scale-test.elf: build/tests/fs-move-cases.o
+$(WORKBENCH_BUILD)/lvgl_desktop.o: workbench/src/file_operations.inc workbench/src/icon_drag.inc workbench/include/icon_layout.h
+
+ESPEAK_HOST_BUILD = build/espeak-host
+
+.PHONY: host-espeak-data
+host-espeak-data: $(ESPEAK_HOST_BUILD)/espeak-ng-data/phontab
+
+$(ESPEAK_HOST_BUILD)/espeak-ng-data/phontab:
+	cmake -S $(ESPEAK_DIR) -B $(ESPEAK_HOST_BUILD) \
+		-DBUILD_SHARED_LIBS=OFF \
+		-DUSE_ASYNC=OFF \
+		-DUSE_MBROLA=OFF \
+		-DUSE_LIBSONIC=OFF \
+		-DUSE_LIBPCAUDIO=OFF \
+		-DUSE_SPEECHPLAYER=OFF
+	cmake --build $(ESPEAK_HOST_BUILD) --target data
+
+.PHONY: newlib-espeak
+newlib-espeak: $(NEWLIB_EXEC_ARCHIVE) host-espeak-data
+	rm -rf $(ESPEAK_BUILD)
+	cmake -S $(ESPEAK_DIR) -B $(ESPEAK_BUILD) \
+		-DCMAKE_SYSTEM_NAME=Generic \
+		-DCMAKE_C_COMPILER="$(CC)" \
+		-DCMAKE_AR="$(CHERI)/llvm-ar" \
+		-DCMAKE_RANLIB="$(CHERI)/llvm-ranlib" \
+		-DCMAKE_C_FLAGS="$(ESPEAK_CFLAGS)" \
+		-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
+		-DBUILD_SHARED_LIBS=OFF \
+		-DUSE_ASYNC=OFF \
+		-DUSE_MBROLA=OFF \
+		-DUSE_LIBSONIC=OFF \
+		-DUSE_LIBPCAUDIO=OFF \
+		-DUSE_KLATT=ON \
+		-DUSE_SPEECHPLAYER=OFF \
+		-DCOMPILE_INTONATIONS=OFF
+	cmake --build $(ESPEAK_BUILD) --target espeak-ng
+
+
+
+$(WORKBENCH_BUILD)/gesture.o: services/gesture.c services/gesture.h devices/platform.camera/camera.h
+	mkdir -p $(@D)
+	$(CC) $(WB_CFLAGS) -O2 -c $< -o $@
