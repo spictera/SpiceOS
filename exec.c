@@ -5,7 +5,7 @@
 #include "services/service.h"
 #include "services/filesystem_service.h"
 #include "services/networking_service.h"
-#include "sasos_fs.h"
+#include "filesystem/spice_fs.h"
 #include "libraries/dos_library.h"
 #include "libraries/program_library.h"
 #include "libraries/display_library.h"
@@ -14,7 +14,7 @@
 #include "devices/virtio.input/input.h"
 #include "devices/virtio.network/network.h"
 #include "devices/virtio.entropy/entropy.h"
-#include "lwip_port.h"
+#include "networking/lwip_port.h"
 #include "libraries/network_library.h"
 #include "workbench/identity.h"
 #include "kernel_services.h"
@@ -86,29 +86,29 @@ static void BootInstallerTask(void)
 	DOSLibrary_t *dos = (DOSLibrary_t *)OpenLibrary(DOS_LIBRARY_NAME, DOS_INFO_LIBRARY_VERSION);
 	if (!dos)
 	{
-		uart_puts("SASOS installer: cannot open dos.library\r\n");
+		uart_puts("SpiceOS installer: cannot open dos.library\r\n");
 		FinishQemuInstaller(false);
 		return;
 	}
 
 	bool installed = false;
-	SasosFSRequest_t space = { .operation = SASOS_FS_SPACE, .cursor = UINT64_MAX };
-	if (SasosFSCall(&filesystem_service, &space) != SASOS_FS_OK || space.cursor != 0)
+	SpiceFSRequest_t space = { .operation = SPICE_FS_SPACE, .cursor = UINT64_MAX };
+	if (SpiceFSCall(&filesystem_service, &space) != SPICE_FS_OK || space.cursor != 0)
 	{
-		uart_puts("SASOS installer: an empty SASOSFS target is required\r\n");
+		uart_puts("SpiceOS installer: an empty SpiceFS target is required\r\n");
 	}
 	else
 	{
-		int result = SasosPackageInstall(dos, ReadInstallerPackage, NULL,
+		int result = SpiceOSPackageInstall(dos, ReadInstallerPackage, NULL,
 		                                 InstallerPackageSize(), InstallerProgress);
 		if (result == DOS_OK)
 		{
 			installed = true;
-			uart_puts("SASOS installer: installation complete\r\n");
+			uart_puts("SpiceOS installer: installation complete\r\n");
 		}
 		else
 		{
-			uart_puts("SASOS installer: failed with DOS error -");
+			uart_puts("SpiceOS installer: failed with DOS error -");
 			PrintDisplayDimension((uint32_t)-result);
 			uart_puts("\r\n");
 		}
@@ -119,7 +119,7 @@ static void BootInstallerTask(void)
 
 extern uint8_t stack1[4096];
 extern uint8_t stack2[4096];
-extern uint8_t stack3[SASOS_FILESYSTEM_STACK_SIZE];
+extern uint8_t stack3[SPICEOS_FILESYSTEM_STACK_SIZE];
 extern uint8_t stack4[8192];
 
 ExecLibrary_t *SysBase;
@@ -149,7 +149,7 @@ static Task_t network_other_task={.tc_Name="networking_other_client"};
 static _Alignas(16) uint8_t network_other_stack[16384];
 #endif
 static char dos_readback[64];
-static SasosFSFileInfo_t dos_directory_entry;
+static SpiceFSFileInfo_t dos_directory_entry;
 static void NarratorTaskEntry(void)
 {
 	ProgramLibrary_t *program = (ProgramLibrary_t *)OpenLibrary(PROGRAM_LIBRARY_NAME,

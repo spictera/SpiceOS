@@ -33,6 +33,9 @@ The native version is an uncompressed stream with validated paths under
 `SYS:`. Use the native builder for the guest and setup kernel. The ZIP
 builder and offline image tooling remain available below.
 
+SpiceOS continues to read existing SpiceFS disks and native or ZIP package
+archives. Existing packages can still be removed by their original IDs.
+
 ## Install applications separately
 
 Build the three native archives with `make app-packages`, or build one
@@ -106,9 +109,9 @@ standard library.
 ```sh
 make desktop-package PACKAGE_VERSION=0.1.0
 truncate -s 16M new-desktop.img
-python3 tools/spice.py install new-desktop.img build/sasos-desktop.spice
+python3 tools/spice.py install new-desktop.img build/spiceos-desktop.spice
 python3 tools/spice.py list new-desktop.img
-python3 tools/spice.py uninstall new-desktop.img sasos-desktop
+python3 tools/spice.py uninstall new-desktop.img spiceos-desktop
 ```
 
 Use a new filename in the `truncate` example. The desktop package contains

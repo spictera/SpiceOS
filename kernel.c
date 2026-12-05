@@ -92,7 +92,7 @@ void clear_software_interrupt(void)
 // Definiera stackar här så de får korrekt länkning och bounds
 uint8_t stack1[4096] __attribute__((aligned(16)));
 uint8_t stack2[4096] __attribute__((aligned(16)));
-uint8_t stack3[SASOS_FILESYSTEM_STACK_SIZE] __attribute__((aligned(4096)));
+uint8_t stack3[SPICEOS_FILESYSTEM_STACK_SIZE] __attribute__((aligned(4096)));
 uint8_t stack4[8192] __attribute__((aligned(16)));
 
 // Hjälpfunktion för att preppa en tasks kontext för första körningen

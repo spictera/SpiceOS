@@ -4,7 +4,7 @@ QEMU=/home/daleto/cheri/output/sdk/bin
 QEMU_SYSTEM ?= $(QEMU)/qemu-system-riscv64cheri
 
 # Keep the legacy, often full, 32-entry image intact.
-DISK_IMAGE ?= qemu-sasosfs-standalone.img
+DISK_IMAGE ?= qemu-spicefs-standalone.img
 DISPLAY_BACKEND ?= sdl
 CAMERA_SHM ?=
 CAMERA_QMP ?=
@@ -32,7 +32,6 @@ CFLAGS = -target riscv64-unknown-freebsd-purecap \
 
 LWIP_DIR = third_party/lwip
 LWIP_BUILD = build/lwip
-LWIP_CPPFLAGS = -I. -I$(LWIP_DIR)/src/include -include string.h
 LWIP_SOURCES = \
 	$(LWIP_DIR)/src/core/def.c \
 	$(LWIP_DIR)/src/core/dns.c \
@@ -64,7 +63,7 @@ LDFLAGS = -fuse-ld=lld -T kernel.ld -Wl,--build-id=none
 # Specific flags for filsystem service
 USER_LDFLAGS = -fuse-ld=lld -T user.ld -Wl,--build-id=none
 FILESYSTEM_BUILD = build/filesystem
-FILESYSTEM_OBJECTS = $(FILESYSTEM_BUILD)/sasos_fs.o \
+FILESYSTEM_OBJECTS = $(FILESYSTEM_BUILD)/spice_fs.o \
 	$(FILESYSTEM_BUILD)/filesystem_service.o \
 	$(FILESYSTEM_BUILD)/module_header.o \
 	$(FILESYSTEM_BUILD)/uart.o
@@ -232,10 +231,10 @@ boot.o: boot.S exec/smp_config.h filesystem_service.bin networking_service.bin
 $(FILESYSTEM_BUILD):
 	mkdir -p $@
 
-$(FILESYSTEM_BUILD)/sasos_fs.o: sasos_fs.c sasos_fs.h devices/virtio.block/block.h proto/exec.h exec/execbase.h exec/ports.h | $(FILESYSTEM_BUILD)
+$(FILESYSTEM_BUILD)/spice_fs.o: filesystem/spice_fs.c filesystem/spice_fs.h devices/virtio.block/block.h proto/exec.h exec/execbase.h exec/ports.h | $(FILESYSTEM_BUILD)
 	$(CC) $(CFLAGS) -fno-builtin -c $< -o $@
 
-$(FILESYSTEM_BUILD)/filesystem_service.o: filesystem/filesystem_service.c sasos_fs.h | $(FILESYSTEM_BUILD)
+$(FILESYSTEM_BUILD)/filesystem_service.o: filesystem/filesystem_service.c filesystem/spice_fs.h | $(FILESYSTEM_BUILD)
 	$(CC) $(CFLAGS) -fno-builtin -c $< -o $@
 
 $(FILESYSTEM_BUILD)/module_header.o: filesystem/module_header.S user.ld | $(FILESYSTEM_BUILD)
@@ -247,7 +246,7 @@ filesystem_service.elf: $(FILESYSTEM_OBJECTS) user.ld
 filesystem_service.bin: filesystem_service.elf
 	$(OBJCOPY) -O binary $< $@
 
-exec.o: exec.c exec/types.h libraries/device_library.h devices/virtio.block/block.h libraries/dos_library.h libraries/display_library.h devices/virtio.gpu/gpu.h devices/virtio.input/input.h services/service.h services/filesystem_service.h sasos_fs.h kernel_services.h devices/virtio.network/network.h devices/virtio.entropy/entropy.h
+exec.o: exec.c exec/types.h libraries/device_library.h devices/virtio.block/block.h libraries/dos_library.h libraries/display_library.h devices/virtio.gpu/gpu.h devices/virtio.input/input.h services/service.h services/filesystem_service.h filesystem/spice_fs.h kernel_services.h devices/virtio.network/network.h devices/virtio.entropy/entropy.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 build/libraries/network_library.o: libraries/network_library.c libraries/network_library.h networking/service.h
@@ -265,7 +264,7 @@ WORKBENCH_OBJECTS = $(WORKBENCH_BUILD)/package.o $(WORKBENCH_BUILD)/main.o $(WOR
 	$(WORKBENCH_BUILD)/uart.o \
 	$(WORKBENCH_BUILD)/lvgl_backend.o \
 	$(WORKBENCH_BUILD)/lvgl_desktop.o $(WORKBENCH_BUILD)/gesture.o \
-	$(WORKBENCH_BUILD)/sasos_ui.o \
+	$(WORKBENCH_BUILD)/spice_ui.o \
 	$(WORKBENCH_BUILD)/lvgl_memory.o \
 	$(WORKBENCH_BUILD)/lvgl_font.o \
 	$(WORKBENCH_BUILD)/lvgl_font_extra.o \
@@ -284,7 +283,7 @@ $(WORKBENCH_BUILD):
 $(WORKBENCH_BUILD)/main.o: workbench/main.c workbench/include/lvgl_backend.h workbench/include/lv_conf.h | $(WORKBENCH_BUILD)
 	$(CC) $(WB_CFLAGS) -c $< -o $@
 
-$(WORKBENCH_BUILD)/sasos_ui.o: sasos_ui.c sasos_ui.h workbench/include/lv_conf.h | $(WORKBENCH_BUILD)
+$(WORKBENCH_BUILD)/spice_ui.o: workbench/src/spice_ui.c workbench/include/spice_ui.h workbench/include/lv_conf.h | $(WORKBENCH_BUILD)
 	$(CC) $(WB_CFLAGS) -fno-builtin -c $< -o $@
 
 $(WORKBENCH_BUILD)/%.o: workbench/src/%.c workbench/include/lvgl_backend.h workbench/include/lv_conf.h | $(WORKBENCH_BUILD)
@@ -313,9 +312,6 @@ workbench.bin: workbench.elf
 kernel_string.o: kernel_string.c string.h stdlib.h
 	$(CC) $(CFLAGS) -fno-builtin -c $< -o $@
 
-lwip_port.o: lwip_port.c lwip_port.h lwipopts.h arch/cc.h devices/virtio.network/network.h devices/virtio.entropy/entropy.h
-	$(CC) $(CFLAGS) $(LWIP_CPPFLAGS) -c $< -o $@
-
 $(LWIP_BUILD):
 	mkdir -p $@
 
@@ -339,7 +335,7 @@ build/services/%.o: services/%.c services/service.h services/service_internal.h 
 
 build/services/StartFilesystemService.o: services/filesystem_service.h filesystem/module.h
 
-$(FILESYSTEM_CLIENT_OBJECT): filesystem/fs_client.c sasos_fs.h services/service.h $(EXEC_H)
+$(FILESYSTEM_CLIENT_OBJECT): filesystem/fs_client.c filesystem/spice_fs.h services/service.h $(EXEC_H)
 	mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -356,7 +352,7 @@ build/devices/%.o: devices/%.c devices/virtio.h devices/driver.h libraries/devic
 	mkdir -p $(@D)
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
-build/libraries/dos_library.o: libraries/dos_library.c libraries/dos_library.h sasos_fs.h services/service.h kernel_services.h
+build/libraries/dos_library.o: libraries/dos_library.c libraries/dos_library.h filesystem/spice_fs.h services/service.h kernel_services.h
 	mkdir -p $(@D)
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
@@ -389,20 +385,20 @@ icon-package:
 	python3 tools/make_native_icons.py
 
 PACKAGE_VERSION ?= 0.1.0
-DESKTOP_PACKAGE ?= build/sasos-desktop.saspkg
+DESKTOP_PACKAGE ?= build/spiceos-desktop.spice
 
 .PHONY: desktop-package
 desktop-package: workbench.bin videoplayer.bin narrator.bin icon-package host-espeak-data
 	mkdir -p "$(dir $(DESKTOP_PACKAGE))"
 	python3 tools/package_desktop.py "$(DESKTOP_PACKAGE)" --version "$(PACKAGE_VERSION)"
 
-NATIVE_DESKTOP_PACKAGE ?= build/sasos-desktop.native.saspkg
+NATIVE_DESKTOP_PACKAGE ?= build/spiceos-desktop.native.spice
 INSTALLER_PACKAGE ?= $(NATIVE_DESKTOP_PACKAGE)
 
 .PHONY: native-desktop-package kernel-install.elf
 native-desktop-package: $(NATIVE_DESKTOP_PACKAGE)
 
-$(NATIVE_DESKTOP_PACKAGE): kernel.elf workbench.bin videoplayer.bin narrator.bin icon-package host-espeak-data tools/package_desktop.py tools/pack_native.py tools/saspkg.py
+$(NATIVE_DESKTOP_PACKAGE): kernel.elf workbench.bin videoplayer.bin narrator.bin icon-package host-espeak-data tools/package_desktop.py tools/pack_native.py tools/spice.py
 	mkdir -p "$(@D)"
 	python3 tools/package_desktop.py "$@" --native --version "$(PACKAGE_VERSION)"
 
@@ -415,21 +411,21 @@ app-packages: scummvm-package modplayer-package mp3player-package
 
 scummvm-package:
 	@test -f "$(SCUMMVM_PROGRAM)" || { echo "Build ScummVM first (see apps/scummvm/README.md)"; exit 1; }
-	python3 tools/package_app.py scummvm "$(SCUMMVM_PROGRAM)" "$(APP_PACKAGE_DIR)/scummvm.saspkg" --version "$(SCUMMVM_PACKAGE_VERSION)"
+	python3 tools/package_app.py scummvm "$(SCUMMVM_PROGRAM)" "$(APP_PACKAGE_DIR)/scummvm.spice" --version "$(SCUMMVM_PACKAGE_VERSION)"
 
 modplayer-package: modplayer.bin
-	python3 tools/package_app.py modplayer "$<" "$(APP_PACKAGE_DIR)/modplayer.saspkg" --version "$(PACKAGE_VERSION)"
+	python3 tools/package_app.py modplayer "$<" "$(APP_PACKAGE_DIR)/modplayer.spice" --version "$(PACKAGE_VERSION)"
 
 mp3player-package: mp3player.bin
-	python3 tools/package_app.py mp3player "$<" "$(APP_PACKAGE_DIR)/mp3player.saspkg" --version "$(PACKAGE_VERSION)"
+	python3 tools/package_app.py mp3player "$<" "$(APP_PACKAGE_DIR)/mp3player.spice" --version "$(PACKAGE_VERSION)"
 
 kernel-install.elf: $(KERNEL_OBJECTS) filesystem_service.bin networking_service.bin kernel.ld installer/boot_payload.S $(INSTALLER_PACKAGE)
 	mkdir -p build/installer
 	$(CC) $(CFLAGS) -DINSTALLER_PACKAGE_PATH='"$(abspath $(INSTALLER_PACKAGE))"' -c installer/boot_payload.S -o build/installer/boot_payload.o
 	$(CC) $(CFLAGS) $(LDFLAGS) $(KERNEL_OBJECTS) build/installer/boot_payload.o -o $@
 
-INSTALLER_FIRMWARE ?= build/sasos-installer-fw.bin
-INSTALLER_USB ?= build/sasos-installer-usb.img
+INSTALLER_FIRMWARE ?= build/spiceos-installer-fw.bin
+INSTALLER_USB ?= build/spiceos-installer-usb.img
 MTOOLS_MCOPY ?= mcopy
 QEMU_BOOT_ARGS ?= -bios none -kernel kernel.elf
 QEMU_BOOT_FILES ?= kernel.elf
@@ -439,7 +435,7 @@ QEMU_SMP ?= 4
 installer-firmware: $(INSTALLER_FIRMWARE)
 installer-usb: $(INSTALLER_USB)
 
-$(INSTALLER_FIRMWARE): $(UBOOT_ARCHIVE) installer/uboot/sasosload.c tools/build_installer_firmware.py
+$(INSTALLER_FIRMWARE): $(UBOOT_ARCHIVE) installer/uboot/spiceosload.c tools/build_installer_firmware.py
 	@test -n "$(UBOOT_ARCHIVE)" || { echo "Set UBOOT_ARCHIVE to the U-Boot v2025.10 source tarball"; exit 1; }
 	python3 tools/build_installer_firmware.py "$(UBOOT_ARCHIVE)" "$@" --llvm-bin "$(CHERI)"
 
@@ -464,8 +460,8 @@ run-bootable-disk: $(INSTALLER_FIRMWARE)
 # A separate persistent image keeps existing installations untouched.
 .PHONY: run-standalone
 run-standalone:
-	python3 tools/prepare_standalone_image.py qemu-sasosfs-standalone.img
-	$(MAKE) run DISK_IMAGE=qemu-sasosfs-standalone.img
+	python3 tools/prepare_standalone_image.py qemu-spicefs-standalone.img
+	$(MAKE) run DISK_IMAGE=qemu-spicefs-standalone.img
 
 run: kernel.elf workbench.bin modplayer.bin mp3player.bin videoplayer.bin narrator.bin $(DISK_IMAGE) icon-package host-espeak-data
 	python3 tools/prepare_standalone_image.py $(DISK_IMAGE)
@@ -567,7 +563,7 @@ test-exec-memory: test-exec-memory-host kernel-memory-test.elf workbench.bin
 NET_BUILD = build/networking
 TLS_DIR = third_party/mbedtls-networking
 TLS_BUILD = build/networking/tls
-NET_INCLUDES = -I networking/include -I $(LWIP_DIR)/src/include -I $(TLS_DIR)/include
+NET_INCLUDES = -I networking -I networking/include -I $(LWIP_DIR)/src/include -I $(TLS_DIR)/include
 NET_CFLAGS = $(CFLAGS) $(NET_INCLUDES) -DMBEDTLS_CONFIG_FILE='"net_tls_config.h"' -Os -fno-builtin -ffunction-sections -fdata-sections -MMD -MP -include string.h
 TLS_SOURCES = $(wildcard $(TLS_DIR)/library/*.c)
 TLS_OBJECTS = $(patsubst $(TLS_DIR)/library/%.c,$(TLS_BUILD)/%.o,$(TLS_SOURCES))
@@ -581,7 +577,7 @@ $(NET_BUILD)/%.o: networking/%.c networking/service.h networking/internal.h netw
 	mkdir -p $(@D)
 	$(CC) $(NET_CFLAGS) -c $< -o $@
 
-$(NET_BUILD)/lwip_port.o: lwip_port.c lwipopts.h arch/cc.h
+$(NET_BUILD)/lwip_port.o: networking/lwip_port.c networking/lwip_port.h networking/lwipopts.h networking/include/arch/cc.h
 	mkdir -p $(@D)
 	$(CC) $(NET_CFLAGS) -c $< -o $@
 
@@ -603,7 +599,7 @@ build/services/StartNetworkingService.o: services/networking_service.h networkin
 $(EXEC_BUILD)/InitExecLibrary.o: devices/virtio.network/ethernet.h
 -include $(NET_OBJECTS:.o=.d) $(TLS_OBJECTS:.o=.d) $(LWIP_OBJECTS:.o=.d)
 
-$(LWIP_OBJECTS): lwipopts.h arch/cc.h networking/include/net_tls_config.h
+$(LWIP_OBJECTS): networking/lwipopts.h networking/include/arch/cc.h networking/include/net_tls_config.h
 
 
 build/tests/network-entry.o: exec.c $(EXEC_H) services/networking_service.h
@@ -752,7 +748,7 @@ $(NEWLIB_EXEC_ARCHIVE): $(NEWLIB_ADAPTER_SOURCES) libc/newlib/exec_locks.c libc/
 newlib-exec-allocator: $(NEWLIB_EXEC_ARCHIVE)
 test-newlib-allocator-host:
 	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -fno-builtin -pthread -fsanitize=address,undefined -g -O1 -DSASOS_NEWLIB_ALLOC_HOST_TEST tools/test_newlib_exec_alloc_host.c libc/newlib/exec_alloc.c -o build/tests/test-newlib-exec-alloc
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -fno-builtin -pthread -fsanitize=address,undefined -g -O1 -DSPICEOS_NEWLIB_ALLOC_HOST_TEST tools/test_newlib_exec_alloc_host.c libc/newlib/exec_alloc.c -o build/tests/test-newlib-exec-alloc
 	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-newlib-exec-alloc
 
 build/tests/newlib-alloc-test.o: tools/test_newlib_alloc_kernel.c $(NEWLIB_PURECAP)/sysroot/usr/include/malloc.h
@@ -766,7 +762,7 @@ build/tests/newlib-context-test.o: tools/test_newlib_context_kernel.c libc/newli
 .PHONY: test-newlib-locks-host
 test-newlib-locks-host:
 	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -g -O1 -DSASOS_NEWLIB_LOCK_HOST_TEST tools/test_newlib_locks_host.c libc/newlib/exec_locks.c -o build/tests/test-newlib-locks
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -g -O1 -DSPICEOS_NEWLIB_LOCK_HOST_TEST tools/test_newlib_locks_host.c libc/newlib/exec_locks.c -o build/tests/test-newlib-locks
 	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-newlib-locks
 
 build/tests/newlib-locks-test.o: tools/test_newlib_locks_kernel.c $(NEWLIB_PURECAP)/sysroot/usr/include/sys/lock.h
@@ -802,7 +798,7 @@ build/tests/newlib-brotli-cases.o: tools/test_newlib_brotli.c tools/newlib_brotl
 	$(CC) $(NEWLIB_APP_FLAGS) -c $< -o $@
 build/tests/newlib-brotli-application.o: tools/test_newlib_application.c libc/newlib/exec_startup.h $(NEWLIB_BROTLI)/report.json
 	mkdir -p $(@D)
-	$(CC) $(NEWLIB_APP_FLAGS) -DSASOS_NEWLIB_BROTLI_TEST -c $< -o $@
+	$(CC) $(NEWLIB_APP_FLAGS) -DSPICEOS_NEWLIB_BROTLI_TEST -c $< -o $@
 build/tests/newlib-brotli-application.elf: build/tests/newlib-brotli-application.o build/tests/newlib-brotli-cases.o build/tests/newlib-application-header.o $(NEWLIB_BROTLI)/report.json apps/common/program.ld
 	$(CC) $(filter-out -fno-pic,$(CFLAGS)) -fPIC -fuse-ld=lld -T apps/common/program.ld -Wl,--build-id=none -Wl,--gc-sections $(filter %.o,$^) $(NEWLIB_BROTLI)/libbrotlidec.a $(NEWLIB_BROTLI)/libbrotlicommon.a $(NEWLIB_EXEC_ARCHIVE) -o $@
 build/tests/newlib-brotli-application.bin: build/tests/newlib-brotli-application.elf
@@ -819,7 +815,7 @@ newlib-cxx: $(NEWLIB_CXX)/report.json
 
 build/tests/newlib-cxx-application.o: tools/test_newlib_application.c libc/newlib/exec_startup.h $(NEWLIB_CXX)/report.json
 	mkdir -p $(@D)
-	$(CC) $(NEWLIB_APP_FLAGS) -DSASOS_NEWLIB_CXX_TEST -c $< -o $@
+	$(CC) $(NEWLIB_APP_FLAGS) -DSPICEOS_NEWLIB_CXX_TEST -c $< -o $@
 build/tests/newlib-cxx-application.elf: build/tests/newlib-cxx-application.o build/tests/newlib-application-header.o $(NEWLIB_CXX)/report.json apps/common/program.ld
 	$(CC) $(filter-out -fno-pic,$(CFLAGS)) -fPIC -fuse-ld=lld -T apps/common/program.ld -Wl,--build-id=none -Wl,--gc-sections $(filter %.o,$^) $(NEWLIB_CXX)/acceptance.o $(NEWLIB_CXX)/libcxx-exec.a $(NEWLIB_EXEC_ARCHIVE) -o $@
 build/tests/newlib-cxx-application.bin: build/tests/newlib-cxx-application.elf
@@ -833,12 +829,12 @@ probe-webkit-runtime: $(NEWLIB_CXX)/report.json
 
 NEWLIB_WTF = $(NEWLIB_PURECAP)/webkit-runtime
 .PHONY: webkit-runtime test-webkit-runtime
-$(NEWLIB_WTF)/report.json: tools/build_webkit_runtime.py apps/browser/webkit/port/SasosBmalloc.cpp apps/browser/webkit/port/SasosAtomicRef.h apps/browser/webkit/port/SasosMetaAllocatorCapabilities.h apps/browser/webkit/port/SasosStackBounds.h apps/browser/webkit/port/SasosStackSnapshot.h apps/browser/webkit/port/SasosRootCandidates.h apps/browser/webkit/port/SasosHeapBlockLookup.h apps/browser/webkit/port/SasosThreadingPrimitivesInlines.h apps/browser/webkit/port/SasosWeakRefState.h apps/browser/webkit/port/SasosThreadSafeWeakRefCounted.h tools/test_webkit_memory.cpp tools/test_webkit_values.cpp tools/test_webkit_jsvalue.cpp tools/test_webkit_registers.cpp tools/test_webkit_frames.cpp apps/browser/webkit/port/PurecapBytecodeOperand.h apps/browser/webkit/port/PurecapCLoopSlice.h apps/browser/webkit/port/PurecapFrameStack.h apps/browser/webkit/port/PurecapStackVisitor.h apps/browser/webkit/port/PurecapRegister.h apps/browser/webkit/port/PurecapCallFrameStorage.h apps/browser/webkit/port/PurecapJSValue.h apps/browser/webkit/port/PurecapEncodedJSValue.h apps/browser/webkit/port/PurecapValueProfileBucket.h apps/browser/webkit/port/HeapBlockSize.h apps/browser/webkit/port/RopeStringFibers.h $(wildcard apps/browser/webkit/patches/*.patch) $(NEWLIB_CXX)/report.json
+$(NEWLIB_WTF)/report.json: tools/build_webkit_runtime.py apps/browser/webkit/port/SpiceOSBmalloc.cpp apps/browser/webkit/port/SpiceOSAtomicRef.h apps/browser/webkit/port/SpiceOSMetaAllocatorCapabilities.h apps/browser/webkit/port/SpiceOSStackBounds.h apps/browser/webkit/port/SpiceOSStackSnapshot.h apps/browser/webkit/port/SpiceOSRootCandidates.h apps/browser/webkit/port/SpiceOSHeapBlockLookup.h apps/browser/webkit/port/SpiceOSThreadingPrimitivesInlines.h apps/browser/webkit/port/SpiceOSWeakRefState.h apps/browser/webkit/port/SpiceOSThreadSafeWeakRefCounted.h tools/test_webkit_memory.cpp tools/test_webkit_values.cpp tools/test_webkit_jsvalue.cpp tools/test_webkit_registers.cpp tools/test_webkit_frames.cpp apps/browser/webkit/port/PurecapBytecodeOperand.h apps/browser/webkit/port/PurecapCLoopSlice.h apps/browser/webkit/port/PurecapFrameStack.h apps/browser/webkit/port/PurecapStackVisitor.h apps/browser/webkit/port/PurecapRegister.h apps/browser/webkit/port/PurecapCallFrameStorage.h apps/browser/webkit/port/PurecapJSValue.h apps/browser/webkit/port/PurecapEncodedJSValue.h apps/browser/webkit/port/PurecapValueProfileBucket.h apps/browser/webkit/port/HeapBlockSize.h apps/browser/webkit/port/RopeStringFibers.h $(wildcard apps/browser/webkit/patches/*.patch) $(NEWLIB_CXX)/report.json
 	python3 tools/build_webkit_runtime.py --candidate $(NEWLIB_PURECAP)
 webkit-runtime: $(NEWLIB_WTF)/report.json
 build/tests/webkit-runtime-application.o: tools/test_newlib_application.c libc/newlib/exec_startup.h $(NEWLIB_WTF)/report.json
 	mkdir -p $(@D)
-	$(CC) $(NEWLIB_APP_FLAGS) -DSASOS_NEWLIB_CXX_TEST -DSASOS_NEWLIB_WTF_TEST -DSASOS_NEWLIB_THREADS_TEST -c $< -o $@
+	$(CC) $(NEWLIB_APP_FLAGS) -DSPICEOS_NEWLIB_CXX_TEST -DSPICEOS_NEWLIB_WTF_TEST -DSPICEOS_NEWLIB_THREADS_TEST -c $< -o $@
 build/tests/webkit-runtime-application.elf: build/tests/webkit-runtime-application.o build/tests/newlib-thread-keys-cases.o build/tests/newlib-thread-sync-cases.o build/tests/newlib-threads-cases.o build/tests/newlib-application-header.o $(NEWLIB_WTF)/report.json $(NEWLIB_PURECAP)/build/libm.a apps/common/program.ld
 	$(CC) $(filter-out -fno-pic,$(CFLAGS)) -fPIC -fuse-ld=lld -T apps/common/program.ld -Wl,--build-id=none -Wl,--gc-sections $(filter %.o,$^) $(NEWLIB_WTF)/acceptance.o $(NEWLIB_WTF)/os-allocator.o $(NEWLIB_WTF)/page-block.o $(NEWLIB_WTF)/value-acceptance.o $(NEWLIB_WTF)/primitive-acceptance.o $(NEWLIB_WTF)/register-acceptance.o $(NEWLIB_WTF)/frame-acceptance.o $(NEWLIB_CXX)/acceptance.o $(NEWLIB_CXX)/libcxx-exec.a $(NEWLIB_PURECAP)/build/libm.a $(NEWLIB_EXEC_ARCHIVE) -o $@
 build/tests/webkit-runtime-application.bin: build/tests/webkit-runtime-application.elf
@@ -850,13 +846,13 @@ test-webkit-runtime: kernel-newlib-test.elf workbench.bin build/tests/webkit-run
 probe-webkit-purecap: $(NEWLIB_WTF)/report.json
 	python3 tools/probe_webkit_runtime.py --candidate $(NEWLIB_PURECAP) --patched
 
-.PHONY: configure-webkit-sasos
-configure-webkit-sasos: $(NEWLIB_WTF)/report.json
-	python3 tools/configure_webkit_sasos.py --candidate $(NEWLIB_PURECAP)
+.PHONY: configure-webkit-spiceos
+configure-webkit-spiceos: $(NEWLIB_WTF)/report.json
+	python3 tools/configure_webkit_spiceos.py --candidate $(NEWLIB_PURECAP)
 
-.PHONY: build-javascriptcore-sasos
-build-javascriptcore-sasos: $(NEWLIB_WTF)/report.json
-	python3 tools/configure_webkit_sasos.py --candidate $(NEWLIB_PURECAP) --build-jsc
+.PHONY: build-javascriptcore-spiceos
+build-javascriptcore-spiceos: $(NEWLIB_WTF)/report.json
+	python3 tools/configure_webkit_spiceos.py --candidate $(NEWLIB_PURECAP) --build-jsc
 
 ICU_SOURCE_ARCHIVE ?= build/runtime/icu-source/icu4c-78.3-sources.tgz
 .PHONY: newlib-icu-data
@@ -927,9 +923,9 @@ test-videoplayer-host:
 test-videoplayer: kernel.elf workbench.bin videoplayer.bin
 	python3 tools/test_lvgl_qemu.py --videoplayer --accel tcg,thread=single --qemu $(QEMU_SYSTEM)
 
-.PHONY: test-sasosfs-capacity
-test-sasosfs-capacity:
-	python3 tools/test_sasosfs_capacity.py
+.PHONY: test-spicefs-capacity
+test-spicefs-capacity:
+	python3 tools/test_spicefs_capacity.py
 
 .PHONY: test-video-interaction test-gui-damage
 test-video-interaction: kernel.elf workbench.bin videoplayer.bin
@@ -959,7 +955,7 @@ kernel-dos-lock-test.elf: kernel.elf build/tests/dos-lock-entry.o build/tests/do
 test-dos-lock: kernel-dos-lock-test.elf
 	python3 tools/test_dos_lock_qemu.py --kernel $< --qemu $(QEMU_SYSTEM) $(if $(DOS_LOCK_TEST_OUTPUT),--output "$(DOS_LOCK_TEST_OUTPUT)")
 
-build/tests/fs-scale-entry.o: exec.c $(EXEC_H) sasos_fs.h
+build/tests/fs-scale-entry.o: exec.c $(EXEC_H) filesystem/spice_fs.h
 	mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DEXEC_FS_SCALE_SELF_TEST -c $< -o $@
 build/tests/fs-scale-cases.o: tools/test_filesystem_scale_kernel.c libraries/dos_library.h
@@ -1008,7 +1004,7 @@ workbench/include/native_icon_assets.h: tools/make_native_icons.py
 
 $(WORKBENCH_BUILD)/lvgl_backend.o: workbench/src/lvgl_input_worker.inc
 
-build/tests/fs-move-cases.o: tools/test_filesystem_move_kernel.c libraries/dos_library.h sasos_fs.h
+build/tests/fs-move-cases.o: tools/test_filesystem_move_kernel.c libraries/dos_library.h filesystem/spice_fs.h
 	mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
 kernel-fs-scale-test.elf: build/tests/fs-move-cases.o

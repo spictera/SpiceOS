@@ -3,7 +3,7 @@
 Workbench now selects file icons from the configured MIME type, with extension
 fallbacks for common audio, tracker modules, video, images, text, documents,
 archives, web pages and executable programs. Unknown files have a separate icon.
-The artwork is original four-colour pixel art drawn for SASOS.
+The artwork is original four-colour pixel art drawn for SPICEOS.
 
 `tools/make_native_icons.py` produces classic big-endian Amiga DiskObjects in
 `icons/native/def_*.info` and `.icon`, plus identical built-in fallback artwork.
@@ -95,7 +95,7 @@ Drop on a drawer icon, Up, the System drive, or the desktop Trash gadget to move
 the selected files and directory trees. **Move to...** accepts an absolute
 destination directory. Existing destinations are never overwritten: a failed
 group move leaves all selected sources in place. Native `.info` and `.icon`
-sidecars travel with their objects. Moves currently stay on the mounted SASOS
+sidecars travel with their objects. Moves currently stay on the mounted SpiceOS
 filesystem and retain its 63-byte pathname limit.
 
 Trash stores objects in `/Trash`, assigning a suffix for duplicate names.
