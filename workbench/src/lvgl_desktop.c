@@ -2887,6 +2887,8 @@ static void DockTile(const char *text, int width, const lv_image_dsc_t *icon, lv
 	if (wide) lv_image_set_scale(image, 352);
 }
 
+#include "consent_prompt.inc"
+
 void WB_DesktopCreate(void)
 {
 	lv_obj_t *splash = SparkSplash();
@@ -2894,6 +2896,8 @@ void WB_DesktopCreate(void)
 	last_desktop_input = lv_tick_get();
 	lv_timer_create(BlankerTimer,250,NULL);
 	dos = (DOSLibrary_t *)OpenLibrary(DOS_LIBRARY_NAME, DOS_LIBRARY_VERSION);
+	if (dos && dos->library.version >= DOS_CONSENT_LIBRARY_VERSION)
+		lv_timer_create(PollConsent, 350, NULL);
 	AssociationsLoad();
 	FileWorkerStart();
 	SystemSettingsLoad();
