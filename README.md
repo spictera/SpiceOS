@@ -13,7 +13,7 @@ At the core of SpiceOS beats a modern microkernel trinity, carrying forward the 
 
 • CHARLITA (The Executive & Arbiter): Named after the steady heart of the home, Charlita is where the crucial decisions are made. Serving as the microkernel's scheduler, capability manager, and system arbiter, she ensures that every process plays by the rules, keeping the system balanced, secure, and effortlessly responsive.
 
-• DESIREE (The Artist & Compositor): Inspired by a daughter who always strives to make the world as beautiful as possible—and echoing the legendary Denise chip—Desiree rules the pixels. She is the hardware-accelerated graphics compositor and display engine, rendering crisp typography, fluid animations, and a desktop environment that is a joy to behold.
+• DESIRÉE (The Artist & Compositor): Inspired by a daughter who always strives to make the world as beautiful as possible—and echoing the legendary Denise chip—Desirée rules the pixels. She is the hardware-accelerated graphics compositor and display engine, rendering crisp typography, fluid animations, and a desktop environment that is a joy to behold.
 
 • ANNICA (The Scholar & Sensory Engine): Named after the sharp, brilliant mind that always knows how to make sense of complex information—and paying homage to Paula—Annica handles data streams, audio, I/O, and system telemetry. Whether routing crystal-clear sound or inspecting deep system diagnostics, Annica sees and understands everything flowing through the machine.
 
@@ -21,12 +21,7 @@ Powered by SpiceFS and commanded through SpiceShell, SpiceOS proves that an oper
 Fast. Secure. Full of flavor.
 
 # SpiceOS
-The name is something that comes from the owners company: Spictera.
-
-As the operating system aim to use AmigaOS like API and design, it also have some names for the core functionalities.
-- DESIREE : a reminder of DENISE who was the graphical representation layer.
-- ANNICA  : a reminder of AGNUS for all data interfaces, eg filesystem, storage etc.
-- CHARLITA: the security layer which controls consents, revokes and permissions, a reminder of CHERI
+The name is something that comes from the invitors company: Spictera.
 
 ## SpiceShell
 The shell that where users can perform DOS commands
@@ -56,15 +51,15 @@ ANNICA is the operating system device layer.
 - virtio.block : handling virtual block device
 - narative.device :  handling of text to voice
 
-### ANNICAFS
-The filesystem AnnicaFS is a capability based filesystem. In a classic POSIX based filesystem, a program that is started by a user inherits same permission rights as the user. This is a bad design, so we enriched this so that a program that is started by a user instead has "no rights; as a start". The program has to ask the user for permissions to read / write files and folders, or execute other programs. This permission will be stored on the filesystem or directories so that it remember the consents for next usage.
+### SpiceFS
+The filesystem SpiceFS is a capability based filesystem. In a classic POSIX based filesystem, a program that is started by a user inherits same permission rights as the user. This is a bad design, so we enriched this so that a program that is started by a user instead has "no rights; as a start". The program has to ask the user for permissions to read / write files and folders, or execute other programs. This permission will be stored on the filesystem or directories so that it remember the consents for next usage.
 It also remember the revocations as well as the grants.
 If one wants to investigate this later, to change these grants/revokes, than that is ofcourse possible too.
 The persmissions, rights, grants and revokes is hart of this operating system. We call this CHARLITA, the one who decides.
 
 ## CHARLITA
 This is the hart of the operating system. Everything is a capability. The capability can be shared, granted, revoked, or reassigned.
-This includes also the filesystem ANNICAFS, as well as the MEMORY inside the system.
+This includes also the filesystem SpiceFS, as well as the MEMORY inside the system.
 A program that is trying to access outside the capability memory protected area will fire a trap exception.
 A program that is trying to access a file will fire a `NOTIFICATION` to the user for a grant/revoke consenting decision.
 
