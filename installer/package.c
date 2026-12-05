@@ -6,8 +6,10 @@
 #define PACKAGE_MAX_ENTRIES 4096
 #define PACKAGE_HEADER_SIZE 14
 #define ENTRY_HEADER_SIZE 12
-#define PATH_BUFFER (SASOS_FS_MAX_PATH + 2)
-#define RECEIPT_PREFIX "/.saspkg-"
+#define PATH_BUFFER (SPICE_FS_MAX_PATH + 2)
+#define RECEIPT_PREFIX "/.spice-"
+#define LEGACY_RECEIPT_PREFIX "/.saspkg-"
+#define RECEIPT_PATH_BUFFER (sizeof(LEGACY_RECEIPT_PREFIX) + 63)
 #define RECEIPT_HEADER "SASREC1"
 
 typedef struct ReceiptEntry {
@@ -65,18 +67,20 @@ static bool ValidPath(const char *path, size_t length)
 		else if ((unsigned char)ch < 32 || (unsigned char)ch > 126 || ch == ':' || ch == '\\')
 			return false;
 	}
-	return strcmp(path, ".saspkg.json") && strncmp(path, ".saspkg.json/", 13) &&
-	       strncmp(path, &RECEIPT_PREFIX[1], sizeof(RECEIPT_PREFIX) - 2);
+	return strcmp(path, ".spice.json") && strncmp(path, ".spice.json/", sizeof(".spice.json/") - 1) &&
+	       strcmp(path, ".saspkg.json") && strncmp(path, ".saspkg.json/", sizeof(".saspkg.json/") - 1) &&
+	       strncmp(path, &RECEIPT_PREFIX[1], sizeof(RECEIPT_PREFIX) - 2) &&
+	       strncmp(path, &LEGACY_RECEIPT_PREFIX[1], sizeof(LEGACY_RECEIPT_PREFIX) - 2);
 }
 
-static bool ReadAt(SasosPackageRead read, void *source, uint64_t size,
+static bool ReadAt(SpiceOSPackageRead read, void *source, uint64_t size,
                    uint64_t offset, void *target, size_t length)
 {
 	return offset <= size && length <= size - offset &&
 	       read(source, offset, target, length) == (int64_t)length;
 }
 
-static int ReadEntries(DOSLibrary_t *dos, SasosPackageRead read, void *source, uint64_t size,
+static int ReadEntries(DOSLibrary_t *dos, SpiceOSPackageRead read, void *source, uint64_t size,
                        uint64_t offset, PackageEntry *entries, unsigned count)
 {
 	for (unsigned i = 0; i < count; i++)
@@ -86,8 +90,8 @@ static int ReadEntries(DOSLibrary_t *dos, SasosPackageRead read, void *source, u
 		if (!ReadAt(read, source, size, offset, header, sizeof(header))) return DOS_EINVAL;
 		offset += sizeof(header);
 		unsigned length = LittleEndian(header, 2);
-		if (!length || length > SASOS_FS_MAX_PATH || header[2] > 1 ||
-		    header[3] & ~SASOS_FS_PERM_ALL) return DOS_EINVAL;
+		if (!length || length > SPICE_FS_MAX_PATH || header[2] > 1 ||
+		    header[3] & ~SPICE_FS_PERM_ALL) return DOS_EINVAL;
 		entry->directory = header[2];
 		entry->permissions = header[3];
 		entry->size = LittleEndian(header + 4, 4);
@@ -115,7 +119,7 @@ static int ReadEntries(DOSLibrary_t *dos, SasosPackageRead read, void *source, u
 			*separator = '/';
 			if (!parent_found) return DOS_EINVAL;
 		}
-		SasosFSMetadata_t metadata;
+		SpiceFSMetadata_t metadata;
 		uint64_t existing_size;
 		bool directory;
 		int result = dos->Inspect(entry->path, &metadata, &existing_size, &directory);
@@ -125,7 +129,7 @@ static int ReadEntries(DOSLibrary_t *dos, SasosPackageRead read, void *source, u
 	return offset == size ? DOS_OK : DOS_EINVAL;
 }
 
-static int WriteEntry(DOSLibrary_t *dos, SasosPackageRead read, void *source, PackageEntry *entry)
+static int WriteEntry(DOSLibrary_t *dos, SpiceOSPackageRead read, void *source, PackageEntry *entry)
 {
 	int result;
 	if (entry->directory)
@@ -133,7 +137,7 @@ static int WriteEntry(DOSLibrary_t *dos, SasosPackageRead read, void *source, Pa
 		result = dos->CreateDir(entry->path);
 		if (result == DOS_EEXIST)
 		{
-			SasosFSMetadata_t metadata;
+			SpiceFSMetadata_t metadata;
 			uint64_t size;
 			bool directory;
 			result = dos->Inspect(entry->path, &metadata, &size, &directory);
@@ -166,10 +170,10 @@ static int WriteEntry(DOSLibrary_t *dos, SasosPackageRead read, void *source, Pa
 		if (payload) FreeVec(payload);
 		if (result) return result;
 	}
-	return dos->ChangeAccess(entry->path, SASOS_FS_PROTECT_GROUP, 0, entry->permissions);
+	return dos->ChangeAccess(entry->path, SPICE_FS_PROTECT_GROUP, 0, entry->permissions);
 }
 
-static bool ReceiptPath(const char *id, size_t length, char *path)
+static bool ReceiptPath(const char *id, size_t length, char *path, const char *prefix)
 {
 	if (!length || length > 63) return false;
 	for (size_t i = 0; i < length; i++)
@@ -178,15 +182,16 @@ static bool ReceiptPath(const char *id, size_t length, char *path)
 		if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) continue;
 		if (!i || (ch != '.' && ch != '-' && ch != '_')) return false;
 	}
-	memcpy(path, RECEIPT_PREFIX, sizeof(RECEIPT_PREFIX) - 1);
-	memcpy(path + sizeof(RECEIPT_PREFIX) - 1, id, length);
-	path[sizeof(RECEIPT_PREFIX) - 1 + length] = 0;
+	size_t prefix_length = strlen(prefix);
+	memcpy(path, prefix, prefix_length);
+	memcpy(path + prefix_length, id, length);
+	path[prefix_length + length] = 0;
 	return true;
 }
 
 static int RecordEntry(DOSLibrary_t *dos, DOSFile_t *receipt, const PackageEntry *entry)
 {
-	SasosFSMetadata_t metadata;
+	SpiceFSMetadata_t metadata;
 	uint64_t size;
 	bool directory;
 	int result = dos->Inspect(entry->path, &metadata, &size, &directory);
@@ -202,15 +207,15 @@ static int RecordEntry(DOSLibrary_t *dos, DOSFile_t *receipt, const PackageEntry
 	return dos->WriteFile(receipt, &record, sizeof(record)) == sizeof(record) ? DOS_OK : DOS_EIO;
 }
 
-static int InstallEntries(DOSLibrary_t *dos, SasosPackageRead read, void *source,
+static int InstallEntries(DOSLibrary_t *dos, SpiceOSPackageRead read, void *source,
                           const char *identity, const char *receipt_path,
-                          PackageEntry *entries, unsigned count, SasosPackageProgress progress)
+                          PackageEntry *entries, unsigned count, SpiceOSPackageProgress progress)
 {
 	int result;
 	DOSFile_t *receipt = dos->OpenFileFlags(receipt_path,
 		DOS_OPEN_CREATE | DOS_OPEN_EXCL | DOS_OPEN_WRITE, &result);
 	if (!receipt) return result;
-	result = dos->ChangeAccess(receipt_path, SASOS_FS_PROTECT_GROUP, 0, 0);
+	result = dos->ChangeAccess(receipt_path, SPICE_FS_PROTECT_GROUP, 0, 0);
 	if (!result && dos->WriteFile(receipt, RECEIPT_HEADER, sizeof(RECEIPT_HEADER)) != sizeof(RECEIPT_HEADER))
 		result = DOS_EIO;
 	if (!result && progress) progress(identity, 0, count);
@@ -238,8 +243,8 @@ static int InstallEntries(DOSLibrary_t *dos, SasosPackageRead read, void *source
 	return result;
 }
 
-int SasosPackageInstall(DOSLibrary_t *dos, SasosPackageRead read, void *source,
-                       uint64_t size, SasosPackageProgress progress)
+int SpiceOSPackageInstall(DOSLibrary_t *dos, SpiceOSPackageRead read, void *source,
+                       uint64_t size, SpiceOSPackageProgress progress)
 {
 	if (!dos || dos->library.version < DOS_INFO_LIBRARY_VERSION) return DOS_ENOTSUP;
 	uint8_t header[PACKAGE_HEADER_SIZE];
@@ -255,13 +260,19 @@ int SasosPackageInstall(DOSLibrary_t *dos, SasosPackageRead read, void *source,
 		if ((unsigned char)identity[i] < 32 || (unsigned char)identity[i] > 126) return DOS_EINVAL;
 	identity[identity_length] = 0;
 
-	char receipt_path[sizeof(RECEIPT_PREFIX) + 63];
+	char receipt_path[RECEIPT_PATH_BUFFER];
 	const char *space = strchr(identity, ' ');
-	if (!space || !space[1] || !ReceiptPath(identity, space - identity, receipt_path))
+	if (!space || !space[1] || !ReceiptPath(identity, space - identity, receipt_path, LEGACY_RECEIPT_PREFIX))
 		return DOS_EINVAL;
+	SpiceFSMetadata_t metadata;
+	uint64_t receipt_size;
+	bool receipt_directory;
+	int result = dos->Inspect(receipt_path, &metadata, &receipt_size, &receipt_directory);
+	if (result != DOS_ENOENT) return result ? result : DOS_EEXIST;
+	ReceiptPath(identity, space - identity, receipt_path, RECEIPT_PREFIX);
 	PackageEntry *entries = AllocVec(sizeof(*entries) * count, MEMF_CLEAR);
 	if (!entries) return DOS_ENOSPC;
-	int result = ReadEntries(dos, read, source, size, sizeof(header) + identity_length, entries, count);
+	result = ReadEntries(dos, read, source, size, sizeof(header) + identity_length, entries, count);
 	if (!result)
 		result = InstallEntries(dos, read, source, identity, receipt_path, entries, count, progress);
 	FreeVec(entries);
@@ -280,7 +291,7 @@ static int64_t ReadFileAt(void *context, uint64_t offset, void *target, size_t l
 	return source->dos->ReadFile(source->file, target, length);
 }
 
-int SasosPackageInstallFile(DOSLibrary_t *dos, const char *path, SasosPackageProgress progress)
+int SpiceOSPackageInstallFile(DOSLibrary_t *dos, const char *path, SpiceOSPackageProgress progress)
 {
 	if (!dos || dos->library.version < DOS_INFO_LIBRARY_VERSION) return DOS_ENOTSUP;
 	int result;
@@ -288,7 +299,7 @@ int SasosPackageInstallFile(DOSLibrary_t *dos, const char *path, SasosPackagePro
 	if (!source.file) return result;
 	uint64_t size;
 	result = dos->FileSize(source.file, &size);
-	if (result == DOS_OK) result = SasosPackageInstall(dos, ReadFileAt, &source, size, progress);
+	if (result == DOS_OK) result = SpiceOSPackageInstall(dos, ReadFileAt, &source, size, progress);
 	dos->CloseFile(source.file);
 	return result;
 }
@@ -296,7 +307,7 @@ int SasosPackageInstallFile(DOSLibrary_t *dos, const char *path, SasosPackagePro
 
 static int VerifyReceiptEntry(DOSLibrary_t *dos, ReceiptEntry *entry)
 {
-	SasosFSMetadata_t metadata;
+	SpiceFSMetadata_t metadata;
 	uint64_t size;
 	bool directory;
 	int result = dos->Inspect(entry->path, &metadata, &size, &directory);
@@ -322,7 +333,7 @@ static int RemoveReceiptEntry(DOSLibrary_t *dos, ReceiptEntry *entry)
 	if (!entry->directory) return dos->DeleteFile(entry->path);
 	DOSDirectory_t *directory = dos->OpenDir(entry->path);
 	if (!directory) return DOS_ENOENT;
-	SasosFSFileInfo_t child;
+	SpiceFSFileInfo_t child;
 	int result = dos->ReadDir(directory, &child);
 	dos->CloseDir(directory);
 	if (result > 0) return DOS_OK;
@@ -330,13 +341,18 @@ static int RemoveReceiptEntry(DOSLibrary_t *dos, ReceiptEntry *entry)
 	return dos->DeleteDir(entry->path);
 }
 
-int SasosPackageUninstall(DOSLibrary_t *dos, const char *id, SasosPackageProgress progress)
+int SpiceOSPackageUninstall(DOSLibrary_t *dos, const char *id, SpiceOSPackageProgress progress)
 {
 	if (!dos || dos->library.version < DOS_INFO_LIBRARY_VERSION) return DOS_ENOTSUP;
-	char path[sizeof(RECEIPT_PREFIX) + 63];
-	if (!ReceiptPath(id, strlen(id), path)) return DOS_EINVAL;
+	char path[RECEIPT_PATH_BUFFER];
+	if (!ReceiptPath(id, strlen(id), path, RECEIPT_PREFIX)) return DOS_EINVAL;
 	int result;
 	DOSFile_t *receipt = dos->OpenFileFlags(path, DOS_OPEN_READ, &result);
+	if (!receipt && result == DOS_ENOENT)
+	{
+		ReceiptPath(id, strlen(id), path, LEGACY_RECEIPT_PREFIX);
+		receipt = dos->OpenFileFlags(path, DOS_OPEN_READ, &result);
+	}
 	if (!receipt) return result;
 	char header[sizeof(RECEIPT_HEADER)];
 	uint64_t size;

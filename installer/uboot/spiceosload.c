@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0+
-/* U-Boot command for loading the kernel from a SASOSFS v3 QEMU hard disk. */
+/* U-Boot command for loading the kernel from a SpiceFS v3 QEMU hard disk. */
 #include <blk.h>
 #include <command.h>
 #include <elf.h>
@@ -94,7 +94,7 @@ static int load_kernel(struct blk_desc *disk, void *target)
 
 		if (blocks <= disk->lba - start && blk_dread(disk, start, blocks, target) == blocks) 
 		{
-			printf("SASOSFS: loaded %s (%llu bytes)\n", kernel, (unsigned long long)length);
+			printf("SpiceFS: loaded %s (%llu bytes)\n", kernel, (unsigned long long)length);
 			result = CMD_RET_SUCCESS;
 		}
 		break;
@@ -107,7 +107,7 @@ done:
 	return result;
 }
 
-static int do_sasosload(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
+static int do_spiceosload(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
 {
 	struct blk_desc *disk;
 
@@ -116,16 +116,16 @@ static int do_sasosload(struct cmd_tbl *cmdtp, int flag, int argc, char *const a
 	if (blk_get_device_by_str("virtio", "0", &disk) < 0 ||
 		load_kernel(disk, (void *)hextoul(argv[1], NULL)) != CMD_RET_SUCCESS) 
 	{
-		puts("SASOSFS: no bootable kernel on VirtIO disk 0\n");
+		puts("SpiceFS: no bootable kernel on VirtIO disk 0\n");
 		return CMD_RET_FAILURE;
 	}
 	return CMD_RET_SUCCESS;
 }
 
-U_BOOT_CMD(sasosload, 2, 0, do_sasosload,
-	   "load Boot/kernel.elf from SASOSFS on VirtIO disk 0", "address");
+U_BOOT_CMD(spiceosload, 2, 0, do_spiceosload,
+	   "load Boot/kernel.elf from SpiceFS on VirtIO disk 0", "address");
 
-static int do_sasosgo(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
+static int do_spiceosgo(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
 {
 	unsigned long address, entry;
 
@@ -139,7 +139,7 @@ static int do_sasosgo(struct cmd_tbl *cmdtp, int flag, int argc, char *const arg
 
 	entry = load_elf_image_phdr(address);
 	cleanup_before_linux();
-	/* SASOS currently assigns tasks across both harts at startup. */
+	/* SPICEOS currently assigns tasks across both harts at startup. */
 
 	if (smp_call_function(entry, 0, 0, 1))
 		return CMD_RET_FAILURE;
@@ -148,4 +148,4 @@ static int do_sasosgo(struct cmd_tbl *cmdtp, int flag, int argc, char *const arg
 	return CMD_RET_FAILURE;
 }
 
-U_BOOT_CMD(sasosgo, 2, 0, do_sasosgo, "load a SASOS ELF and enter it on all QEMU harts", "address");
+U_BOOT_CMD(spiceosgo, 2, 0, do_spiceosgo, "load a SPICEOS ELF and enter it on all QEMU harts", "address");
