@@ -1,0 +1,52 @@
+--- a/Source/JavaScriptCore/llint/LLIntOffsetsExtractor.cpp
++++ b/Source/JavaScriptCore/llint/LLIntOffsetsExtractor.cpp
+@@ -73,8 +94,24 @@
+ };
+ 
+ #undef VALUE_KIND
+ #undef LAYOUT
++// asm.rb scans the raw bytes of the linked binary for the offlineasm magic
++// numbers rather than executing the program. Replay the generated table with
++// the entry magic around every value; the purecap experiments keep the table
++// alive in .rodata with the 32-byte purecap layouts it measured.
++// The offset entries use the same aliases as the extractor class below; it is
++// declared first so the replay can call into the shared private computation.
++class LLIntOffsetsExtractor;
++__attribute__((used)) static const int64_t* const sasosOffsetTableRef = []() {
++    static const int64_t sasosOffsetTable[] = {
++        0x2e43fd66, 0x4379bfba, // OFFSET_HEADER_MAGIC
++        0x5c577ac7, 0x0ff5e755, // OFFSET_MAGIC (header entry)
++        0, // configuration index
++#if __has_include("PurecapOffsetTableEntries.h")
++#include "PurecapOffsetTableEntries.h"
++#endif
++    };
++    return sasosOffsetTable;
++}();
+ 
+ } // namespace JSC
+ #endif
+ #else
+@@ -119,4 +142,20 @@
+     return offsetExtractorTable;
+ }
+ 
++// asm.rb scans the raw bytes of the linked binary for the offlineasm magic
++// numbers rather than executing the program. Replay the generated table with
++// the entry magic around every value; the purecap experiments keep the table
++// alive in .rodata with the 32-byte purecap layouts it measured.
++// The offset entries use the same aliases as the extractor class below; it is
++// declared first so the replay can call into the shared private computation.
++class LLIntOffsetsExtractor;
++__attribute__((used)) static const int64_t* const sasosOffsetTableRef = []() {
++    static const int64_t sasosOffsetTable[] = {
++        0x2e43fd66, 0x4379bfba, // OFFSET_HEADER_MAGIC
++        0x5c577ac7, 0x0ff5e755, // OFFSET_MAGIC (header entry)
++        0, // configuration index
++#if __has_include("PurecapOffsetTableEntries.h")
++#include "PurecapOffsetTableEntries.h"
++#endif
++    };
++    return sasosOffsetTable;
++}();
+ } // namespace JSC
