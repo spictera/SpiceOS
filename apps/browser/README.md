@@ -1,4 +1,4 @@
-# Apricote Web: DOM and CSS preview
+# SpiceWeb: DOM and CSS preview
 
 Open **Web** on the desktop or **Web Browser** in the Workbench menu.
 
