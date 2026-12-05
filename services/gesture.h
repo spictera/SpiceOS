@@ -1,5 +1,5 @@
-#ifndef SASOS_GESTURE_H
-#define SASOS_GESTURE_H
+#ifndef SPICEOS_GESTURE_H
+#define SPICEOS_GESTURE_H
 
 #include <devices/platform.camera/camera.h>
 #include <exec/io.h>

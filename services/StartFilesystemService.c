@@ -12,24 +12,24 @@ static void ClearModuleBytes(volatile uint8_t *__capability bytes,
 	}
 }
 
-static int RelocateFilesystemModule(const SasosFSModuleHeader_t *header,
+static int RelocateFilesystemModule(const SpiceFSModuleHeader_t *header,
 	uint64_t payload_size, uint64_t reserved_size)
 {
-	if (header->magic != SASOS_FS_MODULE_MAGIC ||
-		header->version != SASOS_FS_MODULE_VERSION ||
-		header->image_size < sizeof(SasosFSModuleHeader_t) ||
+	if (header->magic != SPICE_FS_MODULE_MAGIC ||
+		header->version != SPICE_FS_MODULE_VERSION ||
+		header->image_size < sizeof(SpiceFSModuleHeader_t) ||
 		header->image_size > payload_size ||
 		header->entry_offset >= header->image_size ||
 		header->bss_offset > reserved_size ||
 		header->bss_size > reserved_size - header->bss_offset ||
 		header->cap_reloc_offset > payload_size ||
 		header->cap_reloc_size > payload_size - header->cap_reloc_offset ||
-		header->cap_reloc_size % sizeof(SasosFSModuleCapReloc_t)) {
+		header->cap_reloc_size % sizeof(SpiceFSModuleCapReloc_t)) {
 		return 0;
 	}
 
 	void *__capability data_root = __builtin_cheri_global_data_get();
-	uint64_t module_address = SASOS_FS_MODULE_ADDRESS;
+	uint64_t module_address = SPICE_FS_MODULE_ADDRESS;
 	void *__capability bss = __builtin_cheri_address_set(data_root,
 		module_address + header->bss_offset);
 	bss = __builtin_cheri_bounds_set(bss, header->bss_size);
@@ -42,10 +42,10 @@ static int RelocateFilesystemModule(const SasosFSModuleHeader_t *header,
 	void *__capability relocations = __builtin_cheri_address_set(data_root,
 		module_address + header->cap_reloc_offset);
 	uint64_t relocation_count = header->cap_reloc_size /
-		sizeof(SasosFSModuleCapReloc_t);
+		sizeof(SpiceFSModuleCapReloc_t);
 	for (uint64_t i = 0; i < relocation_count; i++) {
-		const SasosFSModuleCapReloc_t *relocation =
-			&((const SasosFSModuleCapReloc_t *__capability)relocations)[i];
+		const SpiceFSModuleCapReloc_t *relocation =
+			&((const SpiceFSModuleCapReloc_t *__capability)relocations)[i];
 		if (relocation->capability_location < module_address ||
 			relocation->capability_location - module_address > reserved_size -
 				sizeof(void *)) {
@@ -74,8 +74,8 @@ static int RelocateFilesystemModule(const SasosFSModuleHeader_t *header,
 int StartFilesystemService(Service_t *service, uint8_t *stack,
 	int stack_size, int8_t priority)
 {
-	uint64_t module_address = SASOS_FS_MODULE_ADDRESS;
-	uint64_t reserved_size = SASOS_FS_MODULE_RESERVED_SIZE;
+	uint64_t module_address = SPICE_FS_MODULE_ADDRESS;
+	uint64_t reserved_size = SPICE_FS_MODULE_RESERVED_SIZE;
 	void *__capability data_root = __builtin_cheri_global_data_get();
 	void *__capability image = __builtin_cheri_address_set(data_root,
 		module_address);
@@ -84,8 +84,8 @@ int StartFilesystemService(Service_t *service, uint8_t *stack,
 		uart_puts("FS module: invalid embedded image bounds\r\n");
 		return SERVICE_ESTART;
 	}
-	const SasosFSModuleHeader_t *header =
-		(const SasosFSModuleHeader_t *__capability)image;
+	const SpiceFSModuleHeader_t *header =
+		(const SpiceFSModuleHeader_t *__capability)image;
 	if (!RelocateFilesystemModule(header, header->image_size, reserved_size)) {
 		uart_puts("FS module: header or capability relocation failed\r\n");
 		return SERVICE_ESTART;

@@ -1,5 +1,5 @@
-#ifndef SASOS_SERVICES_SERVICE_H
-#define SASOS_SERVICES_SERVICE_H
+#ifndef SPICEOS_SERVICES_SERVICE_H
+#define SPICEOS_SERVICES_SERVICE_H
 
 #include <exec/lists.h>
 #include <exec/ports.h>
