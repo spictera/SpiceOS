@@ -23,11 +23,13 @@
 #define SPICE_FS_EEXIST -6
 #define SPICE_FS_E2BIG -7
 #define SPICE_FS_EACCES -8
+#define SPICE_FS_ECONSENT -9
 
 #define SPICE_FS_PERM_READ   0x01
 #define SPICE_FS_PERM_CREATE 0x02
 #define SPICE_FS_PERM_UPDATE 0x04
 #define SPICE_FS_PERM_DELETE 0x08
+#define SPICE_FS_PERM_EXECUTE 0x10
 #define SPICE_FS_PERM_ALL (SPICE_FS_PERM_READ | SPICE_FS_PERM_CREATE | \
 	SPICE_FS_PERM_UPDATE | SPICE_FS_PERM_DELETE)
 
@@ -49,7 +51,10 @@ typedef enum SpiceFSOperation {
 	SPICE_FS_LIST_PAGE           = 15,
 	SPICE_FS_MOVE_BATCH          = 16,
 	SPICE_FS_SPACE               = 17, /* Replies with the live entry count in cursor. */
-	SPICE_FS_CHANGE_ACCESS       = 18
+	SPICE_FS_CHANGE_ACCESS       = 18,
+	SPICE_FS_CONSENT_NEXT        = 19,
+	SPICE_FS_CONSENT_DECIDE      = 20,
+	SPICE_FS_CHECK_EXECUTE       = 21
 } SpiceFSOperation_t;
 
 typedef enum {
@@ -78,7 +83,8 @@ typedef struct SpiceFSApplicationPermission {
 	uint64_t app_id;
 	uint8_t permissions;
 	uint8_t inherit_to_children;
-	uint8_t reserved[6];
+	uint8_t execute; /* Stored separately to preserve the legacy rwcd mask. */
+	uint8_t reserved[5];
 } SpiceFSApplicationPermission_t;
 
 typedef struct SpiceFSMetadata {

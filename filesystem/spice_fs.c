@@ -1,4 +1,7 @@
 #include "spice_fs.h"
+#include "services/notification.h"
+#include "workbench/identity.h"
+#include <stdbool.h>
 #include "devices/virtio.block/block.h"
 #include <proto/exec.h>
 #include <exec/execbase.h>
@@ -786,6 +789,8 @@ static int ParentExists(const char *path)
 			(SPICE_FS_FLAG_USED | SPICE_FS_FLAG_DIRECTORY);
 }
 
+#include "consent.inc"
+
 static int CheckPermission(const SpiceFSOnDiskEntry_t *entry, uint64_t user_id, uint64_t group_id, uint64_t application_id, uint8_t permission)
 {
 	SpiceFSMetadata_t metadata;
@@ -794,7 +799,8 @@ static int CheckPermission(const SpiceFSOnDiskEntry_t *entry, uint64_t user_id, 
 	{
 		return result;
 	}
-	if (user_id == metadata.owner_id) 
+	bool managed = (application_id & NOTIFICATION_MANAGED_BIT) != 0;
+	if (!managed && user_id == metadata.owner_id)
 	{
 		return SPICE_FS_OK;
 	}
@@ -803,11 +809,21 @@ static int CheckPermission(const SpiceFSOnDiskEntry_t *entry, uint64_t user_id, 
 		for (uint8_t i = 0; i < metadata.denied_application_count; i++) 
 		{
 			SpiceFSApplicationPermission_t *deny = &metadata.deny_applications[i];
-			if (deny->app_id == application_id && (deny->permissions & permission)) 
+			if (deny->app_id == application_id && ApplicationPermission(deny, permission))
 			{
 				return SPICE_FS_EACCES;
 			}
 		}
+	}
+	if (managed)
+	{
+		for (uint8_t i = 0; i < metadata.allowed_application_count; i++)
+		{
+			SpiceFSApplicationPermission_t *allow = &metadata.allowed_applications[i];
+			if (allow->app_id == application_id && ApplicationPermission(allow, permission))
+				return SPICE_FS_OK;
+		}
+		return QueueConsent(entry, &metadata, permission);
 	}
 	for (uint8_t i = 0; i < metadata.allowed_user_count; i++) 
 	{
@@ -1471,9 +1487,12 @@ static int ListFiles(SpiceFSRequest_t *request)
 		{
 			continue;
 		}
+		const SpiceFSRequest_t *saved = consent_request;
+		consent_request = NULL; /* Filter children without opening a prompt for each result. */
 		int permission = CheckPermission(entry, request->caller_user_id,
 			request->caller_group_id, request->caller_application_id,
 			SPICE_FS_PERM_READ);
+		consent_request = saved;
 		if (permission == SPICE_FS_EACCES)
 		{
 			continue;
@@ -1852,6 +1871,20 @@ static int HandleRequest(SpiceFSRequest_t *request)
 	request->actual = 0;
 	switch (request->operation) 
 	{
+		case SPICE_FS_CONSENT_NEXT:
+		case SPICE_FS_CONSENT_DECIDE:
+			return HandleConsent(request);
+		case SPICE_FS_CHECK_EXECUTE:
+		{
+			if (!(request->caller_application_id & NOTIFICATION_MANAGED_BIT)) return SPICE_FS_OK;
+			if (!ValidName(request->name)) return SPICE_FS_EINVAL;
+			int index = FindEntry(request->name);
+			if (index < 0) return SPICE_FS_ENOENT;
+			if (directory->entries[index].flags & SPICE_FS_FLAG_DIRECTORY) return SPICE_FS_EINVAL;
+			return CheckPermission(&directory->entries[index], request->caller_user_id,
+			                       request->caller_group_id, request->caller_application_id,
+			                       SPICE_FS_PERM_EXECUTE);
+		}
 		case SPICE_FS_SPACE:
 			FilesystemSpace(request);
 			return SPICE_FS_OK;
@@ -1940,7 +1973,8 @@ static int HandleRequest(SpiceFSRequest_t *request)
 			{
 				return result;
 			}
-			if (request->caller_user_id != metadata.owner_id) 
+			if (request->caller_user_id != metadata.owner_id ||
+			    (request->caller_application_id & NOTIFICATION_MANAGED_BIT))
 			{
 				return SPICE_FS_EACCES;
 			}
@@ -2118,7 +2152,9 @@ void SpiceOSFilesystemService(void)
 		} 
 		else 
 		{
+			consent_request = request;
 			request->result = mount_result == SPICE_FS_OK ? HandleRequest(request) : mount_result;
+			consent_request = NULL;
 		}
 		ReplyMsg(message);
 	}
