@@ -21,7 +21,7 @@ def main():
             temporary = Path(image.name)
             megabytes = (args.kernel.stat().st_size + (1 << 20) - 1) // (1 << 20)
             image.truncate(max(64, megabytes + 32) << 20)
-        subprocess.run(["mkfs.fat", "-n", "SPICEOS_SETUP", temporary], check=True)
+        subprocess.run(["mkfs.fat", "-n", "SPICE_SETUP", temporary], check=True)
         subprocess.run([args.mcopy, "-i", temporary, args.kernel, "::INSTALL.ELF"], check=True)
         temporary.replace(args.output)
     finally:
