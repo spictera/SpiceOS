@@ -63,6 +63,9 @@ This includes also the filesystem SpiceFS, as well as the MEMORY inside the syst
 A program that is trying to access outside the capability memory protected area will fire a trap exception.
 A program that is trying to access a file will fire a `NOTIFICATION` to the user for a grant/revoke consenting decision.
 
+## DESIRÉE
+The graphical interface is based on LVGL; a liteweight graphical interface that is responsive and fast.
+
 ## LIBRARIES
 SpiceOS uses Amiga libraries with a name server in the kernel.
 - exec.library : handles core OS functionalities, such as AddTask, AllocMem, PutMsg, OpenLibrary etc
