@@ -1299,8 +1299,8 @@ extern "C" int NewlibJscFrameSelfTest()
     static_assert(SPICEOS_EXP_VALUE_PAYLOAD_OFFSET % alignof(JSCell*) == 0);
     static_assert(SPICEOS_EXP_REGISTER_BYTES==sizeof(Register));
     static_assert(SPICEOS_EXP_FRAME_HEADER_BYTES==sizeof(PurecapCallFrameHeader));
-    static_assert(SPICEOS_EXP_FRAME_CALLEE_OFFSET==offsetof(PurecapCallFrameHeader,callee));
-    static_assert(SPICEOS_EXP_FRAME_COUNT_OFFSET==offsetof(PurecapCallFrameHeader,argumentCountIncludingThis));
+    static_assert(SPICEOS_EXP_CALLEE_OFFSET==offsetof(PurecapCallFrameHeader,callee));
+    static_assert(SPICEOS_EXP_ARGUMENT_COUNT_OFFSET==offsetof(PurecapCallFrameHeader,argumentCountIncludingThis));
     auto raw=static_cast<unsigned char*>(std::malloc(256));CHECK(raw);
     auto p=reinterpret_cast<JSCell*>(__builtin_cheri_bounds_set_exact(raw+32,16));
     auto ro=__builtin_cheri_perms_and(p,~(__CHERI_CAP_PERMISSION_PERMIT_STORE__|__CHERI_CAP_PERMISSION_PERMIT_STORE_CAPABILITY__));
