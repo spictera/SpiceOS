@@ -1,0 +1,327 @@
+/* Task/image-owned DOS descriptors; upstream stdio calls the reentrant hooks. */
+#include "exec_io.h"
+#include <reent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#include <limits.h>
+#include <string.h>
+#include <exec/execbase.h>
+#include <proto/exec.h>
+#include "libraries/dos_library.h"
+
+#define FD_COUNT 11
+
+struct Descriptors { 
+	DOSLibrary_t *dos; 
+	DOSFile_t *files[FD_COUNT]; 
+	uint32_t flags[FD_COUNT]; 
+	unsigned closed; 
+};
+
+static int Fail(struct _reent *r,int error)
+{
+	r->_errno = error;
+	return -1;
+}
+
+static int BufferValid(const void *p,size_t n,unsigned permission)
+{
+	if(!n) return 1;
+	if(!p||!__builtin_cheri_tag_get(p)|| !(__builtin_cheri_perms_get(p)&permission)) return 0;
+
+	size_t offset = __builtin_cheri_offset_get(p),length=__builtin_cheri_length_get(p);
+	return offset <= length && n <= length-offset;
+}
+
+static int PathValid(struct _reent *r,const char *path)
+{
+	if(!BufferValid(path,1,__CHERI_CAP_PERMISSION_PERMIT_LOAD__)) return Fail(r,EFAULT);
+
+	size_t available = __builtin_cheri_length_get(path)-__builtin_cheri_offset_get(path);
+	for(size_t i = 0;i < available && i <= 255;i++)
+		if(!path[i]) return i ? 0 : Fail(r,ENOENT);
+
+	return Fail(r,available > 255 ? ENAMETOOLONG : EFAULT);
+}
+
+static int Error(int error)
+{
+	switch(error)
+	{
+		case DOS_ENOENT:return ENOENT;
+		case DOS_EEXIST:return EEXIST;
+		case DOS_ENOSPC:return ENOSPC;
+		case DOS_E2BIG:return EFBIG;
+		case DOS_EACCES:return EACCES;
+		case DOS_ENOTDIR:return ENOTDIR;
+		case DOS_EISDIR:return EISDIR;
+		case DOS_ENOTSUP:return ENOTSUP;
+		case DOS_EINVAL:return EINVAL;
+		default:return EIO;
+	}
+}
+
+static struct Descriptors *Table(struct _reent *r)
+{
+	void **slot = SasosNewlibResourceSlot();
+
+	if(!*slot)
+	{
+		*slot = AllocVec(sizeof(struct Descriptors),MEMF_CLEAR);
+		if(!*slot) Fail(r,ENOMEM);
+	}
+	return *slot;
+}
+
+static int Valid(struct _reent *r,struct Descriptors *t,int fd)
+{
+	if(!t) return 0;
+	if(fd < 0||fd >= FD_COUNT||(fd < 3 ? (t->closed&(1u<<fd)) != 0 : !t->files[fd]))
+	{
+		Fail(r,EBADF);return 0;
+	}
+	return 1;
+}
+
+void SasosNewlibIOCleanup(void *value)
+{
+	struct Descriptors *t = value;
+
+	if(!t) return;
+
+	for(int i = 3;i < FD_COUNT;i++)
+		if(t->files[i]) t->dos->CloseFile(t->files[i]);
+
+	if(t->dos) CloseLibrary(&t->dos->library);
+	FreeVec(t);
+}
+
+int _open_r(struct _reent *r,const char *path,int flags,int mode)
+{
+	(void)mode;
+
+	if(PathValid(r,path)) return -1;
+
+	int supported = O_ACCMODE|O_CREAT|O_TRUNC|O_APPEND|O_EXCL;
+
+	if(flags&~supported) return Fail(r,ENOTSUP);
+
+	unsigned access = flags&O_ACCMODE;
+	uint32_t native = access == O_RDONLY ? DOS_OPEN_READ : access == O_WRONLY ? DOS_OPEN_WRITE:
+		access == O_RDWR ? DOS_OPEN_READ|DOS_OPEN_WRITE : 0;
+
+	if(!native) return Fail(r,EINVAL);
+	if(flags&O_CREAT) native|=DOS_OPEN_CREATE;
+	if(flags&O_TRUNC) native|=DOS_OPEN_TRUNC;
+	if(flags&O_APPEND) native|=DOS_OPEN_APPEND;
+	if(flags&O_EXCL)native|=DOS_OPEN_EXCL;
+
+	struct Descriptors *t = Table(r);
+
+	if(!t) return -1;
+
+	int fd;
+	for(fd = 3;fd < FD_COUNT;fd++)
+		if(!t->files[fd]) break;
+
+	if(fd == FD_COUNT) return Fail(r,EMFILE);
+	if(!t->dos) t->dos = OpenLibrary(DOS_LIBRARY_NAME,DOS_FLAGS_LIBRARY_VERSION);
+	if(!t->dos) return Fail(r,ENOSYS);
+
+	int error;
+	t->files[fd] = t->dos->OpenFileFlags(path,native,&error);
+	if(!t->files[fd]) return Fail(r,Error(error));
+
+	t->flags[fd] = native;
+
+	return fd;
+}
+
+int _close_r(struct _reent *r,int fd)
+{
+	struct Descriptors *t = Table(r);
+
+	if(!Valid(r,t,fd)) return -1;
+	if(fd<3)
+	{
+		t->closed|=1u<<fd;
+		return 0;
+	}
+
+	int result = t->dos->CloseFile(t->files[fd]);
+
+	if(result) return Fail(r,Error(result));
+
+	t->files[fd] = NULL;
+	return 0;
+}
+
+_ssize_t _read_r(struct _reent *r,int fd,void *buffer,size_t count)
+{
+	struct Descriptors *t = Table(r);
+
+	if(!Valid(r,t,fd)) return -1;
+	if(count > INT64_MAX) return Fail(r,EINVAL);
+	if(!BufferValid(buffer,count,__CHERI_CAP_PERMISSION_PERMIT_STORE__)) return Fail(r,EFAULT);
+	if(fd < 3)return Fail(r,fd == 0 ? ENOTSUP : EBADF);
+	if(!(t->flags[fd]&DOS_OPEN_READ)) return Fail(r,EBADF);
+
+	int64_t n = t->dos->ReadFile(t->files[fd],buffer,count);
+
+	return n < 0 ? Fail(r,Error((int)n)) : n;
+}
+
+_ssize_t _write_r(struct _reent *r,int fd,const void *buffer,size_t count)
+{
+	struct Descriptors *t = Table(r);
+
+	if(!Valid(r,t,fd)) return -1;
+	if(count > INT64_MAX) return Fail(r,EINVAL);
+	if(!BufferValid(buffer,count,__CHERI_CAP_PERMISSION_PERMIT_LOAD__)) return Fail(r,EFAULT);
+	if(fd == 0) return Fail(r,EBADF);
+	if(fd < 3)
+	{
+		IORequest_t request = {0};
+		if(OpenDevice("serial.device",0,&request,0)) return Fail(r,EIO);
+
+		request.command = IO_CMD_WRITE;
+		request.data    = (void *)buffer;
+		request.length  = count;
+
+		int result = DoIO(&request);
+		CloseDevice(&request);
+		return result ? Fail(r,EIO) : (_ssize_t)request.actual;
+	}
+
+	if(!(t->flags[fd]&DOS_OPEN_WRITE)) return Fail(r,EBADF);
+
+	int64_t n = t->dos->WriteFile(t->files[fd],buffer,count);
+
+	return n < 0 ? Fail(r,Error((int)n)) : n;
+}
+
+_off_t _lseek_r(struct _reent *r,int fd,_off_t offset,int origin)
+{
+	struct Descriptors *t = Table(r);
+
+	if(!Valid(r,t,fd)) return -1;
+	if(fd < 3)return Fail(r,ESPIPE);
+
+	int64_t n = t->dos->SeekFile(t->files[fd],offset,origin);
+
+	return n < 0 ? Fail(r,Error((int)n)) : n;
+}
+
+int _fstat_r(struct _reent *r,int fd,struct stat *out)
+{
+	struct Descriptors *t = Table(r);
+
+	if(!Valid(r,t,fd)) return -1;
+	if(!BufferValid(out,sizeof(*out),__CHERI_CAP_PERMISSION_PERMIT_STORE__)) return Fail(r,EFAULT);
+
+	uint64_t size = 0;
+
+	if(fd >= 3)
+	{
+		int result = t->dos->FileSize(t->files[fd],&size);
+
+		if(result) return Fail(r,Error(result));
+	}
+
+	memset(out,0,sizeof(*out));
+	out->st_mode  	= fd < 3 ? S_IFCHR : S_IFREG;
+	out->st_nlink 	= 1;
+	out->st_size  	= size;
+	out->st_blksize = 512;
+
+	return 0;
+}
+
+int _isatty_r(struct _reent *r,int fd)
+{
+	struct Descriptors *t = Table(r);
+
+	if(!Valid(r,t,fd)) return 0;
+	if(fd < 3) return 1;
+
+	Fail(r,ENOTTY);
+	return 0;
+}
+
+int _unlink_r(struct _reent *r,const char *path)
+{
+	if(PathValid(r,path)) return -1;
+
+	DOSLibrary_t *dos = OpenLibrary(DOS_LIBRARY_NAME,DOS_LIBRARY_VERSION);
+
+	if(!dos) return Fail(r,ENOSYS);
+
+	int result = dos->DeleteFile(path);
+	CloseLibrary(&dos->library);
+
+	return result ? Fail(r,Error(result)) : 0;
+}
+
+/* Ordinary descriptor APIs dispatch directly, avoiding upstream global errno. */
+int open(const char *path,int flags,...)
+{
+	return _open_r(__getreent(),path,flags,0);
+}
+
+int close(int fd)
+{
+	return _close_r(__getreent(),fd);
+}
+
+ssize_t read(int fd,void *p,size_t n)
+{
+	return _read_r(__getreent(),fd,p,n);
+}
+
+ssize_t write(int fd,const void *p,size_t n)
+{
+	return _write_r(__getreent(),fd,p,n);
+}
+
+off_t lseek(int fd,off_t n,int origin)
+{
+	return _lseek_r(__getreent(),fd,n,origin);
+}
+
+int fstat(int fd,struct stat *s)
+{
+	return _fstat_r(__getreent(),fd,s);
+}
+
+int isatty(int fd)
+{
+	return _isatty_r(__getreent(),fd);
+}
+
+int unlink(const char *path)
+{
+	return _unlink_r(__getreent(),path);
+}
+
+int _fcntl_r(struct _reent *r,int fd,int command,int argument)
+{
+	(void)argument;
+	struct Descriptors *t = Table(r);
+
+	if(!Valid(r,t,fd)) return -1;
+	if(command != F_GETFL) return Fail(r,ENOTSUP);
+	if(fd < 3) return fd ? O_WRONLY : O_RDONLY;
+
+	uint32_t flags = t->flags[fd];
+	int access = (flags&(DOS_OPEN_READ|DOS_OPEN_WRITE)) == (DOS_OPEN_READ|DOS_OPEN_WRITE) ? O_RDWR :
+		(flags&DOS_OPEN_WRITE) ? O_WRONLY : O_RDONLY;
+
+	return access|((flags&DOS_OPEN_APPEND) ? O_APPEND : 0);
+}
+
+int fcntl(int fd,int command,...)
+{
+	return _fcntl_r(__getreent(),fd,command,0);
+}

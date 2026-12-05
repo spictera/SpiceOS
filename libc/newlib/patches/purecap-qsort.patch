@@ -1,0 +1,67 @@
+--- a/newlib/libc/search/qsort.c
++++ b/newlib/libc/search/qsort.c
+@@ -65,6 +65,7 @@
+ #include <_ansi.h>
+ #include <sys/cdefs.h>
+ #include <stdlib.h>
++#include <stdint.h>
+ 
+ #ifndef __GNUC__
+ #define inline
+@@ -78,7 +79,7 @@
+ typedef int		 cmp_t(const void *, const void *);
+ #endif
+ static inline char	*med3 (char *, char *, char *, cmp_t *, void *);
+-static inline void	 swapfunc (char *, char *, int, int);
++static inline void	 swapfunc (char *, char *, size_t, int);
+ 
+ #define min(a, b)	(a) < (b) ? a : b
+ 
+@@ -96,19 +97,46 @@
+         } while (--i > 0);				\
+ }
+ 
++#ifdef __CHERI_PURE_CAPABILITY__
++/* Always use the capability-aware object swap, including one-word objects. */
++#define SWAPINIT(a, es) swaptype = 2
++#else
+ #define SWAPINIT(a, es) swaptype = ((char *)a - (char *)0) % sizeof(long) || \
+ 	es % sizeof(long) ? 2 : es == sizeof(long)? 0 : 1;
++#endif
+ 
+ static inline void
+ swapfunc (char *a,
+ 	char *b,
+-	int n,
++	size_t n,
+ 	int swaptype)
+ {
++#ifdef __CHERI_PURE_CAPABILITY__
++	/* Object representations can contain data, function and integer
++	 * capabilities. Ordinary word/byte stores destroy their tags.
++	 * may_alias permits capability-width copies of arbitrary objects.
++	 * Only complete, aligned capability slots can carry tags. */
++	typedef void *swap_pointer __attribute__((__may_alias__));
++	(void)swaptype;
++	while (n && ((uintptr_t)a % sizeof(void *))) {
++		char t = *a; *a++ = *b; *b++ = t; --n;
++	}
++	if ((uintptr_t)b % sizeof(void *) == 0) {
++		while (n >= sizeof(void *)) {
++			swap_pointer t = *(swap_pointer *)a;
++			*(swap_pointer *)a = *(swap_pointer *)b;
++			*(swap_pointer *)b = t;
++			a += sizeof(void *); b += sizeof(void *);
++			n -= sizeof(void *);
++		}
++	}
++	while (n--) { char t = *a; *a++ = *b; *b++ = t; }
++#else
+ 	if(swaptype <= 1)
+ 		swapcode(long, a, b, n)
+ 	else
+ 		swapcode(char, a, b, n)
++#endif
+ }
+ 
+ #define swap(a, b)					\

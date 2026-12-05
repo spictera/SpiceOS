@@ -1,0 +1,60 @@
+--- a/newlib/libc/include/sys/_intsup.h
++++ b/newlib/libc/include/sys/_intsup.h
+@@ -56,7 +56,10 @@
+ #define __int20__ +2
+ #define int +2
+ #define long +4
+-#if (__INTPTR_TYPE__ == 8 || __INTPTR_TYPE__ == 10)
++#if defined(__CHERI_PURE_CAPABILITY__)
++/* __intcap is a capability type, not long or long long. */
++#define _INTPTR_EQ_INTCAP
++#elif (__INTPTR_TYPE__ == 8 || __INTPTR_TYPE__ == 10)
+ #define _INTPTR_EQ_LONGLONG
+ #elif (__INTPTR_TYPE__ == 4 || __INTPTR_TYPE__ == 6)
+ #define _INTPTR_EQ_LONG
+--- a/newlib/libc/include/stdatomic.h
++++ b/newlib/libc/include/stdatomic.h
+@@ -32,6 +32,7 @@
+ 
+ #include <sys/cdefs.h>
+ #include <sys/_types.h>
++#include <stdint.h>
+ 
+ #if (__has_extension(c_atomic) || __has_extension(cxx_atomic)) && \
+     defined(__clang__)
+--- a/newlib/libc/include/inttypes.h
++++ b/newlib/libc/include/inttypes.h
+@@ -284,6 +284,9 @@
+ #define SCNxMAX		__SCNMAX(x)
+ 
+ /* ptr types */
++#if !defined(_INTPTR_EQ_INTCAP)
++/* The purecap port must not advertise PTR formats before stdio supports
++   capability varargs. Integer-width formats remain available. */
+ #if defined (_INTPTR_EQ_LONGLONG)
+ # define __PRIPTR(x) __STRINGIFY(ll##x)
+ # define __SCNPTR(x) __STRINGIFY(ll##x)
+@@ -307,6 +310,7 @@
+ #define SCNoPTR		__SCNPTR(o)
+ #define SCNuPTR		__SCNPTR(u)
+ #define SCNxPTR		__SCNPTR(x)
++#endif /* !_INTPTR_EQ_INTCAP */
+ 
+ 
+ typedef struct {
+--- a/newlib/libc/include/machine/setjmp.h
++++ b/newlib/libc/include/machine/setjmp.h
+@@ -426,7 +426,12 @@
+ #define _JBLEN 12
+ #endif
+ 
+-#ifdef __riscv
++#if defined(__riscv) && defined(__CHERI_PURE_CAPABILITY__)
++/* ra, sp, s0-s11 capabilities; FP-enable/FCSR words; fs0-fs11.
++   Keep in sync with the SASOS purecap setjmp implementation (336 bytes). */
++#define _JBTYPE void *
++#define _JBLEN 21
++#elif defined(__riscv)
+ /* _JBTYPE using long long to make sure the alignment is align to 8 byte,
+    otherwise in rv32imafd, store/restore FPR may mis-align.  */
+ #define _JBTYPE long long
