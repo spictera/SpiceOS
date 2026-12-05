@@ -2,13 +2,13 @@
 
 Hardware drivers and their Exec I/O adapters live together under `devices/`.
 
-| Directory | Virtio hardware ID | Purpose |
-| --- | --- | --- |
-| `virtio.network` | 1 | Ethernet and the networking service bridge |
-| `virtio.block` | 2 | Block storage |
-| `virtio.entropy` | 4 | Random bytes |
-| `virtio.gpu` | 16 | Framebuffer presentation |
-| `virtio.input` | 18 | Keyboard and mouse events |
+| Directory        | Virtio hardware ID | Purpose                                    |
+| ---              | ---                | ---                                        |
+| `virtio.network` | 1                  | Ethernet and the networking service bridge |
+| `virtio.block`   | 2                  | Block storage                              |
+| `virtio.entropy` | 4                  | Random bytes                               |
+| `virtio.gpu`     | 16                 | Framebuffer presentation                   |
+| `virtio.input`   | 18                 | Keyboard and mouse events                  |
 
 `platform.serial` contains the QEMU UART driver, `platform.rtc` the Goldfish clock,
 and `ramfb` the optional firmware framebuffer. `legacy` holds an unbuilt earlier
