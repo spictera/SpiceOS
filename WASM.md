@@ -12,7 +12,7 @@ Integrate **WebAssembly Micro Runtime (WAMR)** compiled for purecap CHERI RISC-V
   - Enable Fast Interpreter (`WAMR_BUILD_INTERP=1`, `WAMR_BUILD_FAST_INTERP=1`), disable JIT/AOT (`WAMR_BUILD_JIT=0`, `WAMR_BUILD_AOT=0`).
   - Enable WASI (`WAMR_BUILD_LIBC_WASI=1`, `WAMR_BUILD_LIBC_BUILTIN=1`).
   - Disable hardware `mmap` guard-page checks (`WAMR_DISABLE_HW_BOUND_CHECK=1`).
-- **CHERI Spatial Safety in Platform Layer (`platform_cheri_sasos.c`):**
+- **CHERI Spatial Safety in Platform Layer (`platform_cheri_spice.c`):**
   - Implement `os_malloc`, `os_realloc`, `os_free`, `os_mmap`, `os_munmap`, `os_mprotect`, `os_time_get_boot_us`, and mutex/thread stubs on top of `newlib` and `<cheriintrin.h>`.
   - Every `os_mmap` allocation for a Wasm module's linear memory MUST be strictly bounded using `cheri_bounds_set(mem, size)` and zero-initialized so guest Wasm code cannot access Workbench memory in our SpiceOS.
   - Ensure all pointer-to-integer casts use `uintptr_t` (`__uintcap_t`) so there are zero CHERI capability tag-stripping warnings under `-mabi=l64pc128d`.
@@ -70,7 +70,7 @@ Maintain per-instance input state inside `WasmAppContext`:
 ---
 
 ## 5. Deliverables Requested from the AI
-1. `platform_cheri_sasos.h` & `platform_cheri_sasos.c` (WAMR `newlib` + purecap CHERI platform layer).
+1. `platform_cheri_spice.h` & `platform_cheri_spice.c` (WAMR `newlib` + purecap CHERI platform layer).
 2. `wb_wasm_host.h` & `wb_wasm_host.c` (WAMR initialization, `workbench` native symbols for LVGL canvas/widgets, keyboard/mouse input, PCM audio, lifecycle cleanup, and `wb_launch_wasm()`).
 3. Workbench MIME-type registration hook connecting `.wasm` / `application/wasm` to `wb_launch_wasm()`.
 4. A sample standalone `demo_app.c` compiled with WASI-SDK (`clang --target=wasm32-wasi -Wl,--allow-undefined -Wl,--export-table`) demonstrating `wb_create_canvas_window`, `wb_blit`, `wb_get_keys`, `wb_get_mouse`, and `wb_audio_write`.
