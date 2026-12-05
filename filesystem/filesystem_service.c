@@ -1,5 +1,5 @@
 #include <devices/platform.serial/uart.h>
-#include "../sasos_fs.h"
+#include "filesystem/spice_fs.h"
 
 void uart_puts(const char *text)
 {
@@ -8,5 +8,5 @@ void uart_puts(const char *text)
 
 void main(void)
 {
-	SasosFilesystemService();
+	SpiceOSFilesystemService();
 }
