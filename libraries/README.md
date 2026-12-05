@@ -5,7 +5,7 @@
 | `exec.library` | Task scheduling, memory, messaging, and library and device interfaces. Implemented in `exec/`. |
 | `device.library` | Hardware registration, enumeration, and driver lookup. |
 | `display.library` | Framebuffer presentation, input, and cursor interfaces for Workbench. |
-| `dos.library` | File, directory, and command APIs over `filesystem.service`. Version 2 adds flag-based open and file-size queries. Later versions add file replacement, batch moves, and metadata and access operations. |
+| [`dos.library`](dos_library.md) | File, directory, and command APIs over `filesystem.service`. Version 2 adds flag-based open and file-size queries. Later versions add file replacement, batch moves, and metadata and access operations. |
 | `network.library` | Application IPC client for `networking.service`. |
 | `location.library` | Location preferences and user-supplied manual coordinates. |
 | `program.library` | Trusted resident image loading and capability relocations. Loaded images remain resident while callbacks can use them. |

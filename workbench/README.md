@@ -26,6 +26,9 @@ Right-click opens the desktop menu; click the background to dismiss it. The
 mouse wheel scrolls the container under the pointer. Tab/Enter navigate controls;
 the keyboard also edits Notes.
 
+See the [SpiceShell command guide](../libraries/dos_library.md) for the
+Workbench terminal.
+
 ## Architecture
 
 - `workbench/src/lvgl_desktop.c`: retained native LVGL desktop and events.
