@@ -2,6 +2,7 @@
 #define DOS_LIBRARY_H
 
 #include "filesystem/spice_fs.h"
+#include "services/notification.h"
 #include <stdbool.h>
 
 #define DOS_LIBRARY_NAME     "dos.library"
@@ -11,6 +12,7 @@
 #define DOS_REPLACE_LIBRARY_VERSION 3
 #define DOS_MOVE_LIBRARY_VERSION 4
 #define DOS_INFO_LIBRARY_VERSION 5
+#define DOS_CONSENT_LIBRARY_VERSION 6
 
 #define DOS_OPEN_READ   0x01u
 #define DOS_OPEN_WRITE  0x02u
@@ -30,6 +32,7 @@
 #define DOS_EISDIR     -8
 #define DOS_ENOTSUP    -9
 #define DOS_EACCES    -10
+#define DOS_ECONSENT  -11
 #define DOS_MODE_READ   1
 #define DOS_MODE_WRITE  2
 #define DOS_MODE_APPEND 3
@@ -65,6 +68,9 @@ typedef struct DOSLibrary {
 	int		(*Inspect)        (const char *path, SpiceFSMetadata_t *metadata, uint64_t *size, bool *directory);
 	int		(*GetSpace)       (SpiceFSSpace_t *space);
 	int		(*ChangeAccess)   (const char *path, SpiceFSAccessChange_t change, uint64_t user, uint8_t permissions);
+	int             (*NextConsent)    (NotificationPrompt *prompt);
+	int             (*DecideConsent)  (uint64_t id, NotificationDecision decision, bool inherit);
+	int             (*CheckExecute)   (const char *path);
 } DOSLibrary_t;
 
 _Static_assert(offsetof(DOSLibrary_t, library) == 0, "library header must be the first member");

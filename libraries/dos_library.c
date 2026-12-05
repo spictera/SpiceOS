@@ -141,10 +141,14 @@ static int DOSInspect(const char *, SpiceFSMetadata_t *, uint64_t *, bool *);
 static int DOSGetSpace(SpiceFSSpace_t *);
 static int DOSChangeAccess(const char *, SpiceFSAccessChange_t, uint64_t, uint8_t);
 
+static int DOSNextConsent(NotificationPrompt *prompt);
+static int DOSDecideConsent(uint64_t id, NotificationDecision decision, bool inherit);
+static int DOSCheckExecute(const char *path);
+
 DOSLibrary_t DOSLibrary = {
 	.library = {
 		.name       = DOS_LIBRARY_NAME,
-		.version    = DOS_INFO_LIBRARY_VERSION,
+		.version    = DOS_CONSENT_LIBRARY_VERSION,
 		.revision   = DOS_LIBRARY_REVISION,
 		.open_count = 0
 	},
@@ -169,7 +173,10 @@ DOSLibrary_t DOSLibrary = {
 	.MovePaths       = DOSMovePaths,
 	.Inspect         = DOSInspect,
 	.GetSpace        = DOSGetSpace,
-	.ChangeAccess    = DOSChangeAccess
+	.ChangeAccess    = DOSChangeAccess,
+	.NextConsent     = DOSNextConsent,
+	.DecideConsent   = DOSDecideConsent,
+	.CheckExecute    = DOSCheckExecute
 };
 
 /* DOS operations retain this mutex across filesystem IPC. A contending
@@ -339,6 +346,7 @@ static int MapFilesystemResult(int result)
 		case SPICE_FS_EINVAL:  return DOS_EINVAL;
 		case SPICE_FS_ENOTSUP: return DOS_ENOTSUP;
 		case SPICE_FS_EACCES:  return DOS_EACCES;
+		case SPICE_FS_ECONSENT:return DOS_ECONSENT;
 		default:               return DOS_EIO;
 	}
 }
@@ -1227,4 +1235,28 @@ static int DOSChangeAccess(const char *path, SpiceFSAccessChange_t change,
 	request.requested_application_id = user;
 	request.requested_permissions = permissions;
 	return FilesystemRequest(&request);
+}
+
+static int DOSNextConsent(NotificationPrompt *prompt)
+{
+	SpiceFSRequest_t request = {
+		.operation = SPICE_FS_CONSENT_NEXT, .buffer = prompt, .length = sizeof(*prompt),
+	};
+	return MapFilesystemResult(SpiceFSCall(FindService(NOTIFICATION_SERVICE_NAME), &request));
+}
+
+static int DOSDecideConsent(uint64_t id, NotificationDecision decision, bool inherit)
+{
+	SpiceFSRequest_t request = {
+		.operation = SPICE_FS_CONSENT_DECIDE, .offset = id, .cursor = decision,
+		.requested_permissions = inherit,
+	};
+	return MapFilesystemResult(SpiceFSCall(FindService(NOTIFICATION_SERVICE_NAME), &request));
+}
+
+static int DOSCheckExecute(const char *path)
+{
+	SpiceFSRequest_t request = {0};
+	int result = DOSPathRequest(&request, SPICE_FS_CHECK_EXECUTE, path);
+	return result ? result : FilesystemRequest(&request);
 }
