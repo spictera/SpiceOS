@@ -1,17 +1,20 @@
-# WAMR release archive is staged by tools/fetch_wamr.py.
+# WAMR uses a pinned Git checkout, with a verified release archive override.
 WAMR = build/wamr/source
-WAMR_ARCHIVE ?= build/wamr/WAMR-2.4.4.tar.gz
+WAMR_ARCHIVE ?=
 WAMR_LIB = build/wamr/libiwasm.a
 WAMR_HEADERS = -I apps/wasm -I $(WAMR)/core/iwasm/include
 WASM_CC ?= clang
 WASM_FLAGS = --target=wasm32-wasi -O2 -nostdlib -ffreestanding -fno-builtin -Wl,--export-table -Wl,--allow-undefined
 
-build/runtime/newlib-purecap/sysroot/usr/include/math.h:
-	$(MAKE) probe-newlib-purecap
+$(WAMR):
+ifneq ($(WAMR_ARCHIVE),)
+	python3 tools/fetch_wamr.py "$(WAMR_ARCHIVE)" "$@"
+else
+	python3 tools/checkout_dependency.py "$@" https://github.com/bytecodealliance/wasm-micro-runtime.git 8c18e3f68b16c4bcaf05996b2636f6ed2b4cf629
+endif
 
 $(WAMR_LIB): apps/wasm/platform_cheri_spiceos.c apps/wasm/platform_cheri_spiceos.h apps/wasm/platform_internal.h apps/wasm/compiled_pointer.h tools/build_wamr.py tools/fetch_wamr.py
-$(WAMR_LIB): | build/runtime/newlib-purecap/sysroot/usr/include/math.h
-	python3 tools/fetch_wamr.py "$(WAMR_ARCHIVE)" "$(WAMR)"
+$(WAMR_LIB): | $(WAMR) build/runtime/newlib-purecap/sysroot/usr/include/math.h
 	python3 tools/build_wamr.py "$(CC)" "$(dir $(CC))llvm-ar" "$(WAMR)"
 
 $(WORKBENCH_BUILD)/wb_wasm_host.o: apps/wasm/wb_wasm_host.c apps/wasm/wb_wasm_host.h apps/wasm/wb_wasi.inc $(WAMR_LIB) | $(WORKBENCH_BUILD)

@@ -4,7 +4,8 @@ SPEAK_OBJECTS = $(SPEAK_BUILD)/main.o $(SPEAK_BUILD)/header.o
 ESPEAK_LIB = $(ESPEAK_BUILD)/src/libespeak-ng/libespeak-ng.a
 ESPEAK_UCD_LIB = $(ESPEAK_BUILD)/src/ucd-tools/libucd.a
 
-$(ESPEAK_LIB): newlib-espeak
+$(ESPEAK_LIB) $(ESPEAK_UCD_LIB) &: newlib-espeak
+	test -f "$@"
 
 $(SPEAK_BUILD)/main.o: apps/speak/main.c devices/narrator.h $(ESPEAK_LIB)
 	mkdir -p $(@D)

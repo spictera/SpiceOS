@@ -2,6 +2,10 @@
 
 Open **Web** on the desktop or **Web Browser** in the Workbench menu.
 
+The Workbench build fetches missing browser dependencies at the revisions
+in [the source lock](sources.lock.json). Run `make fetch-browser-sources`
+to fetch and prepare all pinned browser sources explicitly.
+
 The browser now builds a retained HTML5 DOM using upstream LibDOM/Hubbub and
 selects computed styles with upstream LibCSS. Linked, embedded and inline CSS,
 imports, selector specificity, inheritance and viewport media queries are connected.
