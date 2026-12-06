@@ -16,3 +16,15 @@
  
      // The header size must be packed to full alignment size. Because the cell start address
      // always begins immediately after the header, this allows isAlignedForPreciseAllocation()
+
+--- a/Source/JavaScriptCore/heap/PreciseAllocation.cpp
++++ b/Source/JavaScriptCore/heap/PreciseAllocation.cpp
+@@ -47,5 +47,9 @@
+ // We require cacheLineAdjustment to be 2 * halfAlignment because we always apply the cacheLineAdjustment
+ // after we've calibrated for the cell address to start at an odd halfAlignment. This way, adding
+ // cacheLineAdjustment still keeps the cell address starting at an odd halfAlignment.
++#if CPU(CHERI_PURECAP)
++static_assert(PreciseAllocation::cacheLineAdjustment == 4 * PreciseAllocation::halfAlignment);
++#else
+ static_assert(PreciseAllocation::cacheLineAdjustment == 2 * PreciseAllocation::halfAlignment);
++#endif

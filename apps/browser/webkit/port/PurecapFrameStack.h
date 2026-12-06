@@ -6,6 +6,9 @@
 #include <memory>
 #include <new>
 #include <wtf/EnumClassOperatorOverloads.h>
+#if __has_include(<JavaScriptCore/SourceOrigin.h>)
+#include <JavaScriptCore/SourceOrigin.h>
+#endif
 
 namespace JSC {
 // Logical indices in the pinned bytecode format. Frame metadata and values
@@ -26,8 +29,54 @@ class JSScope;
 template<typename> struct BaseInstruction;
 struct JSOpcodeTraits;
 using JSInstruction = BaseInstruction<JSOpcodeTraits>;
+class SourceOrigin;
 class PurecapFrameStack;
 class VM;
+
+class PurecapArgumentValue {
+	JSValue m_value;
+	bool m_present { false };
+public:
+	constexpr PurecapArgumentValue() = default;
+	PurecapArgumentValue(std::optional<JSValue> opt)
+		: m_value(opt ? *opt : jsUndefined()), m_present(opt.has_value()) {}
+	PurecapArgumentValue(JSValue val, bool present = true)
+		: m_value(val), m_present(present) {}
+
+	operator JSValue() const { return m_present ? m_value : jsUndefined(); }
+	operator std::optional<JSValue>() const { return m_present ? std::optional<JSValue>(m_value) : std::nullopt; }
+
+	const JSValue* operator->() const { return &m_value; }
+	const JSValue& operator*() const { return m_value; }
+
+	explicit operator bool() const { return m_present; }
+	bool has_value() const { return m_present; }
+	JSValue value() const { return m_present ? m_value : jsUndefined(); }
+	JSValue value_or(JSValue fallback) const { return m_present ? m_value : fallback; }
+
+	bool isCell() const { return m_value.isCell(); }
+	bool isUndefined() const { return m_present ? m_value.isUndefined() : true; }
+	bool isNull() const { return m_value.isNull(); }
+	bool isUndefinedOrNull() const { return m_present ? m_value.isUndefinedOrNull() : true; }
+	bool isBoolean() const { return m_value.isBoolean(); }
+	bool isNumber() const { return m_value.isNumber(); }
+	bool isInt32() const { return m_value.isInt32(); }
+	bool isDouble() const { return m_value.isDouble(); }
+	bool isString() const { return m_value.isString(); }
+	bool isSymbol() const { return m_value.isSymbol(); }
+	bool isObject() const { return m_value.isObject(); }
+	bool isCallable() const { return m_value.isCallable(); }
+	bool isEmpty() const { return m_value.isEmpty(); }
+	JSCell* asCell() const { return m_value.asCell(); }
+	int32_t asInt32() const { return m_value.asInt32(); }
+	double asDouble() const { return m_value.asDouble(); }
+	double asNumber() const { return m_value.asNumber(); }
+	bool asBoolean() const { return m_value.asBoolean(); }
+	inline bool toBoolean(JSGlobalObject* g) const { return m_value.toBoolean(g); }
+	inline JSObject* getObject() const;
+	JSValue jsValue() const { return m_present ? m_value : jsUndefined(); }
+};
+
 class CallFrame final {
 	friend class PurecapFrameStack;
 	friend class ArgList;
@@ -59,6 +108,11 @@ public:
 	void* returnPCForInspection() const { return reinterpret_cast<void*>(m_header.returnPC); }
 	inline CallSiteIndex callSiteIndex() const;
 	inline bool setCallSiteIndex(CallSiteIndex);
+#if __has_include(<JavaScriptCore/SourceOrigin.h>)
+	SourceOrigin callerSourceOrigin(VM&) const { return SourceOrigin(); }
+#else
+	SourceOrigin callerSourceOrigin(VM&) const;
+#endif
 	inline CallFrame* reserveVarargsCallee(size_t argumentCapacityIncludingThis);
 	CallFrame* callerFrame() { return m_ownedCaller.get(); }
 	const CallFrame* callerFrame() const{return m_ownedCaller.get();}
@@ -68,9 +122,9 @@ public:
 			frame = frame->callerFrame();
 		return frame;
 	}
-	std::optional<JSValue> thisValue() const{auto v=view();return v?v->thisValue():std::nullopt;}
-	std::optional<JSValue> argument(size_t i) const{auto v=view();return v?v->argument(i):std::nullopt;}
-	std::optional<JSValue> local(size_t i) const{auto v=view();return v?v->local(i):std::nullopt;}
+	PurecapArgumentValue thisValue() const{auto v=view();return v?v->thisValue():std::nullopt;}
+	PurecapArgumentValue argument(size_t i) const{auto v=view();return v?v->argument(i):std::nullopt;}
+	PurecapArgumentValue local(size_t i) const{auto v=view();return v?v->local(i):std::nullopt;}
 	JSValue getArgumentUnsafe(size_t index) const
 	{
 		// DirectArguments also copies slots for missing formal parameters.
@@ -489,5 +543,7 @@ inline CallFrame* CallFrame::reserveVarargsCallee(size_t argumentCapacityIncludi
 		pending->m_isVarargsReservation = true;
 	return pending;
 }
+
+inline JSObject* PurecapArgumentValue::getObject() const { return m_value.getObject(); }
 
 }

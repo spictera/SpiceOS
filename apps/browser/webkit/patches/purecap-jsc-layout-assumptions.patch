@@ -48,7 +48,7 @@
  
 --- a/Source/JavaScriptCore/runtime/WeakMapImpl.h
 +++ b/Source/JavaScriptCore/runtime/WeakMapImpl.h
-@@ -57,7 +57,12 @@
+@@ -57,7 +57,13 @@
  #endif
      WriteBarrier<Unknown> value;
  };
@@ -56,7 +56,7 @@
 +// Key, value and the 16-byte in-place write barrier of a single typed
 +// EncodedJSValue record.
 +static_assert(sizeof(WeakMapBucketDataKeyValue) == 48);
-#else
++#else
  static_assert(sizeof(WeakMapBucketDataKeyValue) == 16);
 +#endif
  
