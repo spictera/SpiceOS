@@ -41,7 +41,7 @@
 +
 +    const EncodedJSValue* data() const
 +    {
-+        return std::bit_cast<const EncodedJSValue*>(m_storage.data());
++        return std::bit_cast<const EncodedJSValue*>(m_storage.span().data());
 +    }
 +
 +    std::span<const EncodedJSValue> span() const
