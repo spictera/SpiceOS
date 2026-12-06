@@ -55,3 +55,25 @@
  using MarkedArgumentBuffer = MarkedArgumentBufferWithSize<8>;
  #endif
  
+@@ -81,12 +127,21 @@
+     }
+ 
+ #endif
++#if CPU(CHERI_PURECAP)
++    template<size_t inlineCapacity>
++    ArgList(const MarkedArgumentBufferWithSize<inlineCapacity>& buffer)
++        : m_args(buffer.data())
++        , m_argCount(static_cast<unsigned>(buffer.size()))
++    {
++    }
++#else
+     template<size_t inlineCapacity>
+     ArgList(const MarkedVector<JSValue, inlineCapacity, RecordOverflow>& args)
+         : m_args(std::bit_cast<EncodedJSValue*>(args.m_buffer))
+         , m_argCount(args.size())
+     {
+     }
++#endif
+ 
+     ArgList(DataPointer args, unsigned count)
+         : m_args(args)
