@@ -1,28 +1,36 @@
 --- a/Source/JavaScriptCore/runtime/ArgList.h
 +++ b/Source/JavaScriptCore/runtime/ArgList.h
-@@ -25 +25,8 @@
+@@ -23,17 +23,49 @@
+ 
+ #include <JavaScriptCore/CallFrame.h>
+ #include <JavaScriptCore/MarkedVector.h>
 +#if CPU(CHERI_PURECAP)
 +#include <JavaScriptCore/JSExportMacros.h>
 +#include <wtf/OverflowHandler.h>
 +#include <wtf/TZoneMalloc.h>
-+#else
- #include <JavaScriptCore/MarkedVector.h>
 +#endif
 +
-@@ -30,0 +38,6 @@
+ 
+ WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
+ 
+ namespace JSC {
+ 
 +#if CPU(CHERI_PURECAP)
-+template<typename T, size_t inlineCapacity, class OverflowHandler> class MarkedVector;
 +template<size_t inlineCapacity> class MarkedArgumentBufferWithSize;
 +using MarkedArgumentBuffer = MarkedArgumentBufferWithSize<8>;
 +#endif
 +
-@@ -34,0 +35,5 @@
+ class ArgList {
+     WTF_MAKE_TZONE_ALLOCATED(ArgList);
+     friend class Interpreter;
+     friend class JIT;
 +#if CPU(CHERI_PURECAP)
 +    using DataPointer = const EncodedJSValue*;
 +#else
 +    using DataPointer = EncodedJSValue*;
 +#endif
-@@ -37,0 +43,16 @@
+ public:
+     ArgList() = default;
 +#if CPU(CHERI_PURECAP)
 +    ArgList(CallFrame* callFrame)
 +        : ArgList(callFrame, 0)
@@ -39,18 +47,39 @@
 +        m_argCount = static_cast<unsigned>(tail.size());
 +    }
 +#else
-@@ -50,0 +72,2 @@
+ 
+     ArgList(CallFrame* callFrame)
+         : m_args(reinterpret_cast<EncodedJSValue*>(&callFrame[CallFrame::argumentOffset(0)]))
+@@ -48,6 +80,7 @@
+         ASSERT(static_cast<int>(callFrame->argumentCount()) >= startingFrom);
+     }
+ 
 +#endif
-+
-@@ -58 +81 @@
+     template<size_t inlineCapacity>
+     ArgList(const MarkedVector<JSValue, inlineCapacity, RecordOverflow>& args)
+         : m_args(std::bit_cast<EncodedJSValue*>(args.m_buffer))
+@@ -55,7 +88,7 @@
+     {
+     }
+ 
 -    ArgList(EncodedJSValue* args, unsigned count)
 +    ArgList(DataPointer args, unsigned count)
-@@ -76 +99 @@
+         : m_args(args)
+         , m_argCount(count)
+     {
+@@ -73,10 +106,10 @@
+         
+     NODELETE JS_EXPORT_PRIVATE void getSlice(int startIndex, ArgList& result) const;
+ 
 -    EncodedJSValue* data() const { return m_args; }
 +    DataPointer data() const { return m_args; }
-@@ -79 +102 @@
+ 
+ private:
 -    EncodedJSValue* m_args { nullptr };
 +    DataPointer m_args { nullptr };
+     unsigned m_argCount { 0 };
+ };
+ 
 --- a/Source/JavaScriptCore/interpreter/ProtoCallFrame.h
 +++ b/Source/JavaScriptCore/interpreter/ProtoCallFrame.h
 @@ -54 +54,6 @@

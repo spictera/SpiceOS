@@ -1,11 +1,10 @@
 --- a/Source/JavaScriptCore/runtime/ArgList.h
 +++ b/Source/JavaScriptCore/runtime/ArgList.h
-@@ -37,7 +37,66 @@
+@@ -35,7 +35,53 @@
+ namespace JSC {
  
  #if CPU(CHERI_PURECAP)
- template<typename T, size_t inlineCapacity, class OverflowHandler> class MarkedVector;
 -template<size_t inlineCapacity> class MarkedArgumentBufferWithSize;
-+
 +// Typed 32-byte values are not word-sized for upstream MarkedVectorBase. This
 +// buffer owns an ordinary JSValue vector, which preserves capability metadata.
 +// It is not GC-registered and has no concurrent publication contract. The
@@ -22,66 +21,37 @@
 +        for (; begin != end; ++begin)
 +            append(*begin);
 +    }
++    ~MarkedArgumentBufferWithSize() = default;
++
++    size_t size() const { return m_storage.size(); }
++    bool isEmpty() const { return m_storage.isEmpty(); }
++    bool hasOverflowed() const { return false; }
++
++    JSValue at(size_t index) const { return m_storage.at(index); }
++    JSValue operator[](size_t index) const { return at(index); }
++    JSValue last() const { return m_storage.last(); }
++
++    void append(JSValue value) { m_storage.append(value); }
++    void appendWithCrashOnOverflow(JSValue value) { append(value); }
++    void removeLast() { m_storage.removeLast(); }
++    JSValue takeLast() { JSValue result = last(); removeLast(); return result; }
++    void overflowCheckNotRequired() { }
++    void clear() { m_storage.clear(); }
++    void ensureCapacity(size_t capacity) { m_storage.reserveCapacity(capacity); }
++
 +    const EncodedJSValue* data() const
 +    {
-+        static_assert(sizeof(JSValue) == sizeof(EncodedJSValue));
-+        return std::bit_cast<const EncodedJSValue*>(m_values.span().data());
++        return std::bit_cast<const EncodedJSValue*>(m_storage.data());
 +    }
-+    EncodedJSValue* data()
++
++    std::span<const EncodedJSValue> span() const
 +    {
-+        static_assert(sizeof(JSValue) == sizeof(EncodedJSValue));
-+        return std::bit_cast<EncodedJSValue*>(m_values.mutableSpan().data());
++        return { data(), m_storage.size() };
 +    }
-+    size_t size() const { return m_values.size(); }
-+    bool isEmpty() const { return m_values.isEmpty(); }
-+    void clear() { m_values.clear(); }
-+    bool hasOverflowed() const { return m_overflowed; }
-+    void overflowCheckNotNeeded() { }
-+    void ensureCapacity(size_t capacity)
-+    {
-+        if (capacity <= m_values.size())
-+            return;
-+        if (!m_values.tryReserveCapacity(capacity)) {
-+            m_overflowed = true;
-+            return;
-+        }
-+        m_values.grow(capacity);
-+    }
-+    void append(JSValue value)
-+    {
-+        if (!m_values.tryAppend(value)) {
-+            m_overflowed = true;
-+            return;
-+        }
-+    }
-+    void appendWithCrashOnOverflow(JSValue value)
-+    {
-+        append(value);
-+        RELEASE_ASSERT(!m_overflowed);
-+    }
-+    JSValue at(size_t index) const { ASSERT(index < m_values.size()); return m_values[index]; }
-+    JSValue operator[](size_t index) const { return at(index); }
++
 +private:
-+    Vector<JSValue, inlineCapacity> m_values;
-+    bool m_overflowed { false };
++    Vector<JSValue, inlineCapacity> m_storage;
 +};
  using MarkedArgumentBuffer = MarkedArgumentBufferWithSize<8>;
  #endif
  
-@@ -91,6 +150,16 @@
-     {
-     }
- 
-+#if CPU(CHERI_PURECAP)
-+    template<size_t inlineCapacity>
-+    ArgList(MarkedArgumentBufferWithSize<inlineCapacity>& args)
-+        : m_args(args.data())
-+        , m_argCount(static_cast<unsigned>(args.size()))
-+    {
-+        ASSERT(!args.hasOverflowed());
-+    }
-+#endif
-+
-     ArgList(DataPointer args, unsigned count)
-         : m_args(args)
-         , m_argCount(count)
