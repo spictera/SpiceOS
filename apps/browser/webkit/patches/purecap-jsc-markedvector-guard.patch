@@ -1,24 +1,54 @@
 --- a/Source/JavaScriptCore/runtime/MarkedVector.h
 +++ b/Source/JavaScriptCore/runtime/MarkedVector.h
-@@ -506,6 +506,9 @@
+@@ -286,14 +286,14 @@
+ template<typename T, size_t passedInlineCapacity = 8, class OverflowHandler = CrashOnOverflow>
+ class MarkedVector : public OverflowHandler, public MarkedVectorBase  {
+     using Base = MarkedVectorBase;
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+     static_assert(sizeof(T) == sizeof(EncodedJSValue));
+ #endif
+ public:
+     static constexpr size_t inlineCapacity = passedInlineCapacity;
+ 
+     MarkedVector()
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+         : Base(inlineCapacity)
+ #else
+         : Base(inlineCapacity, storageType<T>())
+@@ -316,7 +316,7 @@
+     }
+ 
+     MarkedVector(MarkedVector&& other)
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+         : Base(inlineCapacity)
+ #else
+         : Base(inlineCapacity, storageType<T>())
+@@ -395,7 +395,7 @@
+         ++m_size;
+     }
+ 
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+     template<typename U>
+     Status slowAppend(U v) { return Base::slowAppend(std::bit_cast<JSValue>(v)); }
+ #else
+@@ -506,6 +506,7 @@
      T m_inlineBuffer[inlineCapacity] { };
  };
  
-+// Purecap supplies a capability-preserving implementation in ArgList.h; the
-+// upstream one stores values in word-sized MarkedVector storage.
 +#if !CPU(CHERI_PURECAP)
  template<size_t passedInlineCapacity>
  class MarkedArgumentBufferWithSize : public MarkedVector<JSValue, passedInlineCapacity, RecordOverflow> {
      WTF_MAKE_NONCOPYABLE(MarkedArgumentBufferWithSize);
-@@ -517,8 +520,10 @@
-     const EncodedJSValue* data() const { return Base::template data<EncodedJSValue>(); }
-     EncodedJSValue* data() { return Base::template data<EncodedJSValue>(); }
- };
--
-+#endif // !CPU(CHERI_PURECAP)
-+#if !CPU(CHERI_PURECAP)
- using MarkedArgumentBuffer = MarkedArgumentBufferWithSize<8>;
-+#endif
+@@ -520,6 +521,8 @@
  
+ using MarkedArgumentBuffer = MarkedArgumentBufferWithSize<8>;
+ 
++#endif
++
  } // namespace JSC
  
+ WTF_ALLOW_UNSAFE_BUFFER_USAGE_END

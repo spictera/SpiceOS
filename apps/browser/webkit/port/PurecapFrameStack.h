@@ -73,6 +73,7 @@ public:
 	double asNumber() const { return m_value.asNumber(); }
 	bool asBoolean() const { return m_value.asBoolean(); }
 	inline bool toBoolean(JSGlobalObject* g) const { return m_value.toBoolean(g); }
+	inline double toIntegerOrInfinity(JSGlobalObject* g) const { return m_value.toIntegerOrInfinity(g); }
 	inline JSObject* getObject() const;
 	JSValue jsValue() const { return m_present ? m_value : jsUndefined(); }
 };
