@@ -118,7 +118,9 @@ static int ChangeApplicationRule(SpiceFSApplicationPermission_t *entries, uint8_
 
 static int HandleConsent(SpiceFSRequest_t *request)
 {
-	if (request->caller_application_id != NOTIFICATION_SERVICE_ID)
+	if (request->caller_application_id != NOTIFICATION_SERVICE_ID ||
+	    request->caller_user_id != WORKBENCH_USER_ID ||
+	    request->caller_group_id != WORKBENCH_GROUP_ID)
 		return SPICE_FS_EACCES;
 
 	ExpireConsents(ConsentTime());
@@ -151,6 +153,7 @@ static int HandleConsent(SpiceFSRequest_t *request)
 	}
 
 	uint64_t decision = request->cursor;
+	if (request->requested_permissions > 1) return SPICE_FS_EINVAL;
 	bool inherit = request->requested_permissions != 0;
 	if (decision < NOTIFICATION_ALLOW_ONCE || decision > NOTIFICATION_REVOKE_ALWAYS ||
 	    (inherit && (!selected->prompt.is_directory || decision == NOTIFICATION_ALLOW_ONCE ||
@@ -159,8 +162,12 @@ static int HandleConsent(SpiceFSRequest_t *request)
 
 	int index = FindEntry(selected->prompt.path);
 	SpiceFSMetadata_t metadata;
-	if (index < 0 || LoadMetadata(&directory->entries[index], &metadata) != SPICE_FS_OK ||
-	    metadata.object_id != selected->object || metadata.owner_id != selected->owner)
+	if (index >= 0)
+	{
+		int result = LoadMetadata(&directory->entries[index], &metadata);
+		if (result != SPICE_FS_OK) return result;
+	}
+	if (index < 0 || metadata.object_id != selected->object || metadata.owner_id != selected->owner)
 	{
 		selected->prompt.id = 0;
 		return SPICE_FS_ENOENT;
