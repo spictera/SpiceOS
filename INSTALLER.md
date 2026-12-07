@@ -38,10 +38,20 @@ archives. Existing packages can still be removed by their original IDs.
 
 ## Install applications separately
 
-Build the three native archives with `make app-packages`, or build one
-with `make scummvm-package`, `make modplayer-package`, or
-`make mp3player-package`. Build the ScummVM executable first using
-[the ScummVM build instructions](apps/scummvm/README.md).
+Build all five native archives with `make app-packages`, or build them
+individually.
+
+| Make target | Archive | Contents |
+| --- | --- | --- |
+| `scummvm-package` | `scummvm.spice` | ScummVM executable |
+| `modplayer-package` | `modplayer.spice` | MODPlayer and sample music |
+| `mp3player-package` | `mp3player.spice` | MP3Player and sample music |
+| `videoplayer-package` | `videoplayer.spice` | VideoPlayer and sample video |
+| `narrator-package` | `narrator.spice` | Narrator and eSpeak voice data |
+
+Build the ScummVM executable first using
+[the ScummVM build instructions](apps/scummvm/README.md). Provide game data
+separately.
 
 The archives are written to `build/packages/`. After copying an archive
 to the SpiceFS volume, install it in SpiceShell. For example:
@@ -51,11 +61,10 @@ SPICEPKG INSTALL SYS:modplayer.spice
 SPICEPKG UNINSTALL modplayer
 ```
 
-The other package IDs are `scummvm` and `mp3player`. Each player includes
-its sample files under `SYS:Music`. The ScummVM package includes the
-native command-line executable. Supply game data separately. These
-applications are independent of the desktop installer. Older installations
-that already contain a player at its target path will report a file conflict.
+Each application has its own receipt. Older desktop bundles that own
+VideoPlayer or Narrator must be uninstalled before installing the split
+desktop and application archives. Files placed outside the package manager
+also cause a conflict if they occupy a package's destination.
 
 ## Initial setup on CHERI QEMU
 
@@ -115,10 +124,10 @@ python3 tools/spice.py uninstall new-desktop.img spiceos-desktop
 ```
 
 Use a new filename in the `truncate` example. The desktop package contains
-Workbench, VideoPlayer, narrator, and the sample video,
-icons, and eSpeak data installed by the normal desktop build. In QEMU,
-`kernel.elf` is supplied separately as the boot kernel. Set `DESKTOP_PACKAGE`
-to change the package output path.
+Workbench, its preferences directory, default icons, and example documents.
+The native desktop archive used by the setup USB also includes
+`SYS:Boot/kernel.elf`. Install the application archives separately from
+SpiceShell. Set `DESKTOP_PACKAGE` to change the offline desktop archive path.
 
 Run the installer on the host with the guest shut down and the image offline.
 Install and uninstall show an entry-based progress bar and commit the image and
