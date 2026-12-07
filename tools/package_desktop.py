@@ -3,9 +3,7 @@
 import argparse
 from pathlib import Path
 
-import install_espeak_data
 import install_icons
-import install_videoplayer
 from pack_native import pack_entries
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -19,9 +17,7 @@ def main():
     args = parser.parse_args()
     items = [
         ("SYS/Prefs", None), ("Workbench", (ROOT / "workbench.bin").read_bytes()),
-        *install_videoplayer.package_entries(ROOT / "videoplayer.bin"),
         *install_icons.package_entries(),
-        *install_espeak_data.package_entries(ROOT / "narrator.bin"),
     ]
     if args.native:
         items.append(("Boot/kernel.elf", (ROOT / "kernel.elf").read_bytes()))
