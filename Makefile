@@ -401,7 +401,7 @@ PACKAGE_VERSION ?= 0.1.0
 DESKTOP_PACKAGE ?= build/spiceos-desktop.spice
 
 .PHONY: desktop-package
-desktop-package: workbench.bin videoplayer.bin narrator.bin icon-package host-espeak-data
+desktop-package: workbench.bin icon-package
 	mkdir -p "$(dir $(DESKTOP_PACKAGE))"
 	python3 tools/package_desktop.py "$(DESKTOP_PACKAGE)" --version "$(PACKAGE_VERSION)"
 
@@ -411,7 +411,7 @@ INSTALLER_PACKAGE ?= $(NATIVE_DESKTOP_PACKAGE)
 .PHONY: native-desktop-package kernel-install.elf
 native-desktop-package: $(NATIVE_DESKTOP_PACKAGE)
 
-$(NATIVE_DESKTOP_PACKAGE): kernel.elf workbench.bin videoplayer.bin narrator.bin icon-package host-espeak-data tools/package_desktop.py tools/pack_native.py tools/spice.py
+$(NATIVE_DESKTOP_PACKAGE): kernel.elf workbench.bin icon-package tools/package_desktop.py tools/pack_native.py tools/spice.py
 	mkdir -p "$(@D)"
 	python3 tools/package_desktop.py "$@" --native --version "$(PACKAGE_VERSION)"
 
@@ -419,8 +419,8 @@ APP_PACKAGE_DIR ?= build/packages
 SCUMMVM_PROGRAM ?= build/scummvm/ScummVM
 SCUMMVM_PACKAGE_VERSION ?= 2.9.1
 
-.PHONY: app-packages scummvm-package modplayer-package mp3player-package
-app-packages: scummvm-package modplayer-package mp3player-package
+.PHONY: app-packages scummvm-package modplayer-package mp3player-package videoplayer-package narrator-package
+app-packages: scummvm-package modplayer-package mp3player-package videoplayer-package narrator-package
 
 scummvm-package:
 	@test -f "$(SCUMMVM_PROGRAM)" || { echo "Build ScummVM first (see apps/scummvm/README.md)"; exit 1; }
@@ -431,6 +431,12 @@ modplayer-package: modplayer.bin
 
 mp3player-package: mp3player.bin
 	python3 tools/package_app.py mp3player "$<" "$(APP_PACKAGE_DIR)/mp3player.spice" --version "$(PACKAGE_VERSION)"
+
+videoplayer-package: videoplayer.bin
+	python3 tools/package_app.py videoplayer "$<" "$(APP_PACKAGE_DIR)/videoplayer.spice" --version "$(PACKAGE_VERSION)"
+
+narrator-package: narrator.bin host-espeak-data
+	python3 tools/package_app.py narrator "$<" "$(APP_PACKAGE_DIR)/narrator.spice" --version "$(PACKAGE_VERSION)"
 
 kernel-install.elf: $(KERNEL_OBJECTS) filesystem_service.bin networking_service.bin kernel.ld installer/boot_payload.S $(INSTALLER_PACKAGE)
 	mkdir -p build/installer
