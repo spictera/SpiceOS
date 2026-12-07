@@ -168,7 +168,8 @@ static void NarratorTaskEntry(void)
 	CloseLibrary(&program->library);
 	if (!entry)
 	{
-		uart_puts("ExecSG: cannot load /System/narrator\r\n");
+		if (error != DOS_ENOENT)
+			uart_puts("ExecSG: cannot load /System/narrator\r\n");
 		return;
 	}
 
