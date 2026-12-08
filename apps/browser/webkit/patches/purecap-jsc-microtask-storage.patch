@@ -1,0 +1,94 @@
+--- a/Source/JavaScriptCore/runtime/MicrotaskQueue.h
++++ b/Source/JavaScriptCore/runtime/MicrotaskQueue.h
+@@ -103,23 +103,39 @@
+     using Result = QueuedTaskResult;
+
+     QueuedTask(JSMicrotaskDispatcher* dispatcher)
++#if CPU(CHERI_PURECAP)
++        : m_dispatcher(std::bit_cast<JSCell*>(dispatcher), static_cast<uint16_t>(InternalMicrotask::Opaque))
++        , m_isJSMicrotaskDispatcher(true)
++#else
+         : m_dispatcher(std::bit_cast<JSCell*>(std::bit_cast<uintptr_t>(dispatcher) | isJSMicrotaskDispatcherFlag), static_cast<uint16_t>(InternalMicrotask::Opaque))
++#endif
+     {
+     }
+
+     template<typename... Args>
+     requires (sizeof...(Args) <= maxArguments) && (std::is_convertible_v<Args, JSValue> && ...)
+     QueuedTask(JSMicrotaskDispatcher* dispatcher, InternalMicrotask job, uint8_t payload, JSGlobalObject* globalObject, Args&&...args)
++#if CPU(CHERI_PURECAP)
++        : m_dispatcher(dispatcher ? std::bit_cast<JSCell*>(dispatcher) : std::bit_cast<JSCell*>(globalObject),
++            static_cast<uint16_t>(job) | (static_cast<uint16_t>(payload) << 8))
++        , m_isJSMicrotaskDispatcher(!!dispatcher)
++#else
+         : m_dispatcher(
+             dispatcher ? std::bit_cast<JSCell*>(std::bit_cast<uintptr_t>(dispatcher) | isJSMicrotaskDispatcherFlag) : std::bit_cast<JSCell*>(globalObject),
+             static_cast<uint16_t>(job) | (static_cast<uint16_t>(payload) << 8))
++#endif
+         , m_arguments { std::forward<Args>(args)... }
+     {
+     }
+
+     void setDispatcher(JSMicrotaskDispatcher* dispatcher)
+     {
++#if CPU(CHERI_PURECAP)
++        m_dispatcher.setPointer(std::bit_cast<JSCell*>(dispatcher));
++        m_isJSMicrotaskDispatcher = true;
++#else
+         m_dispatcher.setPointer(std::bit_cast<JSCell*>(std::bit_cast<uintptr_t>(dispatcher) | isJSMicrotaskDispatcherFlag));
++#endif
+     }
+
+     bool isRunnable() const;
+@@ -138,14 +154,25 @@
+ private:
+     bool isJSMicrotaskDispatcher() const
+     {
++#if CPU(CHERI_PURECAP)
++        return m_isJSMicrotaskDispatcher;
++#else
+         return std::bit_cast<uintptr_t>(m_dispatcher.pointer()) & isJSMicrotaskDispatcherFlag;
++#endif
+     }
+
+     static constexpr uintptr_t isJSMicrotaskDispatcherFlag = 0x1;
+     CompactPointerTuple<JSCell*, uint16_t> m_dispatcher;
++#if CPU(CHERI_PURECAP)
++    bool m_isJSMicrotaskDispatcher;
++#endif
+     JSValue m_arguments[maxArguments] { };
+ };
++#if CPU(CHERI_PURECAP)
++static_assert(sizeof(QueuedTask) <= 144, "QueuedTask must fit a capability tuple, a flag, and three typed values");
++#else
+ static_assert(sizeof(QueuedTask) <= 32, "Size of QueuedTask is critical for performance");
++#endif
+ static_assert(std::is_trivially_destructible_v<QueuedTask>);
+
+ class MarkedMicrotaskDeque {
+--- a/Source/JavaScriptCore/runtime/MicrotaskQueueInlines.h
++++ b/Source/JavaScriptCore/runtime/MicrotaskQueueInlines.h
+@@ -38,7 +38,11 @@
+
+ inline JSCell* QueuedTask::dispatcher() const
+ {
++#if CPU(CHERI_PURECAP)
++    return m_dispatcher.pointer();
++#else
+     return std::bit_cast<JSCell*>(std::bit_cast<uintptr_t>(m_dispatcher.pointer()) & ~isJSMicrotaskDispatcherFlag);
++#endif
+ }
+
+ inline JSGlobalObject* QueuedTask::globalObject() const
+@@ -60,7 +64,11 @@
+     auto* dispatcher = jsMicrotaskDispatcher();
+     if (!dispatcher)
+         return std::nullopt;
++#if CPU(CHERI_PURECAP)
++    return MicrotaskIdentifier { __builtin_cheri_address_get(dispatcher) };
++#else
+     return MicrotaskIdentifier { std::bit_cast<uintptr_t>(dispatcher) };
++#endif
+ }
+
+ inline void MicrotaskQueue::enqueue(QueuedTask&& task)

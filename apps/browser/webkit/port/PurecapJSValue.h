@@ -7,8 +7,11 @@
 #include <limits>
 #include <type_traits>
 #include <wtf/Forward.h>
+#include <wtf/ForbidHeapAllocation.h>
 #include <wtf/HashTraits.h>
 #include <wtf/MathExtras.h>
+#include <wtf/Noncopyable.h>
+#include <wtf/Nonmovable.h>
 #include <wtf/TriState.h>
 
 namespace JSC {
@@ -332,6 +335,26 @@ private:
     static bool negative(double n){return std::bit_cast<uint64_t>(n)>>63;}
     EncodedJSValue m_value;
 };
+
+ALWAYS_INLINE void ensureStillAliveHere(JSValue value)
+{
+    // Keep the entire value, including any capability slot, live in memory.
+    asm volatile ("" : : "m"(value) : "memory");
+}
+
+class EnsureStillAliveScope {
+    WTF_FORBID_HEAP_ALLOCATION;
+    WTF_MAKE_NONCOPYABLE(EnsureStillAliveScope);
+    WTF_MAKE_NONMOVABLE(EnsureStillAliveScope);
+public:
+    EnsureStillAliveScope(JSValue value) : m_value(value) { }
+    ~EnsureStillAliveScope() { ensureStillAliveHere(m_value); }
+    JSValue value() const { return m_value; }
+
+private:
+    JSValue m_value;
+};
+
 inline int64_t tryConvertToInt52(double number)
 {
     constexpr auto limit = INT64_C(1) << (JSValue::numberOfInt52Bits - 1);

@@ -1,0 +1,268 @@
+--- a/Source/JavaScriptCore/runtime/Error.cpp
++++ b/Source/JavaScriptCore/runtime/Error.cpp
+@@ -23,6 +23,9 @@
+
+ #include "config.h"
+ #include "Error.h"
++#if CPU(CHERI_PURECAP)
++#include "StackVisitor.h"
++#endif
+
+ #include "ErrorInstanceInlines.h"
+ #include "ExecutableBaseInlines.h"
+@@ -124,6 +127,7 @@
+     return error;
+ }
+
++#if !CPU(CHERI_PURECAP)
+ class FindFirstCallerFrameWithCodeblockFunctor {
+ public:
+     FindFirstCallerFrameWithCodeblockFunctor(CallFrame* startCallFrame)
+@@ -165,6 +169,8 @@
+     mutable BytecodeIndex m_bytecodeIndex { 0 };
+ };
+
++#endif
++
+ std::unique_ptr<Vector<StackFrame>> getStackTrace(VM& vm, JSObject* obj, bool useCurrentFrame, JSCell* ownerOfCallLinkInfo, CallLinkInfo* callLinkInfo, JSCell* subclassCaller)
+ {
+     std::optional<unsigned> stackTraceLimit = obj->realm()->stackTraceLimit();
+@@ -179,6 +185,25 @@
+
+ std::tuple<CodeBlock*, BytecodeIndex> getBytecodeIndex(VM& vm, CallFrame* startCallFrame)
+ {
++#if CPU(CHERI_PURECAP)
++    if (startCallFrame && startCallFrame == vm.topCallFrame && startCallFrame->isZombieFrame()) {
++        if (auto* caller = startCallFrame->callerFrame())
++            startCallFrame = caller;
++    }
++    CodeBlock* codeBlock = nullptr;
++    BytecodeIndex index { 0 };
++    StackVisitor::visitFrom(startCallFrame, [&](const CallFrame& frame, size_t) {
++        auto* block = frame.codeBlock();
++        if (frame.isNativeCalleeFrame() || !block
++            || block->ownerExecutable()->implementationVisibility() != ImplementationVisibility::Public)
++            return true;
++        codeBlock = block;
++        if (!block->unlinkedCodeBlock()->isBuiltinFunction())
++            index = frame.bytecodeIndex();
++        return false;
++    });
++    return { codeBlock, index };
++#else
+     if (startCallFrame && vm.topCallFrame == startCallFrame && startCallFrame->isZombieFrame()) {
+         auto* entryFrame = vm.topEntryFrame;
+         auto* callerFrame = startCallFrame->callerFrame(entryFrame);
+@@ -188,6 +213,7 @@
+     FindFirstCallerFrameWithCodeblockFunctor functor(startCallFrame);
+     StackVisitor::visit(vm.topCallFrame, vm, functor);
+     return { functor.codeBlock(), functor.bytecodeIndex() };
++#endif
+ }
+
+ bool getLineColumnAndSource(VM& vm, Vector<StackFrame>* stackTrace, LineColumn& lineColumn, String& sourceURL)
+--- a/Source/JavaScriptCore/runtime/FunctionPrototype.cpp
++++ b/Source/JavaScriptCore/runtime/FunctionPrototype.cpp
+@@ -23,6 +23,9 @@
+
+ #include "BuiltinNames.h"
+ #include "ClonedArguments.h"
++#if CPU(CHERI_PURECAP)
++#include "StackVisitor.h"
++#endif
+ #include "ExecutableBaseInlines.h"
+ #include "FunctionExecutable.h"
+ #include "IntegrityInlines.h"
+@@ -206,6 +209,7 @@
+     return !executable->isInStrictContext() && executable->parseMode() == SourceParseMode::NormalFunctionMode && !executable->isClassConstructorFunction();
+ }
+
++#if !CPU(CHERI_PURECAP)
+ class RetrieveArgumentsFunctor {
+ public:
+     RetrieveArgumentsFunctor(VM& vm, JSFunction* functionObj)
+@@ -236,12 +240,31 @@
+     mutable JSValue m_result;
+ };
+
++#endif
++
+ static JSValue retrieveArguments(VM& vm, CallFrame* callFrame, JSFunction* functionObj)
+ {
++#if CPU(CHERI_PURECAP)
++    const CallFrame* target = nullptr;
++    StackVisitor::visitFrom(callFrame, [&](const CallFrame& frame, size_t) {
++        auto callee = frame.callee();
++        if (!callee.isCell() || callee.asCell() != functionObj)
++            return true;
++        target = &frame;
++        return false;
++    });
++    if (!target)
++        return jsNull();
++    auto mode = Options::useFunctionDotArguments() ? ArgumentsMode::Cloned : ArgumentsMode::FakeValues;
++    // Cloning can allocate. Finish walking the managed chain first.
++    return JSValue(ClonedArguments::createWithMachineFrame(target->lexicalGlobalObject(vm),
++        const_cast<CallFrame*>(target), mode));
++#else
+     RetrieveArgumentsFunctor functor(vm, functionObj);
+     if (callFrame)
+         StackVisitor::visit(callFrame, vm, functor);
+     return functor.result();
++#endif
+ }
+
+ // https://github.com/claudepache/es-legacy-function-reflection/blob/master/spec.md#get-functionprototypearguments
+@@ -271,12 +294,19 @@
+
+     NODELETE JSValue result() const { return m_result; }
+
++#if !CPU(CHERI_PURECAP)
+     NODELETE IterationStatus operator()(StackVisitor& visitor) const
+     {
+-        if (!visitor->callee().isCell())
++        return visitCallee(visitor->callee());
++    }
++#endif
++
++    NODELETE IterationStatus visitCallee(JSValue value) const
++    {
++        if (!value.isCell())
+             return IterationStatus::Continue;
+
+-        JSCell* callee = visitor->callee().asCell();
++        JSCell* callee = value.asCell();
+
+         if (!m_hasFoundFrame && callee != m_targetCallee)
+             return IterationStatus::Continue;
+@@ -310,8 +340,15 @@
+ static JSValue retrieveCallerFunction(VM& vm, CallFrame* callFrame, JSFunction* functionObj)
+ {
+     RetrieveCallerFunctionFunctor functor(functionObj);
++#if CPU(CHERI_PURECAP)
++    UNUSED_PARAM(vm);
++    StackVisitor::visitFrom(callFrame, [&](const CallFrame& frame, size_t) {
++        return functor.visitCallee(frame.callee()) == IterationStatus::Continue;
++    });
++#else
+     if (callFrame)
+         StackVisitor::visit(callFrame, vm, functor);
++#endif
+     return functor.result();
+ }
+
+--- a/Source/JavaScriptCore/runtime/ClonedArguments.cpp
++++ b/Source/JavaScriptCore/runtime/ClonedArguments.cpp
+@@ -110,10 +110,16 @@
+ {
+     JSFunction* callee;
+     
++#if CPU(CHERI_PURECAP)
++    RELEASE_ASSERT(!inlineCallFrame);
++    callee = uncheckedDowncast<JSFunction>(targetFrame->jsCallee());
++#else
+     if (inlineCallFrame)
+         callee = uncheckedDowncast<JSFunction>(inlineCallFrame->calleeRecovery.recover(targetFrame));
+     else
+         callee = uncheckedDowncast<JSFunction>(targetFrame->jsCallee());
++
++#endif
+
+     ClonedArguments* result = nullptr;
+
+@@ -128,6 +134,7 @@
+     unsigned length = 0; // Initialize because VC needs it.
+     switch (mode) {
+     case ArgumentsMode::Cloned: {
++#if !CPU(CHERI_PURECAP)
+         if (inlineCallFrame) {
+             if (inlineCallFrame->argumentCountRegister.isValid())
+                 length = targetFrame->r(inlineCallFrame->argumentCountRegister).unboxedInt32();
+@@ -140,7 +147,9 @@
+
+             for (unsigned i = length; i--;)
+                 result->putDirectIndex(globalObject, i, inlineCallFrame->m_argumentsWithFixup[i + 1].recover(targetFrame));
+-        } else {
++        } else
++#endif
++        {
+             length = targetFrame->argumentCount();
+             result = createEmptyWithAssert(globalObject, callee, length);
+             if (!result)
+--- a/Source/JavaScriptCore/runtime/JSGlobalObject.cpp
++++ b/Source/JavaScriptCore/runtime/JSGlobalObject.cpp
+@@ -59,6 +59,9 @@
+ #include "BuiltinNames.h"
+ #include "ChainedWatchpoint.h"
+ #include "ClonedArguments.h"
++#if CPU(CHERI_PURECAP)
++#include "StackVisitor.h"
++#endif
+ #include "CodeBlock.h"
+ #include "CodeBlockSetInlines.h"
+ #include "ConsoleClient.h"
+@@ -469,6 +472,13 @@
+     if (callFrame->argument(0).asBoolean())
+         return JSValue::encode(jsUndefined());
+
++#if CPU(CHERI_PURECAP)
++    UNUSED_PARAM(globalObject);
++    auto* caller = callFrame->callerFrame();
++    CodeBlock* codeBlock = caller ? caller->codeBlock() : nullptr;
++    RELEASE_ASSERT(codeBlock && caller->bytecodeIndex());
++    auto lineColumn = codeBlock->lineColumnForBytecodeIndex(caller->bytecodeIndex());
++#else
+     bool iteratedOnce = false;
+     CodeBlock* codeBlock = nullptr;
+     LineColumn lineColumn;
+@@ -483,6 +493,7 @@
+         codeBlock = visitor->codeBlock();
+         return IterationStatus::Done;
+     });
++#endif
+     RELEASE_ASSERT(!!codeBlock);
+     RELEASE_ASSERT_WITH_MESSAGE(false, "JS assertion failed at line %u in:\n%s\n", lineColumn.line, codeBlock->sourceCodeForTools());
+     return JSValue::encode(jsUndefined());
+@@ -3679,6 +3690,17 @@
+ static bool incumbentRealmIs(VM& vm, JSGlobalObject* target)
+ {
+     bool result = false;
++#if CPU(CHERI_PURECAP)
++    StackVisitor::visitFrom(vm.topCallFrame, [&](const CallFrame& frame, size_t) {
++        auto* block = frame.codeBlock();
++        if (frame.isNativeCalleeFrame() || !block)
++            return true;
++        if (auto* function = dynamicDowncast<FunctionExecutable>(block->ownerExecutable()); function && function->isBuiltinFunction())
++            return true;
++        result = block->globalObject() == target;
++        return !result;
++    });
++#else
+     StackVisitor::visit(vm.topCallFrame, vm, [&](StackVisitor& visitor) {
+         if (visitor->isNativeCalleeFrame())
+             return IterationStatus::Continue;
+@@ -3692,6 +3714,7 @@
+         }
+         return IterationStatus::Continue;
+     });
++#endif
+     return result;
+ }
+
+--- a/Source/JavaScriptCore/runtime/JSGlobalObjectFunctions.cpp
++++ b/Source/JavaScriptCore/runtime/JSGlobalObjectFunctions.cpp
+@@ -854,9 +854,14 @@
+ static CodeBlock* getCallerCodeBlock(CallFrame* callFrame)
+ {
+     CallFrame* callerFrame = callFrame->callerFrame();
++#if CPU(CHERI_PURECAP)
++    if (!callerFrame)
++        return nullptr;
++#else
+     CodeOrigin codeOrigin = callerFrame->codeOrigin();
+     if (codeOrigin && codeOrigin.inlineCallFrame())
+         return baselineCodeBlockForInlineCallFrame(codeOrigin.inlineCallFrame());
++#endif
+     if (callerFrame->isNativeCalleeFrame())
+         return nullptr;
+     return callerFrame->codeBlock();
