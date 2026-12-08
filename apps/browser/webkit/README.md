@@ -114,6 +114,16 @@ conventional stack-walker calls in `Error.cpp`, `FunctionPrototype.cpp`, and
 `JSGlobalObject.cpp`, plus type mismatches in `MicrotaskQueueInlines.h` and a
 missing keep-alive scope in `ObjectConstructorInlines.h`.
 
+The next pass ports those error-location, function reflection, and realm
+lookups to managed frames. Purecap cloned arguments read the typed argument
+slots after the stack walk. The keep-alive scope holds the entire typed
+`JSValue` in memory. Queued microtasks retain all three arguments and store
+the dispatcher flag separately from the capability.
+
+The next translation unit exposed conventional register access in
+`CommonSlowPaths.cpp`. JavaScriptCore archive linking and the loaded
+script and collection tests remain pending.
+
 In that directory, bootstrap, SpiceOS threads, ICU, WebKit configuration, and the
 fresh WTF archive build passed. Generic `FindThreads` still fails as expected;
 the explicit SpiceOS adapter passes instead. The first JSC archive attempt failed;
