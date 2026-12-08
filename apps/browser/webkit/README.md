@@ -66,7 +66,8 @@ python3 tools/configure_webkit_spiceos.py --webkit build/webkit-jsc-source \
 
 The Make target also accepts a pinned checkout and a dedicated output directory.
 Use a checkout at revision `78c26c626da9a882c878c9e055c1a148d093eb3c` with
-the JSCOnly sources, CMake files, and generator scripts present. For example:
+the JSCOnly sources, `Source/CMakeLists.txt`, CMake modules, and generator
+scripts present. The following command uses the local pinned checkout.
 
 ```sh
 make build-javascriptcore-spiceos \
@@ -74,6 +75,28 @@ make build-javascriptcore-spiceos \
   WEBKIT_CMAKE_OUTPUT=build/runtime/newlib-purecap/webkit-jsc-marked-vector \
   WEBKIT_JOBS=3
 ```
+
+### MarkedVector and managed frame checks (2026-12-08)
+
+Purecap `MarkedVector` uses separate pointer and JavaScript value storage
+formats. It receives the inline array capability from the derived vector and
+uses the boxed API value as the GC root when registering pointer storage.
+Managed call frames return `JSValue` to WebKit callers and expose optional
+slot reads to the interpreter and API adapters.
+
+The target compiler accepted the affected runtime, C API and inspector units.
+The offset-table and C-loop host tests passed. The loaded runtime fixture
+emitted all 36 WebKit-specific success markers in CHERI QEMU. The aggregate
+`test-webkit-runtime` target timed out waiting for separate kernel markers.
+
+The clean build regenerated LLInt and linked WTF before reaching a conventional
+stack-walker call in `ScriptCallStackFactory.cpp`. The inspector now uses the
+managed interpreter's stack trace for purecap console and script stack
+capture. The patched inspector translation unit passes the target compile check.
+The next archive attempt reached the native stack and call-site implementations
+in `CLoopStack.cpp` and `CallFrame.cpp`. It also found that the inspector's
+debugger script map has a 160-byte entry against WTF's 150-byte limit.
+Application linking, source evaluation, and live collection are still pending.
 
 In that directory, bootstrap, SpiceOS threads, ICU, WebKit configuration, and the
 fresh WTF archive build passed. Generic `FindThreads` still fails as expected;
