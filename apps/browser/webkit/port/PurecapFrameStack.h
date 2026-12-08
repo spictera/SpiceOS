@@ -64,11 +64,11 @@ public:
 	void* returnPCForInspection() const { return reinterpret_cast<void*>(m_header.returnPC); }
 	inline CallSiteIndex callSiteIndex() const;
 	inline bool setCallSiteIndex(CallSiteIndex);
-#if __has_include(<JavaScriptCore/SourceOrigin.h>)
-	SourceOrigin callerSourceOrigin(VM&) const { return SourceOrigin(); }
-#else
 	SourceOrigin callerSourceOrigin(VM&) const;
-#endif
+	static JSGlobalObject* globalObjectOfClosestCodeBlock(VM&, CallFrame*);
+	WTF::String friendlyFunctionName();
+	void dump(WTF::PrintStream&) const;
+	const char* describeFrame();
 	inline CallFrame* reserveVarargsCallee(size_t argumentCapacityIncludingThis);
 	CallFrame* callerFrame() { return m_ownedCaller.get(); }
 	const CallFrame* callerFrame() const{return m_ownedCaller.get();}

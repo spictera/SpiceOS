@@ -1,0 +1,137 @@
+--- a/Source/JavaScriptCore/interpreter/CallFrame.cpp
++++ b/Source/JavaScriptCore/interpreter/CallFrame.cpp
+@@ -34,6 +34,9 @@
+ #include "JSWebAssemblyInstance.h"
+ #include "JSWebAssemblyModule.h"
+ #include "LLIntPCRanges.h"
++#if CPU(CHERI_PURECAP)
++#include "StackVisitor.h"
++#endif
+ #include "NativeCallee.h"
+ #include "VMEntryRecord.h"
+ #include "VMEntryScopeInlines.h"
+@@ -45,6 +48,7 @@
+
+ namespace JSC {
+
++#if !CPU(CHERI_PURECAP)
+ bool CallFrame::callSiteBitsAreBytecodeOffset() const
+ {
+     ASSERT(codeBlock());
+@@ -255,6 +259,41 @@
+     return nullptr;
+ }
+
++#else
++SourceOrigin CallFrame::callerSourceOrigin(VM&) const
++{
++    RELEASE_ASSERT(callee().isCell());
++    SourceOrigin origin;
++    StackVisitor::visitFrom(this, [&](const CallFrame& frame, size_t depth) {
++        auto* block = frame.codeBlock();
++        if (!depth || frame.isNativeCalleeFrame() || !block)
++            return true;
++        if (block->codeType() == FunctionCode && block->unlinkedCodeBlock()->isBuiltinFunction())
++            return true;
++        origin = block->ownerExecutable()->sourceOrigin();
++        return false;
++    });
++    return origin;
++}
++
++JSGlobalObject* CallFrame::globalObjectOfClosestCodeBlock(VM& vm, CallFrame* callFrame)
++{
++    JSGlobalObject* globalObject = nullptr;
++    StackVisitor::visitFrom(callFrame, [&](const CallFrame& frame, size_t) {
++        auto* block = frame.codeBlock();
++        if (frame.isNativeCalleeFrame() || !block)
++            return true;
++        if (block->codeType() == FunctionCode && block->unlinkedCodeBlock()->isBuiltinFunction())
++            return true;
++        globalObject = block->globalObject();
++        return false;
++    });
++    if (globalObject)
++        return globalObject;
++    return vm.entryScope ? vm.entryScope->globalObject() : nullptr;
++}
++#endif
++
+ String CallFrame::friendlyFunctionName()
+ {
+     if (this->isNativeCalleeFrame())
+@@ -361,6 +400,7 @@
+     return buffer;
+ }
+
++#if !CPU(CHERI_PURECAP)
+ void CallFrame::convertToZombieFrame(VM& vm, CodeBlock* codeBlockToKeepAliveUntilFrameIsUnwound)
+ {
+     ASSERT(!isEmptyTopLevelCallFrameForDebugger());
+@@ -419,6 +459,8 @@
+     return nullptr;
+ }
+
++#endif
++
+ bool isFromJSCode(void* returnAddress)
+ {
+     UNUSED_PARAM(returnAddress);
+--- a/Source/JavaScriptCore/interpreter/CLoopStack.cpp
++++ b/Source/JavaScriptCore/interpreter/CLoopStack.cpp
+@@ -151,11 +151,14 @@
+         grow(m_end);
+ }
+
++#if !CPU(CHERI_PURECAP)
+ bool CLoopStack::isSafeToRecurse() const
+ {
+     void* reservationLimit = reinterpret_cast<int8_t*>(reservationTop() + m_softReservedZoneSizeInRegisters);
+     return !vm().topCallFrame || (vm().topCallFrame->topOfFrame() > reservationLimit);
+ }
++
++#endif
+
+ size_t CLoopStack::committedByteCount()
+ {
+--- a/Source/JavaScriptCore/interpreter/CLoopStack.h
++++ b/Source/JavaScriptCore/interpreter/CLoopStack.h
+@@ -76,7 +76,9 @@
+         size_t size() const { return highAddress() - lowAddress(); }
+
+         void setSoftReservedZoneSize(size_t);
++#if !CPU(CHERI_PURECAP)
+         bool isSafeToRecurse() const;
++#endif
+
+     private:
+         StackManager& stackManager() const;
+--- a/Source/JavaScriptCore/runtime/VMInlines.h
++++ b/Source/JavaScriptCore/runtime/VMInlines.h
+@@ -68,7 +68,8 @@
+ bool VM::isSafeToRecurseSoft() const
+ {
+     bool safe = isSafeToRecurse(softStackLimit());
+-#if ENABLE(C_LOOP)
++#if ENABLE(C_LOOP) && !CPU(CHERI_PURECAP)
++    // Managed frames are bounded by the purecap dispatch loop.
+     safe = safe && cloopStack().isSafeToRecurse();
+ #endif
+     return safe;
+--- a/Source/JavaScriptCore/interpreter/StackVisitor.cpp
++++ b/Source/JavaScriptCore/interpreter/StackVisitor.cpp
+@@ -26,6 +26,8 @@
+ #include "config.h"
+ #include "StackVisitor.h"
+
++#if !CPU(CHERI_PURECAP)
++
+ #include "ClonedArguments.h"
+ #include "DebuggerPrimitives.h"
+ #include "ExecutableBaseInlines.h"
+@@ -660,3 +662,5 @@
+ }
+
+ } // namespace JSC
++
++#endif // !CPU(CHERI_PURECAP)

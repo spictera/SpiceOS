@@ -1,0 +1,100 @@
+--- a/Source/JavaScriptCore/parser/SourceTaintedness.cpp
++++ b/Source/JavaScriptCore/parser/SourceTaintedness.cpp
+@@ -47,17 +47,34 @@
+     return { };
+ }
+
+-static SourceProvider* sourceProviderIfCouldBeTainted(StackVisitor& visitor)
++template<typename Visitor>
++static bool visitTaintFrames(VM& vm, CallFrame* callFrame, Visitor&& visitor)
+ {
++#if CPU(CHERI_PURECAP)
++    UNUSED_PARAM(vm);
++    // Managed entry rejects re-entry, so the bottom owned frame ends the entry.
++    auto result = StackVisitor::visitFrom(callFrame, [&](const CallFrame& frame, size_t) {
++        auto* block = frame.isNativeCalleeFrame() ? nullptr : frame.codeBlock();
++        return visitor(block, nullptr, !frame.callerFrame()) == IterationStatus::Continue;
++    });
++    return result == PurecapWalkResult::Complete || result == PurecapWalkResult::Stopped;
++#else
++    StackVisitor::visit(callFrame, vm, [&](StackVisitor& stack) {
++        SourceProvider* wasmProvider = nullptr;
+ #if ENABLE(WEBASSEMBLY)
+-    if (visitor->callFrame()->callee().isNativeCallee() && visitor->callFrame()->wasmInstance()) {
+-        JSWebAssemblyInstance* instance = std::bit_cast<JSWebAssemblyInstance*>(*visitor->callFrame()->addressOfCodeBlock());
+-        auto* sourceProvider = instance->sourceProvider();
+-        return sourceProvider->couldBeTainted() ? sourceProvider : nullptr;
+-    }
++        if (stack->callFrame()->callee().isNativeCallee() && stack->callFrame()->wasmInstance())
++            wasmProvider = std::bit_cast<JSWebAssemblyInstance*>(*stack->callFrame()->addressOfCodeBlock())->sourceProvider();
+ #endif
++        return visitor(stack->codeBlock(), wasmProvider, stack->callerIsEntryFrame());
++    });
++    return true;
++#endif
++}
+
+-    auto* codeBlock = visitor->codeBlock();
++static SourceProvider* sourceProviderIfCouldBeTainted(CodeBlock* codeBlock, SourceProvider* wasmProvider)
++{
++    if (wasmProvider)
++        return wasmProvider->couldBeTainted() ? wasmProvider : nullptr;
+     if (!codeBlock || !codeBlock->couldBeTainted())
+         return nullptr;
+     return codeBlock->source().provider();
+@@ -70,8 +87,8 @@
+     auto result = SourceTaintedness::forEveryKind(SourceTaintedOrigin::IndirectlyTaintedByHistory);
+
+     URL sourceURL;
+-    StackVisitor::visit(callFrame, vm, [&](StackVisitor& visitor) -> IterationStatus {
+-        auto* sourceProvider = sourceProviderIfCouldBeTainted(visitor);
++    visitTaintFrames(vm, callFrame, [&](CodeBlock* codeBlock, SourceProvider* wasmProvider, bool) {
++        auto* sourceProvider = sourceProviderIfCouldBeTainted(codeBlock, wasmProvider);
+         if (!sourceProvider)
+             return IterationStatus::Continue;
+
+@@ -107,8 +124,8 @@
+         return { };
+
+     auto result = SourceTaintedness::forEveryKind(SourceTaintedOrigin::IndirectlyTaintedByHistory);
+-    StackVisitor::visit(callFrame, vm, [&](StackVisitor& visitor) -> IterationStatus {
+-        auto* sourceProvider = sourceProviderIfCouldBeTainted(visitor);
++    visitTaintFrames(vm, callFrame, [&](CodeBlock* codeBlock, SourceProvider* wasmProvider, bool) {
++        auto* sourceProvider = sourceProviderIfCouldBeTainted(codeBlock, wasmProvider);
+         if (!sourceProvider)
+             return IterationStatus::Continue;
+
+@@ -140,13 +157,8 @@
+     bool foundPrevalentDomainTaintedCode = false;
+     bool foundOtherNonBuiltinCodeSinceVMEntry = false;
+     bool isBeforeVMEntry = true;
+-    StackVisitor::visit(callFrame, vm, [&](StackVisitor& visitor) -> IterationStatus {
+-        SourceProvider* sourceProvider = nullptr;
+-#if ENABLE(WEBASSEMBLY)
+-        if (visitor->callFrame()->callee().isNativeCallee() && visitor->callFrame()->wasmInstance())
+-            sourceProvider = std::bit_cast<JSWebAssemblyInstance*>(*visitor->callFrame()->addressOfCodeBlock())->sourceProvider();
+-#endif
+-        if (auto* codeBlock = visitor->codeBlock(); codeBlock && !codeBlock->unlinkedCodeBlock()->isBuiltinFunction())
++    bool walked = visitTaintFrames(vm, callFrame, [&](CodeBlock* codeBlock, SourceProvider* sourceProvider, bool callerIsEntryFrame) {
++        if (codeBlock && !codeBlock->unlinkedCodeBlock()->isBuiltinFunction())
+             sourceProvider = codeBlock->source().provider();
+
+         if (sourceProvider) {
+@@ -159,7 +171,7 @@
+             if (!mightBeExecutingTaintedCode)
+                 return IterationStatus::Done;
+         }
+-        if (visitor->callerIsEntryFrame()) {
++        if (callerIsEntryFrame) {
+             isBeforeVMEntry = false;
+             if (!mightBeExecutingTaintedCode)
+                 return IterationStatus::Done;
+@@ -167,7 +179,7 @@
+         return IterationStatus::Continue;
+     });
+
+-    return foundPrevalentDomainTaintedCode || !foundOtherNonBuiltinCodeSinceVMEntry;
++    return !walked || foundPrevalentDomainTaintedCode || !foundOtherNonBuiltinCodeSinceVMEntry;
+ }
+
+ } // namespace JSC

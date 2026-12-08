@@ -146,22 +146,6 @@
      template<typename U>
      Status slowAppend(U v) { return Base::slowAppend(std::bit_cast<JSValue>(v)); }
  #else
-@@ -506,6 +527,7 @@
-     T m_inlineBuffer[inlineCapacity] { };
- };
-
-+#if !CPU(CHERI_PURECAP)
- template<size_t passedInlineCapacity>
- class MarkedArgumentBufferWithSize : public MarkedVector<JSValue, passedInlineCapacity, RecordOverflow> {
-     WTF_MAKE_NONCOPYABLE(MarkedArgumentBufferWithSize);
-@@ -519,6 +541,7 @@
- };
-
- using MarkedArgumentBuffer = MarkedArgumentBufferWithSize<8>;
-+#endif
-
- } // namespace JSC
-
 --- a/Source/JavaScriptCore/runtime/MarkedVector.cpp
 +++ b/Source/JavaScriptCore/runtime/MarkedVector.cpp
 @@ -41,7 +41,7 @@

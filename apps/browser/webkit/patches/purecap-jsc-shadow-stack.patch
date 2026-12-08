@@ -1,0 +1,49 @@
+--- a/Source/JavaScriptCore/interpreter/ShadowChicken.cpp
++++ b/Source/JavaScriptCore/interpreter/ShadowChicken.cpp
+@@ -28,6 +28,9 @@
+
+ #include "CodeBlock.h"
+ #include "ShadowChickenInlines.h"
++#if CPU(CHERI_PURECAP)
++#include "StackVisitor.h"
++#endif
+ #include "VMTrapsInlines.h"
+ #include <wtf/ListDump.h>
+ #include <wtf/TZoneMallocInlines.h>
+@@ -113,6 +116,28 @@
+
+ void ShadowChicken::update(VM& vm, CallFrame* callFrame)
+ {
++#if CPU(CHERI_PURECAP)
++    UNUSED_PARAM(vm);
++    // Managed frames live in separate allocations. Snapshot the owned caller
++    // chain directly; the managed dispatcher has no tail-deletion packet stream.
++    m_logCursor = m_log;
++    m_stack.clear();
++    auto result = StackVisitor::visitFrom(callFrame, [&](const CallFrame& frame, size_t) {
++        auto callee = frame.callee();
++        if (!callee.isObject())
++            return true;
++        auto* block = frame.codeBlock();
++        JSScope* scope = nullptr;
++        if (block && block->wasCompiledWithDebuggingOpcodes() && block->scopeRegister().isValid())
++            scope = frame.scope(block->scopeRegister().offset());
++        m_stack.append(Frame(uncheckedDowncast<JSObject>(callee.asCell()), const_cast<CallFrame*>(&frame),
++            false, frame.thisValue(), scope, block, frame.callSiteIndex()));
++        return true;
++    });
++    if (result != PurecapWalkResult::Complete)
++        m_stack.clear();
++    m_stack.reverse();
++#else
+     if (ShadowChickenInternal::verbose) {
+         dataLog("Running update on: ", *this, "\n");
+         WTFReportBacktrace();
+@@ -444,6 +469,7 @@
+
+     if (ShadowChickenInternal::verbose)
+         dataLog("    After clean-up: ", *this, "\n");
++#endif
+ }
+
+ // We don't need a SlotVisitor version of this because ShadowChicken is only used by the

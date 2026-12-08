@@ -1,0 +1,119 @@
+--- a/Source/JavaScriptCore/inspector/agents/InspectorDebuggerAgent.h
++++ b/Source/JavaScriptCore/inspector/agents/InspectorDebuggerAgent.h
+@@ -45,6 +45,7 @@
+ #include <wtf/Noncopyable.h>
+ #include <wtf/RefPtr.h>
+ #include <wtf/TZoneMalloc.h>
++#include <memory>
+ #include <wtf/Vector.h>
+ #include <wtf/WeakPtr.h>
+
+@@ -257,7 +258,7 @@
+
+     JSC::Debugger& m_debugger;
+     const CheckedRef<InjectedScriptManager> m_injectedScriptManager;
+-    HashMap<JSC::SourceID, JSC::Debugger::Script> m_scripts;
++    HashMap<JSC::SourceID, std::unique_ptr<JSC::Debugger::Script>> m_scripts;
+
+     struct BlackboxedScript {
+         String url;
+--- a/Source/JavaScriptCore/inspector/agents/InspectorDebuggerAgent.cpp
++++ b/Source/JavaScriptCore/inspector/agents/InspectorDebuggerAgent.cpp
+@@ -295,7 +295,7 @@
+         listener->debuggerWasEnabled();
+
+     for (auto& [sourceID, script] : m_scripts)
+-        setBlackboxConfiguration(sourceID, script);
++        setBlackboxConfiguration(sourceID, *script);
+ }
+
+ void InspectorDebuggerAgent::internalDisable(bool isBeingDestroyed)
+@@ -587,7 +587,8 @@
+
+     auto locations = JSON::ArrayOf<Protocol::Debugger::Location>::create();
+
+-    for (auto& [sourceID, script] : m_scripts) {
++    for (auto& [sourceID, scriptRef] : m_scripts) {
++        const auto& script = *scriptRef;
+         String scriptURLForBreakpoints = !script.sourceURL.isEmpty() ? script.sourceURL : script.url;
+         if (!protocolBreakpoint->matchesScriptURL(scriptURLForBreakpoints))
+             continue;
+@@ -632,7 +633,7 @@
+
+     auto debuggerBreakpoint = protocolBreakpoint->createDebuggerBreakpoint(m_nextDebuggerBreakpointID++, sourceID);
+
+-    if (!resolveBreakpoint(scriptIterator->value, debuggerBreakpoint))
++    if (!resolveBreakpoint(*scriptIterator->value, debuggerBreakpoint))
+         return makeUnexpected("Could not resolve breakpoint"_s);
+
+     if (!setBreakpoint(debuggerBreakpoint))
+@@ -1073,7 +1074,7 @@
+
+     auto debuggerBreakpoint = protocolBreakpoint->createDebuggerBreakpoint(m_nextDebuggerBreakpointID++, sourceID);
+
+-    if (!resolveBreakpoint(scriptIterator->value, debuggerBreakpoint)) {
++    if (!resolveBreakpoint(*scriptIterator->value, debuggerBreakpoint)) {
+         m_debugger.continueProgram();
+         m_frontendDispatcher->resumed();
+         return makeUnexpected("Could not resolve breakpoint"_s);
+@@ -1104,7 +1105,7 @@
+     if (it == m_scripts.end())
+         return makeUnexpected("Missing script for given scriptId"_s);
+
+-    return ContentSearchUtilities::searchInTextByLines(it->value.source, query, caseSensitive.value_or(false), isRegex.value_or(false));
++    return ContentSearchUtilities::searchInTextByLines(it->value->source, query, caseSensitive.value_or(false), isRegex.value_or(false));
+ }
+
+ Protocol::ErrorStringOr<String> InspectorDebuggerAgent::getScriptSource(const Protocol::Debugger::ScriptId& scriptId)
+@@ -1113,7 +1114,7 @@
+     if (it == m_scripts.end())
+         return makeUnexpected("Missing script for given scriptId"_s);
+
+-    return it->value.source;
++    return it->value->source;
+ }
+
+ Protocol::ErrorStringOr<Ref<Protocol::Debugger::FunctionDetails>> InspectorDebuggerAgent::getFunctionDetails(const String& functionId)
+@@ -1162,11 +1163,11 @@
+         return makeUnexpected("Missing script for scriptId in given start"_s);
+
+     // FIXME: Support breakpoints in WebAssembly.
+-    if (scriptTypeForScript(scriptIterator->value) == Protocol::Debugger::ScriptType::WebAssembly)
++    if (scriptTypeForScript(*scriptIterator->value) == Protocol::Debugger::ScriptType::WebAssembly)
+         return makeUnexpected("WebAssembly breakpoints are not supported"_s);
+
+     auto protocolLocations = JSON::ArrayOf<Protocol::Debugger::Location>::create();
+-    m_debugger.forEachBreakpointLocation(startSourceID, scriptIterator->value.sourceProvider.get(), startLineNumber, startColumnNumber, endLineNumber, endColumnNumber, [&] (int lineNumber, int columnNumber) {
++    m_debugger.forEachBreakpointLocation(startSourceID, scriptIterator->value->sourceProvider.get(), startLineNumber, startColumnNumber, endLineNumber, endColumnNumber, [&] (int lineNumber, int columnNumber) {
+         auto protocolLocation = Protocol::Debugger::Location::create()
+             .setScriptId(String::number(startSourceID))
+             .setLineNumber(lineNumber)
+@@ -1518,7 +1519,8 @@
+         m_blackboxedScripts.append(WTF::move(blackboxedScript));
+     }
+
+-    for (auto& [sourceID, script] : m_scripts) {
++    for (auto& [sourceID, scriptRef] : m_scripts) {
++        const auto& script = *scriptRef;
+         if (JSC::Debugger::isWebKitInjectedScript(script.sourceURL))
+             continue;
+
+@@ -1608,7 +1610,8 @@
+
+     m_pauseForInternalScripts = shouldPause;
+
+-    for (auto& [sourceID, script] : m_scripts) {
++    for (auto& [sourceID, scriptRef] : m_scripts) {
++        const auto& script = *scriptRef;
+         if (!script.isInternalScript)
+             continue;
+
+@@ -1846,7 +1849,7 @@
+
+     m_frontendDispatcher->scriptParsed(scriptIDStr, script.url, script.startLine, script.startColumn, script.endLine, script.endColumn, injectedScriptManager().injectedScriptIdFor(globalObject), scriptTypeForScript(script), script.isContentScript, sourceURL, sourceMappingURL, script.displayName, requestId);
+
+-    m_scripts.set(sourceID, script);
++    m_scripts.set(sourceID, std::make_unique<JSC::Debugger::Script>(script));
+
+     // FIXME: Support breakpoints and blackboxing in WebAssembly.
+     if (scriptTypeForScript(script) == Protocol::Debugger::ScriptType::WebAssembly)

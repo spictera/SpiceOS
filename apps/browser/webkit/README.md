@@ -98,6 +98,22 @@ in `CLoopStack.cpp` and `CallFrame.cpp`. It also found that the inspector's
 debugger script map has a 160-byte entry against WTF's 150-byte limit.
 Application linking, source evaluation, and live collection are still pending.
 
+The follow-up moves call-site diagnostics, source lookup, and debugger
+stack capture to the managed caller chain. Purecap keeps the native C++
+recursion check and uses the managed dispatcher's frame limit for JavaScript
+frames. The debugger owns script records separately from its hash table.
+The capability-aware `MarkedVector` now backs argument buffers, including
+the varargs paths that register spilled values with the collector. Source
+taint queries read the managed chain and treat a failed prevalent-domain
+walk conservatively.
+
+Runtime staging and the 36 WebKit-specific CHERI QEMU fixture checks passed.
+Target compiler checks also passed for the affected interpreter, inspector,
+parser, and runtime translation units. Additional target checks found
+conventional stack-walker calls in `Error.cpp`, `FunctionPrototype.cpp`, and
+`JSGlobalObject.cpp`, plus type mismatches in `MicrotaskQueueInlines.h` and a
+missing keep-alive scope in `ObjectConstructorInlines.h`.
+
 In that directory, bootstrap, SpiceOS threads, ICU, WebKit configuration, and the
 fresh WTF archive build passed. Generic `FindThreads` still fails as expected;
 the explicit SpiceOS adapter passes instead. The first JSC archive attempt failed;
