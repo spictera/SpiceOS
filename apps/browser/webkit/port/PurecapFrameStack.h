@@ -33,51 +33,6 @@ class SourceOrigin;
 class PurecapFrameStack;
 class VM;
 
-class PurecapArgumentValue {
-	JSValue m_value;
-	bool m_present { false };
-public:
-	constexpr PurecapArgumentValue() = default;
-	PurecapArgumentValue(std::optional<JSValue> opt)
-		: m_value(opt ? *opt : jsUndefined()), m_present(opt.has_value()) {}
-	PurecapArgumentValue(JSValue val, bool present = true)
-		: m_value(val), m_present(present) {}
-
-	operator JSValue() const { return m_present ? m_value : jsUndefined(); }
-	operator std::optional<JSValue>() const { return m_present ? std::optional<JSValue>(m_value) : std::nullopt; }
-
-	const JSValue* operator->() const { return &m_value; }
-	const JSValue& operator*() const { return m_value; }
-
-	explicit operator bool() const { return m_present; }
-	bool has_value() const { return m_present; }
-	JSValue value() const { return m_present ? m_value : jsUndefined(); }
-	JSValue value_or(JSValue fallback) const { return m_present ? m_value : fallback; }
-
-	bool isCell() const { return m_value.isCell(); }
-	bool isUndefined() const { return m_present ? m_value.isUndefined() : true; }
-	bool isNull() const { return m_value.isNull(); }
-	bool isUndefinedOrNull() const { return m_present ? m_value.isUndefinedOrNull() : true; }
-	bool isBoolean() const { return m_value.isBoolean(); }
-	bool isNumber() const { return m_value.isNumber(); }
-	bool isInt32() const { return m_value.isInt32(); }
-	bool isDouble() const { return m_value.isDouble(); }
-	bool isString() const { return m_value.isString(); }
-	bool isSymbol() const { return m_value.isSymbol(); }
-	bool isObject() const { return m_value.isObject(); }
-	bool isCallable() const { return m_value.isCallable(); }
-	bool isEmpty() const { return m_value.isEmpty(); }
-	JSCell* asCell() const { return m_value.asCell(); }
-	int32_t asInt32() const { return m_value.asInt32(); }
-	double asDouble() const { return m_value.asDouble(); }
-	double asNumber() const { return m_value.asNumber(); }
-	bool asBoolean() const { return m_value.asBoolean(); }
-	inline bool toBoolean(JSGlobalObject* g) const { return m_value.toBoolean(g); }
-	inline double toIntegerOrInfinity(JSGlobalObject* g) const { return m_value.toIntegerOrInfinity(g); }
-	inline JSObject* getObject() const;
-	JSValue jsValue() const { return m_present ? m_value : jsUndefined(); }
-};
-
 class CallFrame final {
 	friend class PurecapFrameStack;
 	friend class ArgList;
@@ -123,13 +78,15 @@ public:
 			frame = frame->callerFrame();
 		return frame;
 	}
-	PurecapArgumentValue thisValue() const{auto v=view();return v?v->thisValue():std::nullopt;}
-	PurecapArgumentValue argument(size_t i) const{auto v=view();return v?v->argument(i):std::nullopt;}
-	PurecapArgumentValue local(size_t i) const{auto v=view();return v?v->local(i):std::nullopt;}
+	std::optional<JSValue> thisValueSlot() const { auto v = view(); return v ? v->thisValue() : std::nullopt; }
+	JSValue thisValue() const { return thisValueSlot().value_or(jsUndefined()); }
+	std::optional<JSValue> argumentSlot(size_t i) const { auto v = view(); return v ? v->argument(i) : std::nullopt; }
+	JSValue argument(size_t i) const { return argumentSlot(i).value_or(jsUndefined()); }
+	std::optional<JSValue> local(size_t i) const { auto v = view(); return v ? v->local(i) : std::nullopt; }
 	JSValue getArgumentUnsafe(size_t index) const
 	{
 		// DirectArguments also copies slots for missing formal parameters.
-		return argument(index).value_or(jsUndefined());
+		return argument(index);
 	}
 	JSValue uncheckedArgument(size_t index) const
 	{
@@ -139,7 +96,7 @@ public:
 	}
 	JSValue newTarget() const
 	{
-		auto value = thisValue();
+		auto value = thisValueSlot();
 		if (!value)
 			std::abort();
 		return *value;
@@ -168,10 +125,10 @@ public:
 		if (logicalSlot == static_cast<int>(CallFrameSlot::callee))
 			return isNativeCalleeFrame() ? std::nullopt : std::optional<JSValue>(callee());
 		if (logicalSlot == thisArgumentOffset())
-			return thisValue();
+			return thisValueSlot();
 		if (logicalSlot < thisArgumentOffset() || logicalSlot >= FirstConstantRegisterIndex - 1)
 			return std::nullopt;
-		return argument(static_cast<size_t>(logicalSlot - static_cast<int>(CallFrameSlot::firstArgument)));
+		return argumentSlot(static_cast<size_t>(logicalSlot - static_cast<int>(CallFrameSlot::firstArgument)));
 	}
 
 	bool canWriteValueRegister(int logicalSlot) const
@@ -544,7 +501,5 @@ inline CallFrame* CallFrame::reserveVarargsCallee(size_t argumentCapacityIncludi
 		pending->m_isVarargsReservation = true;
 	return pending;
 }
-
-inline JSObject* PurecapArgumentValue::getObject() const { return m_value.getObject(); }
 
 }

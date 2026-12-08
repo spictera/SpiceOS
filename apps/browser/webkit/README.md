@@ -64,6 +64,17 @@ python3 tools/configure_webkit_spiceos.py --webkit build/webkit-jsc-source \
   --output build/runtime/newlib-purecap/webkit-jsc-isolated --build-jsc --jobs 4
 ```
 
+The Make target also accepts a pinned checkout and a dedicated output directory.
+Use a checkout at revision `78c26c626da9a882c878c9e055c1a148d093eb3c` with
+the JSCOnly sources, CMake files, and generator scripts present. For example:
+
+```sh
+make build-javascriptcore-spiceos \
+  WEBKIT_SOURCE=build/webkit-jsc-pinned \
+  WEBKIT_CMAKE_OUTPUT=build/runtime/newlib-purecap/webkit-jsc-marked-vector \
+  WEBKIT_JOBS=3
+```
+
 In that directory, bootstrap, SpiceOS threads, ICU, WebKit configuration, and the
 fresh WTF archive build passed. Generic `FindThreads` still fails as expected;
 the explicit SpiceOS adapter passes instead. The first JSC archive attempt failed;

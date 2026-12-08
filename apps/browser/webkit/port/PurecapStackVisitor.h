@@ -55,9 +55,9 @@ public:
                 return !value.isCell()||visitor(value.asCell(),frame,depth,slot,index);
             };
             if(!emit(frame.callee(),ValueSlot::Callee,0))return false;
-            if(!emit(*frame.thisValue(),ValueSlot::This,0))return false;
+            if(!emit(frame.thisValue(),ValueSlot::This,0))return false;
             for(size_t i=0;i<frame.argumentCountIncludingThis()-1;i++)
-                if(!emit(*frame.argument(i),ValueSlot::Argument,i))return false;
+                if(!emit(frame.argument(i),ValueSlot::Argument,i))return false;
             for(size_t i=0;i<frame.localCount();i++)
                 if(!emit(*frame.local(i),ValueSlot::Local,i))return false;
             return true;

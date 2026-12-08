@@ -1,6 +1,111 @@
 --- a/Source/JavaScriptCore/runtime/MarkedVector.h
 +++ b/Source/JavaScriptCore/runtime/MarkedVector.h
-@@ -286,14 +286,14 @@
+@@ -106,7 +106,7 @@
+     void overflowCheckNotNeeded() { clearNeedsOverflowCheck(); }
+
+ protected:
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+     // Constructor for a read-write list, to which you may append values.
+     // FIXME: Remove all clients of this API, then remove this API.
+     MarkedVectorBase(size_t inlineCapacity)
+@@ -143,10 +143,19 @@
+         return StorageType::JSCell;
+     }
+
+-    MarkedVectorBase(size_t inlineCapacity, StorageType storageType)
++    MarkedVectorBase(size_t inlineCapacity, StorageType storageType
++#if CPU(CHERI_PURECAP)
++        , void* inlineStorage
++#endif
++        )
+         : m_size(0)
+         , m_capacity(inlineCapacity)
++#if CPU(CHERI_PURECAP)
++        , m_buffer(inlineStorage)
++        , m_inlineStorage(inlineStorage)
++#else
+         , m_buffer(inlineBuffer())
++#endif
+         , m_markSet(nullptr)
+         , m_storageType(storageType)
+     {
+@@ -155,7 +164,12 @@
+
+     void* inlineBuffer()
+     {
++#if CPU(CHERI_PURECAP)
++        // The base capability need not cover the derived inline array.
++        return m_inlineStorage;
++#else
+         return std::bit_cast<uint8_t*>(this) + sizeof(MarkedVectorBase);
++#endif
+     }
+
+     Status expandCapacity();
+@@ -167,7 +181,7 @@
+
+     JS_EXPORT_PRIVATE Status slowAppend(JSValue);
+
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+     template<typename U>
+     requires std::is_same_v<U, JSValueRef>
+     void addMarkSet(U v) { addMarkSet(std::bit_cast<JSValue>(v)); }
+@@ -197,18 +211,18 @@
+         return std::bit_cast<EncodedJSValue*>(m_buffer)[item];
+     }
+
+-    EncodedJSValue* mallocBase()
++    void* mallocBase()
+     {
+         if (m_buffer == inlineBuffer())
+             return nullptr;
+-        return &jsValueSlotFor(0);
++        return m_buffer;
+     }
+
+     void removeFromMarkSetAndDeallocateBuffer()
+     {
+         if (m_markSet)
+             m_markSet->remove(this);
+-        if (EncodedJSValue* base = mallocBase())
++        if (void* base = mallocBase())
+             FastMalloc::free(base);
+     }
+
+@@ -217,7 +231,7 @@
+         removeFromMarkSetAndDeallocateBuffer();
+         m_markSet = nullptr;
+
+-#if CPU(ADDRESS32)
++#if CPU(ADDRESS32) || CPU(CHERI_PURECAP)
+         ASSERT(m_storageType == other.m_storageType);
+ #endif
+
+@@ -233,7 +247,7 @@
+         } else {
+             m_buffer = inlineBuffer();
+             ASSERT(!m_markSet);
+-#if CPU(ADDRESS32)
++#if CPU(ADDRESS32) || CPU(CHERI_PURECAP)
+             if (m_storageType != StorageType::JSValue) {
+                 auto dstSpan = unsafeMakeSpan(std::bit_cast<void**>(m_buffer), size);
+                 auto srcSpan = unsafeMakeSpan(std::bit_cast<void**>(other.m_buffer), size);
+@@ -266,8 +280,11 @@
+     unsigned m_size;
+     unsigned m_capacity;
+     void* m_buffer;
++#if CPU(CHERI_PURECAP)
++    void* const m_inlineStorage;
++#endif
+     ListSet* m_markSet;
+-#if CPU(ADDRESS32)
++#if CPU(ADDRESS32) || CPU(CHERI_PURECAP)
+     StorageType m_storageType;
+ #endif
+
+@@ -286,15 +303,17 @@
  template<typename T, size_t passedInlineCapacity = 8, class OverflowHandler = CrashOnOverflow>
  class MarkedVector : public OverflowHandler, public MarkedVectorBase  {
      using Base = MarkedVectorBase;
@@ -10,45 +115,122 @@
  #endif
  public:
      static constexpr size_t inlineCapacity = passedInlineCapacity;
- 
+
      MarkedVector()
 -#if CPU(ADDRESS64)
 +#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
          : Base(inlineCapacity)
++#elif CPU(CHERI_PURECAP)
++        : Base(inlineCapacity, storageType<T>(), m_inlineBuffer)
  #else
          : Base(inlineCapacity, storageType<T>())
-@@ -316,7 +316,7 @@
+ #endif
+@@ -316,8 +335,10 @@
      }
- 
+
      MarkedVector(MarkedVector&& other)
 -#if CPU(ADDRESS64)
 +#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
          : Base(inlineCapacity)
++#elif CPU(CHERI_PURECAP)
++        : Base(inlineCapacity, storageType<T>(), m_inlineBuffer)
  #else
          : Base(inlineCapacity, storageType<T>())
-@@ -395,7 +395,7 @@
+ #endif
+@@ -395,7 +416,7 @@
          ++m_size;
      }
- 
+
 -#if CPU(ADDRESS64)
 +#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
      template<typename U>
      Status slowAppend(U v) { return Base::slowAppend(std::bit_cast<JSValue>(v)); }
  #else
-@@ -506,6 +506,7 @@
+@@ -506,6 +527,7 @@
      T m_inlineBuffer[inlineCapacity] { };
  };
- 
+
 +#if !CPU(CHERI_PURECAP)
  template<size_t passedInlineCapacity>
  class MarkedArgumentBufferWithSize : public MarkedVector<JSValue, passedInlineCapacity, RecordOverflow> {
      WTF_MAKE_NONCOPYABLE(MarkedArgumentBufferWithSize);
-@@ -520,6 +521,8 @@
- 
+@@ -519,6 +541,7 @@
+ };
+
  using MarkedArgumentBuffer = MarkedArgumentBufferWithSize<8>;
- 
 +#endif
-+
+
  } // namespace JSC
- 
- WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
+
+--- a/Source/JavaScriptCore/runtime/MarkedVector.cpp
++++ b/Source/JavaScriptCore/runtime/MarkedVector.cpp
+@@ -41,7 +41,7 @@
+     m_markSet->add(this);
+ }
+
+-#if CPU(ADDRESS32)
++#if CPU(ADDRESS32) || CPU(CHERI_PURECAP)
+ JSCell* MarkedVectorBase::toCell(const void* pointer, MarkedVectorBase::StorageType type)
+ {
+     switch (type) {
+@@ -54,7 +54,12 @@
+     case StorageType::JSGlobalContextRef:
+         return toJS(std::bit_cast<JSGlobalContextRef>(pointer));
+     case StorageType::JSValueRef: {
++#if CPU(CHERI_PURECAP)
++        // Primitive API values own a wrapper cell that must also stay live.
++        JSValue value = toJSForGC(std::bit_cast<JSValueRef>(pointer));
++#else
+         JSValue value = toJS(std::bit_cast<JSValueRef>(pointer));
++#endif
+         if (value.isCell())
+             return value.asCell();
+         return nullptr;
+@@ -110,7 +115,7 @@
+     ListSet::iterator end = markSet.end();
+     for (ListSet::iterator it = markSet.begin(); it != end; ++it) {
+         MarkedVectorBase* list = *it;
+-#if CPU(ADDRESS32)
++#if CPU(ADDRESS32) || CPU(CHERI_PURECAP)
+         if (list->m_storageType != StorageType::JSValue) {
+             for (unsigned i = 0; i < list->m_size; ++i)
+                 visitor.appendUnbarriered(JSValue(toCellForGC(list->pointerSlotFor(i), list->m_storageType)));
+@@ -154,9 +159,9 @@
+     setNeedsOverflowCheck();
+     ASSERT(m_capacity < newCapacity);
+     unsigned elementSize = sizeof(EncodedJSValue);
+-#if CPU(ADDRESS32)
++#if CPU(ADDRESS32) || CPU(CHERI_PURECAP)
+     if (m_storageType != StorageType::JSValue)
+-        elementSize = sizeof(uintptr_t);
++        elementSize = sizeof(void*);
+ #endif
+     auto checkedSize = CheckedSize(newCapacity) * elementSize;
+     if (checkedSize.hasOverflowed()) [[unlikely]]
+@@ -164,7 +169,7 @@
+     void* newBuffer = FastMalloc::tryMalloc(checkedSize);
+     if (!newBuffer)
+         return Status::Overflowed;
+-#if CPU(ADDRESS32)
++#if CPU(ADDRESS32) || CPU(CHERI_PURECAP)
+     if (m_storageType != StorageType::JSValue) {
+         WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
+         auto* newPointerBuffer = std::bit_cast<void**>(newBuffer);
+@@ -187,7 +192,7 @@
+         WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
+     }
+
+-    if (EncodedJSValue* base = mallocBase())
++    if (void* base = mallocBase())
+         FastMalloc::free(base);
+
+     m_buffer = newBuffer;
+@@ -211,7 +216,7 @@
+     return Status::Success;
+ }
+
+-#if CPU(ADDRESS32)
++#if CPU(ADDRESS32) || CPU(CHERI_PURECAP)
+ auto MarkedVectorBase::slowAppend(const void* pointer) -> Status
+ {
+     ASSERT(m_size <= m_capacity);

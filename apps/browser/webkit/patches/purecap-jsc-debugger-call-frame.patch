@@ -90,7 +90,7 @@
      } else {
 +#if CPU(CHERI_PURECAP)
 +        // Managed this slots are typed and may be absent on native frames.
-+        thisValue = m_validMachineFrame->thisValue().value_or(jsUndefined());
++        thisValue = m_validMachineFrame->thisValueSlot().value_or(jsUndefined());
 +#else
          thisValue = m_validMachineFrame->thisValue();
 +#endif

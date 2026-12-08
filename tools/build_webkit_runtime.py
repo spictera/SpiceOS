@@ -346,7 +346,15 @@ def main():
                 counterpart = candidate_private/staged.name
                 if counterpart.is_file():
                     counterpart.write_bytes(staged.read_bytes())
-    layout_check = run([*frame_command, '-DJSC_PURECAP_LAYOUT_EXTRACTOR_EXPERIMENT=1',
+    # Match the generated headers and the VFS paths to the same source tree.
+    # The pinned checkout used to restage the overlay may live elsewhere.
+    layout_source = generated_build.parent/'source'
+    layout_command = [
+        layout_source / Path(arg).relative_to(source)
+        if Path(arg).is_relative_to(source) else arg
+        for arg in frame_command
+    ]
+    layout_check = run([*layout_command, '-DJSC_PURECAP_LAYOUT_EXTRACTOR_EXPERIMENT=1',
         '-DJSC_PURECAP_CLOOP_OPERAND_EXPERIMENT=1',
         # The probe only extracts the frame-layout section; the emitter skips
         # the replayed table (and its symbolic values) under this macro.

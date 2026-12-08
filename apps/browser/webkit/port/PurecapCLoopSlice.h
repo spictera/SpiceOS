@@ -700,7 +700,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 				if (!index || *index < 0)
 					return { Status::InvalidOperand, start, std::nullopt };
 				value = *index ? frame.getArgumentUnsafe(static_cast<size_t>(*index) - 1)
-					: frame.thisValue().value_or(JSValue());
+					: frame.thisValueSlot().value_or(JSValue());
 			}
 			if (!isPurecapExecutionValue(value) || !first->write(frame, value))
 				return { Status::InvalidOperand, start, std::nullopt };

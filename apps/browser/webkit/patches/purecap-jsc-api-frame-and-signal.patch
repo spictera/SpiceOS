@@ -5,7 +5,7 @@
      JSContextRef execRef = toRef(globalObject);
      JSObjectRef functionRef = toRef(callFrame->jsCallee());
 +    #if CPU(CHERI_PURECAP)
-+    auto thisValue = callFrame->thisValue();
++    auto thisValue = callFrame->thisValueSlot();
 +    if (!thisValue) [[unlikely]]
 +        return throwVMTypeError(globalObject, scope, "Callback called with no `this` value."_s);
 +    JSObjectRef thisObjRef = toRef(uncheckedDowncast<JSObject>(thisValue->toThis(globalObject, ECMAMode::sloppy())));
@@ -47,7 +47,7 @@
      auto scope = DECLARE_THROW_SCOPE(vm);
  
 +#if CPU(CHERI_PURECAP)
-+    auto thisValue = callFrame->thisValue();
++    auto thisValue = callFrame->thisValueSlot();
 +    JSCallbackObject* thisObject = thisValue ? dynamicDowncast<JSCallbackObject>(*thisValue) : nullptr;
 +#else
      JSCallbackObject* thisObject = dynamicDowncast<JSCallbackObject>(callFrame->thisValue());
@@ -55,7 +55,7 @@
      if (!thisObject)
          return throwVMTypeError(globalObject, scope, "JSCallbackObject[Symbol.toPrimitive] method called on incompatible |this| value."_s);
 +    #if CPU(CHERI_PURECAP)
-+    auto firstArgument = callFrame->argument(0);
++    auto firstArgument = callFrame->argumentSlot(0);
 +    PreferredPrimitiveType hint = firstArgument ? toPreferredPrimitiveType(globalObject, *firstArgument) : PreferredPrimitiveType::PreferNumber;
 +#else
      PreferredPrimitiveType hint = toPreferredPrimitiveType(globalObject, callFrame->argument(0));
@@ -77,7 +77,7 @@
      JSContextRef execRef = toRef(globalObject);
      JSObjectRef functionRef = toRef(callFrame->jsCallee());
 +    #if CPU(CHERI_PURECAP)
-+    auto thisValue = callFrame->thisValue();
++    auto thisValue = callFrame->thisValueSlot();
 +    if (!thisValue) [[unlikely]]
 +        return throwVMTypeError(globalObject, scope, "Callback called with no `this` value."_s);
 +    JSObjectRef thisObjRef = toRef(uncheckedDowncast<JSObject>(thisValue->toThis(globalObject, ECMAMode::sloppy())));

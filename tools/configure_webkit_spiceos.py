@@ -179,12 +179,8 @@ def main():
     # Headers that exist both in the staged overlay and in the source checkout
     # must resolve to the patched copy. The VFS mapping alone is not enough:
     # CMake emits -I entries for real source directories that win the search.
-    # Restrict this precedence to the isolated worktree, never a mixed checkout.
-    if (ROOT/'build/webkit-jsc-source').resolve() == source:
-        cxxflags += ['-I', str(overlay/'Source/JavaScriptCore'),
-                     '-I', str(overlay/'Source/JavaScriptCore/API'),
-                     '-I', str(overlay/'Source/JavaScriptCore/heap'),
-                     '-I', str(overlay/'Source/WTF/wtf')]
+    cxxflags += ['-I', str(overlay/'Source/JavaScriptCore/API'),
+                 '-I', str(overlay/'Source/WTF/wtf')]
     libc=candidate/'exec-allocator/libc-exec.a';libm=candidate/'build/libm.a';libcxx=candidate/'cxx/libcxx-exec.a'
     settings={
         'CMAKE_SYSTEM_NAME':'SPICEOS','CMAKE_MODULE_PATH':staged/'Source/cmake','CMAKE_SYSTEM_PROCESSOR':'riscv64',

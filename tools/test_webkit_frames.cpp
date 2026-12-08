@@ -101,21 +101,21 @@ static int TestVarargsDestination(JSCell* restricted)
     CHECK(stack.push(jsUndefined(), destinationValues, 0));
     auto* destination = stack.top();
     CHECK(destination->replaceForwardedArguments(*source));
-    CHECK(destination->argumentCountIncludingThis() == 3 && destination->thisValue()->asInt32() == 19);
-    CHECK(__builtin_cheri_equal_exact(destination->argument(0)->asCell(), restricted));
-    CHECK(destination->argument(1)->asInt32() == 27 && source->thisValue()->asInt32() == 11);
+    CHECK(destination->argumentCountIncludingThis() == 3 && destination->thisValue().asInt32() == 19);
+    CHECK(__builtin_cheri_equal_exact(destination->argument(0).asCell(), restricted));
+    CHECK(destination->argument(1).asInt32() == 27 && source->thisValue().asInt32() == 11);
 
     const std::array replacement { JSValue(restricted) };
     CHECK(destination->replaceArguments(replacement));
-    CHECK(destination->argumentCountIncludingThis() == 2 && destination->argument(1)->isUndefined());
-    CHECK(destination->setArgumentCountIncludingThis(3) && destination->argument(1)->isEmpty());
+    CHECK(destination->argumentCountIncludingThis() == 2 && destination->argument(1).isUndefined());
+    CHECK(destination->setArgumentCountIncludingThis(3) && destination->argument(1).isEmpty());
     CHECK(!destination->replaceArguments(sourceValues));
-    CHECK(destination->argumentCountIncludingThis() == 3 && destination->argument(1)->isEmpty());
+    CHECK(destination->argumentCountIncludingThis() == 3 && destination->argument(1).isEmpty());
     CHECK(stack.walk([&](const CallFrame&, size_t) {
         return !destination->replaceArguments(replacement) && !destination->replaceForwardedArguments(*source);
     }) == PurecapWalkResult::Complete);
     CHECK(destination->replaceArguments({}) && destination->argumentCountIncludingThis() == 1);
-    CHECK(destination->thisValue()->asInt32() == 19);
+    CHECK(destination->thisValue().asInt32() == 19);
 
     std::puts("newlib JSC varargs destinations preserve typed arguments");
     return 1;
@@ -136,7 +136,7 @@ static int TestCalleeReservation(JSCell* restricted)
     auto* pending = stack.reserveCallee(jsUndefined(), 3, 1, PC, nullptr, 17);
     CHECK(pending && pending->argumentCapacityIncludingThis() == 3);
     CHECK(!stack.top()->reserveVarargsCallee(3));
-    CHECK(pending->argumentCountIncludingThis() == 1 && pending->thisValue()->isUndefined());
+    CHECK(pending->argumentCountIncludingThis() == 1 && pending->thisValue().isUndefined());
     CHECK(stack.top() == parent && publishedTop == parent && stack.size() == 1 && !pending->callerFrame());
     CHECK(!stack.reserveCallee(jsUndefined(), 1, 0) && !stack.pop());
     CHECK(!stack.push(jsUndefined(), parentArguments, 0));
@@ -172,7 +172,7 @@ static int TestCalleeReservation(JSCell* restricted)
     CHECK(__builtin_cheri_equal_exact(publishedTop, pending));
     CHECK(!pending->callerFrame()->reserveVarargsCallee(3));
     CHECK(pending->callerFrame() == parent && pending->callSiteAsRawBits() == 17);
-    CHECK(__builtin_cheri_equal_exact(pending->argument(0)->asCell(), restricted));
+    CHECK(__builtin_cheri_equal_exact(pending->argument(0).asCell(), restricted));
     CHECK(stack.pop() && stack.top() == parent && stack.size() == 1);
     CHECK(__builtin_cheri_equal_exact(publishedTop, parent));
     CHECK(stack.pop() && !publishedTop);
@@ -203,9 +203,9 @@ static int TestCLoopHostCall(JSCell* restricted)
             auto& state = *static_cast<State*>(context);
             ++state.calls;
             if (state.fail || !callee.callerFrame() || callee.argumentCountIncludingThis() != 2
-                || !callee.thisValue()->isInt32() || callee.thisValue()->asInt32() != 19
+                || !callee.thisValue().isInt32() || callee.thisValue().asInt32() != 19
                 || !__builtin_cheri_equal_exact(callee.callee().asCell(), state.expected)
-                || !__builtin_cheri_equal_exact(callee.argument(0)->asCell(), state.expected))
+                || !__builtin_cheri_equal_exact(callee.argument(0).asCell(), state.expected))
                 return std::nullopt;
             return callee.argument(0);
         }, &state
@@ -473,9 +473,9 @@ static int TestCLoopProtoEntry(JSCell* cell)
         ++state.calls;
         if (!__builtin_cheri_equal_exact(*state.top, &frame) || frame.callerFrame()
             || frame.argumentCount() != 1 || frame.argumentCapacityIncludingThis() != 4
-            || !frame.getArgumentUnsafe(2).isUndefined() || frame.thisValue()->asInt32() != 42)
+            || !frame.getArgumentUnsafe(2).isUndefined() || frame.thisValue().asInt32() != 42)
             return std::nullopt;
-        auto value = frame.argument(0);
+        auto value = frame.argumentSlot(0);
         if (!value || !value->isCell() || !__builtin_cheri_equal_exact(value->asCell(), state.cell))
             return std::nullopt;
         return value;
@@ -1350,7 +1350,7 @@ extern "C" int NewlibJscFrameSelfTest()
     CallFrame* first=stack.top();CHECK(first&&stack.size()==1&&!first->callerFrame());
     CHECK(first->local(0)->isEmpty()&&first->localCount()==2);
     CHECK(first->setLocal(0,JSValue(ro)));
-    CHECK(first->argument(2)->isUndefined()&&!first->setArgument(2,JSValue(19)));
+    CHECK(first->argument(2).isUndefined()&&!first->setArgument(2,JSValue(19)));
     CHECK(first->argumentCount()==2&&first->getArgumentUnsafe(SIZE_MAX).isUndefined());
     CHECK(__builtin_cheri_equal_exact(first->uncheckedArgument(0).asCell(),p));
     CHECK(__builtin_cheri_equal_exact(first->newTarget().asCell(),ro));
@@ -1427,10 +1427,10 @@ extern "C" int NewlibJscFrameSelfTest()
     corrupt.argumentCountIncludingThis=1;
     CHECK(second->setCallSiteIndex(24)); // Failure also released the walk guard.
     CHECK(stack.pop()&&stack.top()==first&&stack.size()==1);
-    CHECK(__builtin_cheri_equal_exact(stack.top()->thisValue()->asCell(),ro));
+    CHECK(__builtin_cheri_equal_exact(stack.top()->thisValue().asCell(),ro));
     CHECK(!first->setZombieFrame(JSValue(0), code));
     CHECK(first->setZombieFrame(JSValue(p), code));
-    CHECK(first->argumentCount() == 0 && first->thisValue()->isUndefined() && first->local(0)->isEmpty());
+    CHECK(first->argumentCount() == 0 && first->thisValue().isUndefined() && first->local(0)->isEmpty());
     CHECK(!first->bytecodeIndex() && __builtin_cheri_equal_exact(first->codeBlock(), code));
     CHECK(__builtin_cheri_equal_exact(first->callee().asCell(), p));
     first->clearReturnPC();
