@@ -1,0 +1,67 @@
+--- a/Source/JavaScriptCore/inspector/ScriptCallStackFactory.cpp
++++ b/Source/JavaScriptCore/inspector/ScriptCallStackFactory.cpp
+@@ -58,6 +58,23 @@
+     {
+     }
+
++#if CPU(CHERI_PURECAP)
++    void capture(VM& vm)
++    {
++        Vector<StackFrame> trace;
++        size_t limit = m_remainingCapacityForFrameCapture;
++        size_t captureLimit = limit == std::numeric_limits<size_t>::max() ? limit : limit + 1;
++        vm.interpreter.getStackTrace(m_globalObject, trace, m_needToSkipAFrame ? 1 : 0, captureLimit);
++        m_truncated = trace.size() > limit;
++        for (size_t i = 0; i < std::min(trace.size(), limit); ++i) {
++            const auto& frame = trace[i];
++            auto* codeBlock = frame.codeBlock();
++            auto preRedirectURL = codeBlock ? codeBlock->ownerExecutable()->preRedirectURL() : String();
++            m_frames.append(ScriptCallFrame(frame.functionName(vm), frame.sourceURL(vm),
++                preRedirectURL, frame.sourceID(), frame.computeLineAndColumn()));
++        }
++    }
++#else
+     IterationStatus operator()(StackVisitor& visitor) const
+     {
+         if (m_needToSkipAFrame) {
+@@ -79,6 +96,8 @@
+         m_truncated = true;
+         return IterationStatus::Done;
+     }
++
++#endif
+
+     Ref<ScriptCallStack> takeStack()
+     {
+@@ -115,7 +134,11 @@
+         return ScriptCallStack::create();
+
+     CreateScriptCallStackFunctor functorIncludingFirstFrame(globalObject, false, maxStackSize);
++#if CPU(CHERI_PURECAP)
++    functorIncludingFirstFrame.capture(vm);
++#else
+     StackVisitor::visit(frame, vm, functorIncludingFirstFrame);
++#endif
+     return functorIncludingFirstFrame.takeStack();
+ }
+
+@@ -132,11 +155,19 @@
+         return ScriptCallStack::create();
+
+     CreateScriptCallStackFunctor functorSkippingFirstFrame(globalObject, true, maxStackSize);
++#if CPU(CHERI_PURECAP)
++    functorSkippingFirstFrame.capture(vm);
++#else
+     StackVisitor::visit(frame, vm, functorSkippingFirstFrame);
++#endif
+     auto stack = functorSkippingFirstFrame.takeStack();
+     if (!stack->size()) {
+         CreateScriptCallStackFunctor functorIncludingFirstFrame(globalObject, false, maxStackSize);
++#if CPU(CHERI_PURECAP)
++        functorIncludingFirstFrame.capture(vm);
++#else
+         StackVisitor::visit(frame, vm, functorIncludingFirstFrame);
++#endif
+         stack = functorIncludingFirstFrame.takeStack();
+     }
+     return stack;
