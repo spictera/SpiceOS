@@ -856,14 +856,18 @@ build/tests/newlib-cxx-application.bin: build/tests/newlib-cxx-application.elf
 test-newlib-cxx: kernel-newlib-test.elf workbench.bin build/tests/newlib-cxx-application.bin
 	python3 tools/test_exec_memory_qemu.py --kernel kernel-newlib-test.elf --qemu $(QEMU_SYSTEM) --accel tcg,thread=single --fresh-disk --program build/tests/newlib-cxx-application.bin --require-marker 'newlib C++ containers, capability copies and aligned allocation passed' --require-marker 'newlib C++ global and local static destructors passed' --require-marker 'newlib loaded startup, constructors, exit callbacks and stream cleanup passed' --require-marker 'newlib task-local malloc, errno, strtok and task-exit cleanup passed' --require-marker 'newlib retargetable locks, recursive ownership and cross-task exclusion passed' --require-marker 'newlib capability-preserving qsort and qsort_r passed'
 
+WEBKIT_SOURCE ?= WebKit
+WEBKIT_CMAKE_OUTPUT ?= $(NEWLIB_PURECAP)/webkit-cmake
+WEBKIT_JOBS ?= 2
+
 .PHONY: probe-webkit-runtime
-probe-webkit-runtime: $(NEWLIB_CXX)/report.json | WebKit
-	python3 tools/probe_webkit_runtime.py --candidate $(NEWLIB_PURECAP)
+probe-webkit-runtime: $(NEWLIB_CXX)/report.json | $(WEBKIT_SOURCE)
+	python3 tools/probe_webkit_runtime.py --candidate $(NEWLIB_PURECAP) --webkit "$(WEBKIT_SOURCE)"
 
 NEWLIB_WTF = $(NEWLIB_PURECAP)/webkit-runtime
 .PHONY: webkit-runtime test-webkit-runtime
-$(NEWLIB_WTF)/report.json: tools/build_webkit_runtime.py apps/browser/webkit/port/SpiceOSBmalloc.cpp apps/browser/webkit/port/SpiceOSAtomicRef.h apps/browser/webkit/port/SpiceOSMetaAllocatorCapabilities.h apps/browser/webkit/port/SpiceOSStackBounds.h apps/browser/webkit/port/SpiceOSStackSnapshot.h apps/browser/webkit/port/SpiceOSRootCandidates.h apps/browser/webkit/port/SpiceOSHeapBlockLookup.h apps/browser/webkit/port/SpiceOSThreadingPrimitivesInlines.h apps/browser/webkit/port/SpiceOSWeakRefState.h apps/browser/webkit/port/SpiceOSThreadSafeWeakRefCounted.h tools/test_webkit_memory.cpp tools/test_webkit_values.cpp tools/test_webkit_jsvalue.cpp tools/test_webkit_registers.cpp tools/test_webkit_frames.cpp apps/browser/webkit/port/PurecapBytecodeOperand.h apps/browser/webkit/port/PurecapCLoopSlice.h apps/browser/webkit/port/PurecapFrameStack.h apps/browser/webkit/port/PurecapStackVisitor.h apps/browser/webkit/port/PurecapRegister.h apps/browser/webkit/port/PurecapCallFrameStorage.h apps/browser/webkit/port/PurecapJSValue.h apps/browser/webkit/port/PurecapEncodedJSValue.h apps/browser/webkit/port/PurecapValueProfileBucket.h apps/browser/webkit/port/HeapBlockSize.h apps/browser/webkit/port/RopeStringFibers.h $(wildcard apps/browser/webkit/patches/*.patch) $(NEWLIB_CXX)/report.json | WebKit
-	python3 tools/build_webkit_runtime.py --candidate $(NEWLIB_PURECAP)
+$(NEWLIB_WTF)/report.json: tools/build_webkit_runtime.py apps/browser/webkit/port/SpiceOSBmalloc.cpp apps/browser/webkit/port/SpiceOSAtomicRef.h apps/browser/webkit/port/SpiceOSMetaAllocatorCapabilities.h apps/browser/webkit/port/SpiceOSStackBounds.h apps/browser/webkit/port/SpiceOSStackSnapshot.h apps/browser/webkit/port/SpiceOSRootCandidates.h apps/browser/webkit/port/SpiceOSHeapBlockLookup.h apps/browser/webkit/port/SpiceOSThreadingPrimitivesInlines.h apps/browser/webkit/port/SpiceOSWeakRefState.h apps/browser/webkit/port/SpiceOSThreadSafeWeakRefCounted.h tools/test_webkit_memory.cpp tools/test_webkit_values.cpp tools/test_webkit_jsvalue.cpp tools/test_webkit_registers.cpp tools/test_webkit_frames.cpp apps/browser/webkit/port/PurecapBytecodeOperand.h apps/browser/webkit/port/PurecapCLoopSlice.h apps/browser/webkit/port/PurecapFrameStack.h apps/browser/webkit/port/PurecapStackVisitor.h apps/browser/webkit/port/PurecapRegister.h apps/browser/webkit/port/PurecapCallFrameStorage.h apps/browser/webkit/port/PurecapJSValue.h apps/browser/webkit/port/PurecapEncodedJSValue.h apps/browser/webkit/port/PurecapValueProfileBucket.h apps/browser/webkit/port/HeapBlockSize.h apps/browser/webkit/port/RopeStringFibers.h $(wildcard apps/browser/webkit/patches/*.patch) $(NEWLIB_CXX)/report.json | $(WEBKIT_SOURCE)
+	python3 tools/build_webkit_runtime.py --candidate $(NEWLIB_PURECAP) --webkit "$(WEBKIT_SOURCE)"
 webkit-runtime: $(NEWLIB_WTF)/report.json
 build/tests/webkit-runtime-application.o: tools/test_newlib_application.c libc/newlib/exec_startup.h $(NEWLIB_WTF)/report.json
 	mkdir -p $(@D)
@@ -881,11 +885,11 @@ probe-webkit-purecap: $(NEWLIB_WTF)/report.json
 
 .PHONY: configure-webkit-spiceos
 configure-webkit-spiceos: $(NEWLIB_WTF)/report.json
-	python3 tools/configure_webkit_spiceos.py --candidate $(NEWLIB_PURECAP)
+	python3 tools/configure_webkit_spiceos.py --candidate $(NEWLIB_PURECAP) --webkit "$(WEBKIT_SOURCE)" --output "$(WEBKIT_CMAKE_OUTPUT)" --jobs "$(WEBKIT_JOBS)"
 
 .PHONY: build-javascriptcore-spiceos
 build-javascriptcore-spiceos: $(NEWLIB_WTF)/report.json
-	python3 tools/configure_webkit_spiceos.py --candidate $(NEWLIB_PURECAP) --build-jsc
+	python3 tools/configure_webkit_spiceos.py --candidate $(NEWLIB_PURECAP) --webkit "$(WEBKIT_SOURCE)" --output "$(WEBKIT_CMAKE_OUTPUT)" --jobs "$(WEBKIT_JOBS)" --build-jsc
 
 ICU_SOURCE_ARCHIVE ?= build/runtime/icu-source/icu4c-78.3-sources.tgz
 .PHONY: newlib-icu-data
