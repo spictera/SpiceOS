@@ -13,6 +13,7 @@
 static unsigned char runtime_key;
 struct RuntimeContext { 
 	struct _reent reent; void *resources; uint32_t thread_id; void *thread_values;
+	bool crashing;
 };
 
 static void Cleanup(void *value)
@@ -77,6 +78,18 @@ struct _reent *__getreent(void)
 int SpiceOSNewlibTaskFini(void)
 { 
 	return Available() ? ReleaseTaskStorage(&runtime_key) : 0; 
+}
+
+void SpiceOSNewlibMarkTaskCrashing(void)
+{
+	struct RuntimeContext *context = Available() ? GetTaskStorage(&runtime_key) : NULL;
+	if (context) context->crashing = true;
+}
+
+bool SpiceOSNewlibTaskIsCrashing(void)
+{
+	struct RuntimeContext *context = Available() ? GetTaskStorage(&runtime_key) : NULL;
+	return context && context->crashing;
 }
 
 void **SpiceOSNewlibResourceSlot(void)
