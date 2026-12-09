@@ -1,0 +1,69 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.cpp
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.cpp
+@@ -26,7 +26,7 @@
+ #include "config.h"
+ #include "LLIntCLoop.h"
+ 
+-#if ENABLE(C_LOOP)
++#if ENABLE(C_LOOP) && !CPU(CHERI_PURECAP)
+ 
+ #include "LLIntData.h"
+ 
+--- a/Source/JavaScriptCore/llint/LLIntThunks.cpp
++++ b/Source/JavaScriptCore/llint/LLIntThunks.cpp
+@@ -967,7 +967,7 @@
+ 
+ } // namespace LLInt
+ 
+-#if ENABLE(C_LOOP)
++#if ENABLE(C_LOOP) && !CPU(CHERI_PURECAP)
+ // Non-JIT (i.e. C Loop LLINT) case:
+ 
+ EncodedJSValue vmEntryToJavaScript(void* executableAddress, VM* vm, ProtoCallFrame* protoCallFrame)
+--- a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
++++ b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
+@@ -2130,6 +2130,7 @@
+     LLINT_RETURN(result);
+ }
+ 
++#if !CPU(CHERI_PURECAP)
+ static UGPRPair handleHostCall(CallFrame* calleeFrame, JSValue callee, CodeSpecializationKind kind)
+ {
+     slowPathLog("Performing host call.\n");
+@@ -2446,6 +2447,7 @@
+ {
+     return commonCallDirectEval(callFrame, pc, LLInt::genericReturnPointEntrypoint(OpcodeSize::Wide32));
+ }
++#endif
+ 
+ LLINT_SLOW_PATH_DECL(slow_path_strcat)
+ {
+@@ -2662,6 +2664,7 @@
+     LLINT_END_IMPL();
+ }
+ 
++#if !CPU(CHERI_PURECAP)
+ static void throwArityCheckStackOverflowError(JSGlobalObject* globalObject, ThrowScope& scope)
+ {
+     JSObject* error = createStackOverflowError(globalObject);
+@@ -2710,6 +2713,7 @@
+     }
+     LLINT_RETURN_TWO(nullptr, std::bit_cast<void*>(static_cast<uintptr_t>(slotsToAdd)));
+ }
++#endif
+ 
+ template<typename Opcode>
+ static void handleVarargsCheckpoint(VM& vm, CallFrame* callFrame, JSGlobalObject* globalObject, const Opcode& bytecode, CheckpointOSRExitSideState& sideState)
+--- a/Source/JavaScriptCore/jit/PolymorphicCallStubRoutine.cpp
++++ b/Source/JavaScriptCore/jit/PolymorphicCallStubRoutine.cpp
+@@ -84,8 +84,10 @@
+         auto& slot = trailingSpan()[index];
+         slot = callSlots[index];
+ 
++#if !CPU(CHERI_PURECAP)
+         if (callerFrame && !callerFrame->isNativeCalleeFrame())
+             dataLogLnIf(shouldDumpDisassemblyFor(callerFrame->codeBlock()), "Linking polymorphic call in ", FullCodeOrigin(callerFrame->codeBlock(), callerFrame->codeOrigin()), " to ", CallVariant(slot.m_calleeOrExecutable), ", codeBlock = ", pointerDump(slot.m_codeBlock));
++#endif
+ 
+         auto& callNode = leadingSpan()[index];
+         callNode.initialize(index, headerSize);

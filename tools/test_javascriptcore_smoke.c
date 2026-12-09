@@ -4,6 +4,17 @@
 /* The public JSGarbageCollect API only reports an abandoned object graph. */
 extern void JSSynchronousGarbageCollectForDebugging(JSContextRef);
 
+static void ReportException(JSGlobalContextRef context, JSValueRef exception)
+{
+    JSStringRef message = JSValueToStringCopy(context, exception, NULL);
+    if (!message)
+        return;
+    char text[512];
+    if (JSStringGetUTF8CString(message, text, sizeof(text)))
+        fprintf(stderr, "JavaScriptCore evaluation exception: %s\n", text);
+    JSStringRelease(message);
+}
+
 static int EvaluateNumber(JSGlobalContextRef context, const char *expression, double expected)
 {
     JSStringRef source = JSStringCreateWithUTF8CString(expression);
@@ -12,8 +23,11 @@ static int EvaluateNumber(JSGlobalContextRef context, const char *expression, do
     JSValueRef exception = NULL;
     JSValueRef result = JSEvaluateScript(context, source, NULL, NULL, 1, &exception);
     JSStringRelease(source);
-    return result && !exception && JSValueIsNumber(context, result)
+    int passed = result && !exception && JSValueIsNumber(context, result)
         && JSValueToNumber(context, result, &exception) == expected && !exception;
+    if (exception)
+        ReportException(context, exception);
+    return passed;
 }
 
 int NewlibJavaScriptCoreSelfTest(void)

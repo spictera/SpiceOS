@@ -1,0 +1,53 @@
+--- a/Source/JavaScriptCore/bytecode/UnlinkedMetadataTable.h
++++ b/Source/JavaScriptCore/bytecode/UnlinkedMetadataTable.h
+@@ -67,12 +67,21 @@
+     friend struct MetadataStatistics;
+ #endif
+ public:
++#if CPU(CHERI_PURECAP)
++    static constexpr unsigned s_maxMetadataAlignment = alignof(void*);
++#else
+     static constexpr unsigned s_maxMetadataAlignment = 8;
++#endif
+ 
+     struct LinkingData {
+         Ref<UnlinkedMetadataTable> unlinkedMetadata;
+         std::atomic<unsigned> refCount;
+     };
++
++#if CPU(CHERI_PURECAP)
++    static_assert(sizeof(LinkingData) % s_maxMetadataAlignment == 0);
++    static_assert(sizeof(ValueProfile) % s_maxMetadataAlignment == 0);
++#endif
+ 
+     ~UnlinkedMetadataTable();
+ 
+@@ -147,7 +156,7 @@
+ 
+     // Not to break alignment of 32bit offset table, we round up size with sizeof(Offset32).
+     static constexpr unsigned s_offset16TableSize = roundUpToMultipleOf<sizeof(Offset32)>(s_offsetTableEntries * sizeof(Offset16));
+-    // Not to break alignment of the metadata calculated based on the alignment of s_offset16TableSize, s_offset32TableSize must be rounded by 8.
++    // Round the 32-bit table size to the maximum metadata alignment to preserve the offsets computed for the 16-bit layout.
+     // Then, s_offset16TableSize and s_offset16TableSize + s_offset32TableSize offer the same alignment characteristics for subsequent Metadata.
+     static constexpr unsigned s_offset32TableSize = roundUpToMultipleOf<s_maxMetadataAlignment>(s_offsetTableEntries * sizeof(Offset32));
+ 
+--- a/Source/JavaScriptCore/bytecode/UnlinkedMetadataTable.cpp
++++ b/Source/JavaScriptCore/bytecode/UnlinkedMetadataTable.cpp
+@@ -36,7 +36,7 @@
+ DEFINE_ALLOCATOR_WITH_HEAP_IDENTIFIER(MetadataTable);
+ DEFINE_ALLOCATOR_WITH_HEAP_IDENTIFIER(UnlinkedMetadataTable);
+ 
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+ static_assert((UnlinkedMetadataTable::s_maxMetadataAlignment >=
+ #define JSC_ALIGNMENT_CHECK(size) size) && (size >=
+ FOR_EACH_BYTECODE_METADATA_ALIGNMENT(JSC_ALIGNMENT_CHECK)
+@@ -124,7 +124,7 @@
+             unsigned alignment = metadataAlignment(static_cast<OpcodeID>(i));
+             ASSERT(alignment <= s_maxMetadataAlignment);
+ 
+-#if CPU(ADDRESS64)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
+             // This is only necessary for the first metadata entry, if the buffer
+             // is 4-byte aligned and the entry has an alignment requirement of 8
+             ASSERT(checkedOffset.value() == roundUpToMultipleOf(alignment, checkedOffset.value()) || checkedOffset.value() == s_offset16TableSize);

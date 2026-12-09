@@ -2,6 +2,7 @@
 #pragma once
 #include "JSExportMacros.h"
 #include "PurecapEncodedJSValue.h"
+#include <atomic>
 #include <cmath>
 #include <concepts>
 #include <cstdlib>
@@ -16,6 +17,8 @@
 #include <wtf/TriState.h>
 
 namespace JSC {
+extern JS_EXPORT_PRIVATE std::atomic<unsigned> activeJSGlobalObjectSignpostIntervalCount;
+
 class DeletePropertySlot;
 struct DumpContext;
 struct ECMAMode;
