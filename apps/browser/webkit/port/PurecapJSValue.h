@@ -1,5 +1,6 @@
 /* Primitive JSValue consumer experiment. Heap/VM operations are not implemented. */
 #pragma once
+#include "JSExportMacros.h"
 #include "PurecapEncodedJSValue.h"
 #include <cmath>
 #include <concepts>
@@ -196,6 +197,12 @@ public:
             return asNumber();
         return toNumberSlowCase(globalObject);
     }
+    double toIntegerWithTruncation(JSGlobalObject* globalObject) const
+    {
+        if (isInt32())
+            return asInt32();
+        return std::trunc(toNumber(globalObject) + 0.0);
+    }
     double toIntegerOrInfinity(JSGlobalObject* globalObject) const
     {
         if (isInt32())
@@ -233,6 +240,7 @@ public:
     JSValue toThis(JSGlobalObject*, ECMAMode) const;
     inline TriState pureToBoolean() const;
     static inline bool equal(JSGlobalObject*, JSValue, JSValue);
+    JS_EXPORT_PRIVATE static bool equalSlowCase(JSGlobalObject*, JSValue, JSValue);
     static inline bool equalSlowCaseInline(JSGlobalObject*, JSValue, JSValue);
     static inline bool strictEqualForCells(JSGlobalObject*, JSCell*, JSCell*);
     static inline bool strictEqual(JSGlobalObject*, JSValue, JSValue);

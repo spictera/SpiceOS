@@ -1,0 +1,54 @@
+--- a/Source/JavaScriptCore/runtime/JSObjectInlines.h
++++ b/Source/JavaScriptCore/runtime/JSObjectInlines.h
+@@ -384,6 +384,15 @@
+         structure->setContainsReadOnlyProperties();
+ }
+ 
++inline bool isEmptyDirectPropertySlot(JSValue value)
++{
++#if CPU(CHERI_PURECAP)
++    return value.isEmpty();
++#else
++    return !value || !JSValue::encode(value);
++#endif
++}
++
+ ALWAYS_INLINE PropertyOffset JSObject::prepareToPutDirectWithoutTransition(VM& vm, PropertyName propertyName, unsigned attributes, StructureID structureID, Structure* structure)
+ {
+     unsigned oldOutOfLineCapacity = structure->outOfLineCapacity();
+@@ -403,7 +412,7 @@
+ 
+             // This assertion verifies that the concurrent GC won't read garbage if the concurrentGC
+             // is running at the same time we put without transitioning.
+-            ASSERT(!getDirect(offset) || !JSValue::encode(getDirect(offset)));
++            ASSERT(isEmptyDirectPropertySlot(getDirect(offset)));
+             result = offset;
+         });
+     if (mayBePrototype()) [[unlikely]]
+@@ -524,7 +533,7 @@
+ 
+             // This assertion verifies that the concurrent GC won't read garbage if the concurrentGC
+             // is running at the same time we put without transitioning.
+-            ASSERT_UNUSED(offset, !getDirect(offset) || !JSValue::encode(getDirect(offset)));
++            ASSERT_UNUSED(offset, isEmptyDirectPropertySlot(getDirect(offset)));
+         });
+ 
+         if (!isAdded) {
+@@ -576,7 +585,7 @@
+ 
+             // This assertion verifies that the concurrent GC won't read garbage if the concurrentGC
+             // is running at the same time we put without transitioning.
+-            ASSERT(!getDirect(offset) || !JSValue::encode(getDirect(offset)));
++            ASSERT(isEmptyDirectPropertySlot(getDirect(offset)));
+             putDirectOffset(vm, offset, value);
+             setStructure(vm, newStructure);
+             slot.setNewProperty(this, offset);
+@@ -634,7 +643,7 @@
+ 
+     // This assertion verifies that the concurrent GC won't read garbage if the concurrentGC
+     // is running at the same time we put without transitioning.
+-    ASSERT(!getDirect(offset) || !JSValue::encode(getDirect(offset)));
++    ASSERT(isEmptyDirectPropertySlot(getDirect(offset)));
+     putDirectOffset(vm, offset, value);
+     setStructure(vm, newStructure);
+     slot.setNewProperty(this, offset);

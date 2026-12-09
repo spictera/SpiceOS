@@ -1,0 +1,1100 @@
+--- a/Source/JavaScriptCore/runtime/CommonSlowPaths.cpp
++++ b/Source/JavaScriptCore/runtime/CommonSlowPaths.cpp
+@@ -94,8 +94,40 @@
+     BEGIN_NO_SET_PC();                    \
+     SET_PC_FOR_STUBS()
+ 
+-#define GET(operand) (callFrame->uncheckedR(operand))
+-#define GET_C(operand) (callFrame->r(operand))
++static inline JSValue getNonConstantOperand(CallFrame* frame, VirtualRegister operand)
++{
++#if CPU(CHERI_PURECAP)
++    auto value = frame->readValueRegister(operand.offset());
++    RELEASE_ASSERT(value);
++    return *value;
++#else
++    return frame->uncheckedR(operand).jsValue();
++#endif
++}
++
++static inline JSValue getOperand(CallFrame* frame, VirtualRegister operand)
++{
++#if CPU(CHERI_PURECAP)
++    if (operand.isConstant())
++        return frame->codeBlock()->getConstant(operand);
++    return getNonConstantOperand(frame, operand);
++#else
++    return frame->r(operand).jsValue();
++#endif
++}
++
++static inline void setOperand(CallFrame* frame, VirtualRegister operand, JSValue value)
++{
++#if CPU(CHERI_PURECAP)
++    RELEASE_ASSERT(frame->writeValueRegister(operand.offset(), value));
++#else
++    frame->uncheckedR(operand) = value;
++#endif
++}
++
++#define GET(operand) getNonConstantOperand(callFrame, operand)
++#define GET_C(operand) getOperand(callFrame, operand)
++#define PUT(operand, value) setOperand(callFrame, operand, value)
+ 
+ #define RETURN_TWO(first, second) do {       \
+         return encodeResult(first, second);        \
+@@ -139,7 +171,7 @@
+ #define RETURN_WITH_PROFILING_CUSTOM(result__, value__, profilingAction__) do { \
+         JSValue returnValue__ = (value__);  \
+         CHECK_EXCEPTION();                  \
+-        GET(result__) = returnValue__;              \
++        PUT(result__, returnValue__);              \
+         profilingAction__;                  \
+         END_IMPL();                         \
+     } while (false)
+@@ -164,7 +196,7 @@
+     BEGIN();
+     auto bytecode = pc->as<OpCreateThis>();
+     JSObject* result;
+-    JSObject* constructorAsObject = asObject(GET(bytecode.m_callee).jsValue());
++    JSObject* constructorAsObject = asObject(GET(bytecode.m_callee));
+     JSFunction* constructor = dynamicDowncast<JSFunction>(constructorAsObject);
+     if (constructor && constructor->canUseAllocationProfiles()) {
+         WriteBarrier<JSCell>& cachedCallee = bytecode.metadata(codeBlock).m_cachedCallee;
+@@ -204,7 +236,7 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpCreatePromise>();
+-    JSObject* constructorAsObject = asObject(GET(bytecode.m_callee).jsValue());
++    JSObject* constructorAsObject = asObject(GET(bytecode.m_callee));
+ 
+     JSPromise* result = nullptr;
+     {
+@@ -256,14 +288,14 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpCreateGenerator>();
+-    RETURN(createInternalFieldObject<JSGenerator>(globalObject, vm, codeBlock, bytecode, asObject(GET(bytecode.m_callee).jsValue()), globalObject->generatorStructure()));
++    RETURN(createInternalFieldObject<JSGenerator>(globalObject, vm, codeBlock, bytecode, asObject(GET(bytecode.m_callee)), globalObject->generatorStructure()));
+ }
+ 
+ JSC_DEFINE_COMMON_SLOW_PATH(slow_path_create_async_generator)
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpCreateAsyncGenerator>();
+-    RETURN(createInternalFieldObject<JSAsyncGenerator>(globalObject, vm, codeBlock, bytecode, asObject(GET(bytecode.m_callee).jsValue()), globalObject->asyncGeneratorStructure()));
++    RETURN(createInternalFieldObject<JSAsyncGenerator>(globalObject, vm, codeBlock, bytecode, asObject(GET(bytecode.m_callee)), globalObject->asyncGeneratorStructure()));
+ }
+ 
+ JSC_DEFINE_COMMON_SLOW_PATH(slow_path_new_generator)
+@@ -287,7 +319,7 @@
+     BEGIN();
+     auto bytecode = pc->as<OpToThis>();
+     auto& metadata = bytecode.metadata(codeBlock);
+-    JSValue v1 = GET(bytecode.m_srcDst).jsValue();
++    JSValue v1 = GET(bytecode.m_srcDst);
+     auto value = v1.toThis(globalObject, bytecode.m_ecmaMode);
+     if (v1.isObject() && value == v1) {
+         StructureID myStructureID = v1.asCell()->structureID();
+@@ -339,42 +371,42 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpNot>();
+-    RETURN(jsBoolean(!GET_C(bytecode.m_operand).jsValue().toBoolean(globalObject)));
++    RETURN(jsBoolean(!GET_C(bytecode.m_operand).toBoolean(globalObject)));
+ }
+ 
+ JSC_DEFINE_COMMON_SLOW_PATH(slow_path_eq)
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpEq>();
+-    RETURN(jsBoolean(JSValue::equal(globalObject, GET_C(bytecode.m_lhs).jsValue(), GET_C(bytecode.m_rhs).jsValue())));
++    RETURN(jsBoolean(JSValue::equal(globalObject, GET_C(bytecode.m_lhs), GET_C(bytecode.m_rhs))));
+ }
+ 
+ JSC_DEFINE_COMMON_SLOW_PATH(slow_path_neq)
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpNeq>();
+-    RETURN(jsBoolean(!JSValue::equal(globalObject, GET_C(bytecode.m_lhs).jsValue(), GET_C(bytecode.m_rhs).jsValue())));
++    RETURN(jsBoolean(!JSValue::equal(globalObject, GET_C(bytecode.m_lhs), GET_C(bytecode.m_rhs))));
+ }
+ 
+ JSC_DEFINE_COMMON_SLOW_PATH(slow_path_stricteq)
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpStricteq>();
+-    RETURN(jsBoolean(JSValue::strictEqual(globalObject, GET_C(bytecode.m_lhs).jsValue(), GET_C(bytecode.m_rhs).jsValue())));
++    RETURN(jsBoolean(JSValue::strictEqual(globalObject, GET_C(bytecode.m_lhs), GET_C(bytecode.m_rhs))));
+ }
+ 
+ JSC_DEFINE_COMMON_SLOW_PATH(slow_path_nstricteq)
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpNstricteq>();
+-    RETURN(jsBoolean(!JSValue::strictEqual(globalObject, GET_C(bytecode.m_lhs).jsValue(), GET_C(bytecode.m_rhs).jsValue())));
++    RETURN(jsBoolean(!JSValue::strictEqual(globalObject, GET_C(bytecode.m_lhs), GET_C(bytecode.m_rhs))));
+ }
+ 
+ JSC_DEFINE_COMMON_SLOW_PATH(slow_path_inc)
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpInc>();
+-    JSValue argument = GET_C(bytecode.m_srcDst).jsValue();
++    JSValue argument = GET_C(bytecode.m_srcDst);
+     JSValue result = jsInc(globalObject, argument);
+     CHECK_EXCEPTION();
+     RETURN_WITH_PROFILING_CUSTOM(bytecode.m_srcDst, result, { });
+@@ -384,7 +416,7 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpDec>();
+-    JSValue argument = GET_C(bytecode.m_srcDst).jsValue();
++    JSValue argument = GET_C(bytecode.m_srcDst);
+     JSValue result = jsDec(globalObject, argument);
+     CHECK_EXCEPTION();
+     RETURN_WITH_PROFILING_CUSTOM(bytecode.m_srcDst, result, { });
+@@ -394,7 +426,7 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpToString>();
+-    RETURN(GET_C(bytecode.m_operand).jsValue().toString(globalObject));
++    RETURN(GET_C(bytecode.m_operand).toString(globalObject));
+ }
+ 
+ #if ENABLE(JIT)
+@@ -431,7 +463,7 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpNegate>();
+-    JSValue operand = GET_C(bytecode.m_operand).jsValue();
++    JSValue operand = GET_C(bytecode.m_operand);
+     JSValue primValue = operand.toPrimitive(globalObject, PreferNumber);
+     CHECK_EXCEPTION();
+ 
+@@ -486,7 +518,7 @@
+     BEGIN();
+     auto bytecode = pc->as<OpToNumber>();
+     auto& profile = codeBlock->unlinkedCodeBlock()->unaryArithProfile(bytecode.m_profileIndex);
+-    JSValue argument = GET_C(bytecode.m_operand).jsValue();
++    JSValue argument = GET_C(bytecode.m_operand);
+     JSValue result = jsNumber(argument.toNumber(globalObject));
+     CHECK_EXCEPTION();
+     RETURN_WITH_PROFILING(result, {
+@@ -500,7 +532,7 @@
+     BEGIN();
+     auto bytecode = pc->as<OpToNumeric>();
+     auto& profile = codeBlock->unlinkedCodeBlock()->unaryArithProfile(bytecode.m_profileIndex);
+-    JSValue argument = GET_C(bytecode.m_operand).jsValue();
++    JSValue argument = GET_C(bytecode.m_operand);
+     JSValue result = argument.toNumeric(globalObject);
+     CHECK_EXCEPTION();
+     RETURN_WITH_PROFILING(result, {
+@@ -513,7 +545,7 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpToObject>();
+-    JSValue argument = GET_C(bytecode.m_operand).jsValue();
++    JSValue argument = GET_C(bytecode.m_operand);
+     if (argument.isUndefinedOrNull()) [[unlikely]] {
+         const Identifier& ident = codeBlock->identifier(bytecode.m_message);
+         if (!ident.isEmpty())
+@@ -527,8 +559,8 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpAdd>();
+-    JSValue v1 = GET_C(bytecode.m_lhs).jsValue();
+-    JSValue v2 = GET_C(bytecode.m_rhs).jsValue();
++    JSValue v1 = GET_C(bytecode.m_lhs);
++    JSValue v2 = GET_C(bytecode.m_rhs);
+ 
+     BinaryArithProfile& arithProfile = *codeBlock->binaryArithProfileForPC(pc);
+     arithProfile.observeLHSAndRHS(v1, v2);
+@@ -548,8 +580,8 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpMul>();
+-    JSValue left = GET_C(bytecode.m_lhs).jsValue();
+-    JSValue right = GET_C(bytecode.m_rhs).jsValue();
++    JSValue left = GET_C(bytecode.m_lhs);
++    JSValue right = GET_C(bytecode.m_rhs);
+     JSValue result = jsMul(globalObject, left, right);
+     CHECK_EXCEPTION();
+     RETURN_WITH_PROFILING(result, {
+@@ -561,8 +593,8 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpSub>();
+-    JSValue left = GET_C(bytecode.m_lhs).jsValue();
+-    JSValue right = GET_C(bytecode.m_rhs).jsValue();
++    JSValue left = GET_C(bytecode.m_lhs);
++    JSValue right = GET_C(bytecode.m_rhs);
+     JSValue result = jsSub(globalObject, left, right);
+     CHECK_EXCEPTION();
+     RETURN_WITH_PROFILING(result, {
+@@ -574,8 +606,8 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpDiv>();
+-    JSValue left = GET_C(bytecode.m_lhs).jsValue();
+-    JSValue right = GET_C(bytecode.m_rhs).jsValue();
++    JSValue left = GET_C(bytecode.m_lhs);
++    JSValue right = GET_C(bytecode.m_rhs);
+     JSValue result = jsDiv(globalObject, left, right);
+     CHECK_EXCEPTION();
+     RETURN_WITH_PROFILING(result, {
+@@ -587,8 +619,8 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpMod>();
+-    JSValue left = GET_C(bytecode.m_lhs).jsValue();
+-    JSValue right = GET_C(bytecode.m_rhs).jsValue();
++    JSValue left = GET_C(bytecode.m_lhs);
++    JSValue right = GET_C(bytecode.m_rhs);
+     JSValue result = jsRemainder(globalObject, left, right);
+     CHECK_EXCEPTION();
+     RETURN(result);
+@@ -598,8 +630,8 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpPow>();
+-    JSValue left = GET_C(bytecode.m_lhs).jsValue();
+-    JSValue right = GET_C(bytecode.m_rhs).jsValue();
++    JSValue left = GET_C(bytecode.m_lhs);
++    JSValue right = GET_C(bytecode.m_rhs);
+     JSValue result = jsPow(globalObject, left, right);
+     CHECK_EXCEPTION();
+     RETURN(result);
+@@ -610,8 +642,8 @@
+     BEGIN();
+     auto bytecode = pc->as<OpLshift>();
+     auto& profile = codeBlock->unlinkedCodeBlock()->binaryArithProfile(bytecode.m_profileIndex);
+-    JSValue left = GET_C(bytecode.m_lhs).jsValue();
+-    JSValue right = GET_C(bytecode.m_rhs).jsValue();
++    JSValue left = GET_C(bytecode.m_lhs);
++    JSValue right = GET_C(bytecode.m_rhs);
+ 
+     profile.observeLHSAndRHS(left, right);
+     JSValue result = jsLShift(globalObject, left, right);
+@@ -626,8 +658,8 @@
+     BEGIN();
+     auto bytecode = pc->as<OpRshift>();
+     auto& profile = codeBlock->unlinkedCodeBlock()->binaryArithProfile(bytecode.m_profileIndex);
+-    JSValue left = GET_C(bytecode.m_lhs).jsValue();
+-    JSValue right = GET_C(bytecode.m_rhs).jsValue();
++    JSValue left = GET_C(bytecode.m_lhs);
++    JSValue right = GET_C(bytecode.m_rhs);
+ 
+     profile.observeLHSAndRHS(left, right);
+     JSValue result = jsRShift(globalObject, left, right);
+@@ -641,8 +673,8 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpUrshift>();
+-    JSValue left = GET_C(bytecode.m_lhs).jsValue();
+-    JSValue right = GET_C(bytecode.m_rhs).jsValue();
++    JSValue left = GET_C(bytecode.m_lhs);
++    JSValue right = GET_C(bytecode.m_rhs);
+ 
+     JSValue result = jsURShift(globalObject, left, right);
+     CHECK_EXCEPTION();
+@@ -654,7 +686,7 @@
+     BEGIN();
+     auto bytecode = pc->as<OpUnsigned>();
+     auto& profile = codeBlock->unlinkedCodeBlock()->unaryArithProfile(bytecode.m_profileIndex);
+-    uint32_t a = GET_C(bytecode.m_operand).jsValue().toUInt32(globalObject);
++    uint32_t a = GET_C(bytecode.m_operand).toUInt32(globalObject);
+     JSValue result = jsNumber(a);
+     RETURN_WITH_PROFILING(result, {
+         profile.observeResult(result);
+@@ -666,7 +698,7 @@
+     BEGIN();
+     auto bytecode = pc->as<OpBitnot>();
+     auto& profile = codeBlock->unlinkedCodeBlock()->unaryArithProfile(bytecode.m_profileIndex);
+-    auto operand = GET_C(bytecode.m_operand).jsValue();
++    auto operand = GET_C(bytecode.m_operand);
+ 
+     auto result = jsBitwiseNot(globalObject, operand);
+     CHECK_EXCEPTION();
+@@ -684,8 +716,8 @@
+     BEGIN();
+     auto bytecode = pc->as<OpBitand>();
+     auto& profile = codeBlock->unlinkedCodeBlock()->binaryArithProfile(bytecode.m_profileIndex);
+-    auto left = GET_C(bytecode.m_lhs).jsValue();
+-    auto right = GET_C(bytecode.m_rhs).jsValue();
++    auto left = GET_C(bytecode.m_lhs);
++    auto right = GET_C(bytecode.m_rhs);
+ 
+     profile.observeLHSAndRHS(left, right);
+     JSValue result = jsBitwiseAnd(globalObject, left, right);
+@@ -700,8 +732,8 @@
+     BEGIN();
+     auto bytecode = pc->as<OpBitor>();
+     auto& profile = codeBlock->unlinkedCodeBlock()->binaryArithProfile(bytecode.m_profileIndex);
+-    auto left = GET_C(bytecode.m_lhs).jsValue();
+-    auto right = GET_C(bytecode.m_rhs).jsValue();
++    auto left = GET_C(bytecode.m_lhs);
++    auto right = GET_C(bytecode.m_rhs);
+ 
+     profile.observeLHSAndRHS(left, right);
+     JSValue result = jsBitwiseOr(globalObject, left, right);
+@@ -716,8 +748,8 @@
+     BEGIN();
+     auto bytecode = pc->as<OpBitxor>();
+     auto& profile = codeBlock->unlinkedCodeBlock()->binaryArithProfile(bytecode.m_profileIndex);
+-    auto left = GET_C(bytecode.m_lhs).jsValue();
+-    auto right = GET_C(bytecode.m_rhs).jsValue();
++    auto left = GET_C(bytecode.m_lhs);
++    auto right = GET_C(bytecode.m_rhs);
+ 
+     profile.observeLHSAndRHS(left, right);
+     JSValue result = jsBitwiseXor(globalObject, left, right);
+@@ -731,21 +763,21 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpTypeof>();
+-    RETURN(jsTypeStringForValue(globalObject, GET_C(bytecode.m_value).jsValue()));
++    RETURN(jsTypeStringForValue(globalObject, GET_C(bytecode.m_value)));
+ }
+ 
+ JSC_DEFINE_COMMON_SLOW_PATH(slow_path_typeof_is_object)
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpTypeofIsObject>();
+-    RETURN(jsBoolean(jsTypeofIsObject(globalObject, GET_C(bytecode.m_operand).jsValue())));
++    RETURN(jsBoolean(jsTypeofIsObject(globalObject, GET_C(bytecode.m_operand))));
+ }
+ 
+ JSC_DEFINE_COMMON_SLOW_PATH(slow_path_typeof_is_function)
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpTypeofIsFunction>();
+-    RETURN(jsBoolean(jsTypeofIsFunction(globalObject, GET_C(bytecode.m_operand).jsValue())));
++    RETURN(jsBoolean(jsTypeofIsFunction(globalObject, GET_C(bytecode.m_operand))));
+ }
+ 
+ JSC_DEFINE_COMMON_SLOW_PATH(slow_path_throw_static_error_from_instanceof)
+@@ -759,9 +791,9 @@
+     BEGIN();
+ 
+     auto bytecode = pc->as<OpInstanceof>();
+-    auto value = GET_C(bytecode.m_value).jsValue();
+-    auto constructor = GET_C(bytecode.m_constructor).jsValue();
+-    auto hasInstanceValue = GET_C(bytecode.m_hasInstanceOrPrototype).jsValue();
++    auto value = GET_C(bytecode.m_value);
++    auto constructor = GET_C(bytecode.m_constructor);
++    auto hasInstanceValue = GET_C(bytecode.m_hasInstanceOrPrototype);
+ 
+     ASSERT(constructor.isObject());
+     ASSERT(hasInstanceValue != globalObject->functionProtoHasInstanceSymbolFunction() || !constructor.getObject()->structure()->typeInfo().implementsDefaultHasInstance());
+@@ -773,14 +805,14 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpIsCallable>();
+-    RETURN(jsBoolean(GET_C(bytecode.m_operand).jsValue().isCallable()));
++    RETURN(jsBoolean(GET_C(bytecode.m_operand).isCallable()));
+ }
+ 
+ JSC_DEFINE_COMMON_SLOW_PATH(slow_path_is_constructor)
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpIsConstructor>();
+-    RETURN(jsBoolean(GET_C(bytecode.m_operand).jsValue().isConstructor()));
++    RETURN(jsBoolean(GET_C(bytecode.m_operand).isConstructor()));
+ }
+ 
+ template<OpcodeSize width>
+@@ -788,10 +820,9 @@
+ {
+     auto bytecode = pc->asKnownWidth<OpIteratorOpen, width>();
+     auto& metadata = bytecode.metadata(codeBlock);
+-    JSValue iterable = GET_C(bytecode.m_iterable).jsValue();
++    JSValue iterable = GET_C(bytecode.m_iterable);
+     PROFILE_VALUE_IN(iterable, m_iterableValueProfile);
+-    JSValue symbolIterator = GET_C(bytecode.m_symbolIterator).jsValue();
+-    auto& iterator = GET(bytecode.m_iterator);
++    JSValue symbolIterator = GET_C(bytecode.m_symbolIterator);
+ 
+     auto iterationMode = getIterationMode(vm, globalObject, iterable, symbolIterator);
+     if (iterationMode != IterationMode::Generic && !canUseFastIterationMode(metadata.m_iterationMetadata.seenModes, iterationMode)) [[unlikely]]
+@@ -801,9 +832,9 @@
+     case IterationMode::FastArray: {
+         // We should be good to go.
+         metadata.m_iterationMetadata.seenModes = metadata.m_iterationMetadata.seenModes | IterationMode::FastArray;
+-        GET(bytecode.m_next) = jsNumber(0);
+-        iterator = vm.fastArraySentinel();
+-        PROFILE_VALUE_IN(iterator.jsValue(), m_iteratorValueProfile);
++        PUT(bytecode.m_next, jsNumber(0));
++        PUT(bytecode.m_iterator, vm.fastArraySentinel());
++        PROFILE_VALUE_IN(GET(bytecode.m_iterator), m_iteratorValueProfile);
+         return encodeResult(pc, reinterpret_cast<void*>(static_cast<uintptr_t>(IterationMode::FastArray)));
+     }
+ 
+@@ -821,18 +852,18 @@
+         case IterationMode::FastArrayEntries: sentinel = vm.fastArrayEntriesSentinel(); break;
+         default: RELEASE_ASSERT_NOT_REACHED();
+         }
+-        GET(bytecode.m_next) = sentinel;
+-        iterator = iterable;
+-        PROFILE_VALUE_IN(iterator.jsValue(), m_iteratorValueProfile);
++        PUT(bytecode.m_next, sentinel);
++        PUT(bytecode.m_iterator, iterable);
++        PROFILE_VALUE_IN(GET(bytecode.m_iterator), m_iteratorValueProfile);
+         return encodeResult(pc, reinterpret_cast<void*>(static_cast<uintptr_t>(iterationMode)));
+     }
+ 
+     case IterationMode::FastMap: {
+         metadata.m_iterationMetadata.seenModes = metadata.m_iterationMetadata.seenModes | IterationMode::FastMap;
+-        GET(bytecode.m_next) = vm.fastMapEntriesSentinel();
++        PUT(bytecode.m_next, vm.fastMapEntriesSentinel());
+         auto* map = uncheckedDowncast<JSMap>(iterable);
+-        iterator = JSMapIterator::create(vm, globalObject->mapIteratorStructure(), map, IterationKind::Entries);
+-        PROFILE_VALUE_IN(iterator.jsValue(), m_iteratorValueProfile);
++        PUT(bytecode.m_iterator, JSMapIterator::create(vm, globalObject->mapIteratorStructure(), map, IterationKind::Entries));
++        PROFILE_VALUE_IN(GET(bytecode.m_iterator), m_iteratorValueProfile);
+         return encodeResult(pc, reinterpret_cast<void*>(static_cast<uintptr_t>(IterationMode::FastMap)));
+     }
+ 
+@@ -848,18 +879,18 @@
+         case IterationMode::FastMapEntries: sentinel = vm.fastMapEntriesSentinel(); break;
+         default: RELEASE_ASSERT_NOT_REACHED();
+         }
+-        GET(bytecode.m_next) = sentinel;
+-        iterator = iterable;
+-        PROFILE_VALUE_IN(iterator.jsValue(), m_iteratorValueProfile);
++        PUT(bytecode.m_next, sentinel);
++        PUT(bytecode.m_iterator, iterable);
++        PROFILE_VALUE_IN(GET(bytecode.m_iterator), m_iteratorValueProfile);
+         return encodeResult(pc, reinterpret_cast<void*>(static_cast<uintptr_t>(iterationMode)));
+     }
+ 
+     case IterationMode::FastSet: {
+         metadata.m_iterationMetadata.seenModes = metadata.m_iterationMetadata.seenModes | IterationMode::FastSet;
+-        GET(bytecode.m_next) = vm.fastSetValuesSentinel();
++        PUT(bytecode.m_next, vm.fastSetValuesSentinel());
+         auto* set = uncheckedDowncast<JSSet>(iterable);
+-        iterator = JSSetIterator::create(vm, globalObject->setIteratorStructure(), set, IterationKind::Values);
+-        PROFILE_VALUE_IN(iterator.jsValue(), m_iteratorValueProfile);
++        PUT(bytecode.m_iterator, JSSetIterator::create(vm, globalObject->setIteratorStructure(), set, IterationKind::Values));
++        PROFILE_VALUE_IN(GET(bytecode.m_iterator), m_iteratorValueProfile);
+         return encodeResult(pc, reinterpret_cast<void*>(static_cast<uintptr_t>(IterationMode::FastSet)));
+     }
+ 
+@@ -873,17 +904,17 @@
+         case IterationMode::FastSetEntries: sentinel = vm.fastSetEntriesSentinel(); break;
+         default: RELEASE_ASSERT_NOT_REACHED();
+         }
+-        GET(bytecode.m_next) = sentinel;
+-        iterator = iterable;
+-        PROFILE_VALUE_IN(iterator.jsValue(), m_iteratorValueProfile);
++        PUT(bytecode.m_next, sentinel);
++        PUT(bytecode.m_iterator, iterable);
++        PROFILE_VALUE_IN(GET(bytecode.m_iterator), m_iteratorValueProfile);
+         return encodeResult(pc, reinterpret_cast<void*>(static_cast<uintptr_t>(iterationMode)));
+     }
+ 
+     case IterationMode::FastString: {
+         metadata.m_iterationMetadata.seenModes = metadata.m_iterationMetadata.seenModes | IterationMode::FastString;
+-        GET(bytecode.m_next) = jsNumber(0);
+-        iterator = vm.fastStringSentinel();
+-        PROFILE_VALUE_IN(iterator.jsValue(), m_iteratorValueProfile);
++        PUT(bytecode.m_next, jsNumber(0));
++        PUT(bytecode.m_iterator, vm.fastStringSentinel());
++        PROFILE_VALUE_IN(GET(bytecode.m_iterator), m_iteratorValueProfile);
+         return encodeResult(pc, reinterpret_cast<void*>(static_cast<uintptr_t>(IterationMode::FastString)));
+     }
+ 
+@@ -933,9 +964,9 @@
+ {
+     auto bytecode = pc->asKnownWidth<OpAsyncIteratorOpen, width>();
+     auto& metadata = bytecode.metadata(codeBlock);
+-    JSValue iterable = GET_C(bytecode.m_iterable).jsValue();
++    JSValue iterable = GET_C(bytecode.m_iterable);
+     PROFILE_VALUE_IN(iterable, m_iterableValueProfile);
+-    JSValue symbolIterator = GET_C(bytecode.m_symbolIterator).jsValue();
++    JSValue symbolIterator = GET_C(bytecode.m_symbolIterator);
+ 
+     // When @@asyncIterator is absent, wrap the sync iterator in %AsyncFromSyncIteratorPrototype% here. The sentinel
+     // fuses the consumer's Await, which elides an observable PromiseResolve; only sound while the species is primordial.
+@@ -943,12 +974,12 @@
+         JSAsyncFromSyncIterator* wrapper = createAsyncFromSyncIteratorForIterable(globalObject, iterable);
+         RETURN_IF_EXCEPTION(throwScope, encodeResult(nullptr, reinterpret_cast<void*>(static_cast<uintptr_t>(IterationMode::Generic))));
+         metadata.m_iterationMetadata.seenModes = metadata.m_iterationMetadata.seenModes | IterationMode::AsyncFromSync;
+-        GET(bytecode.m_iterator) = wrapper;
++        PUT(bytecode.m_iterator, wrapper);
+         PROFILE_VALUE_IN(JSValue(wrapper), m_iteratorValueProfile);
+         if (globalObject->promiseSpeciesWatchpointSet().state() == IsWatched) [[likely]]
+-            GET(bytecode.m_next) = vm.fastAsyncGeneratorSentinel();
++            PUT(bytecode.m_next, vm.fastAsyncGeneratorSentinel());
+         else
+-            GET(bytecode.m_next) = globalObject->asyncFromSyncIteratorPrototypeNextFunction();
++            PUT(bytecode.m_next, globalObject->asyncFromSyncIteratorPrototypeNextFunction());
+         return encodeResult(pc, reinterpret_cast<void*>(static_cast<uintptr_t>(IterationMode::AsyncFromSync)));
+     }
+ 
+@@ -977,9 +1008,9 @@
+ 
+     if (iterationMode == IterationMode::FastAsyncGenerator) {
+         metadata.m_iterationMetadata.seenModes = metadata.m_iterationMetadata.seenModes | IterationMode::FastAsyncGenerator;
+-        GET(bytecode.m_iterator) = iterable;
++        PUT(bytecode.m_iterator, iterable);
+         PROFILE_VALUE_IN(iterable, m_iteratorValueProfile);
+-        GET(bytecode.m_next) = vm.fastAsyncGeneratorSentinel();
++        PUT(bytecode.m_next, vm.fastAsyncGeneratorSentinel());
+         return encodeResult(pc, reinterpret_cast<void*>(static_cast<uintptr_t>(IterationMode::FastAsyncGenerator)));
+     }
+ 
+@@ -1011,8 +1042,8 @@
+     auto bytecode = pc->asKnownWidth<OpIteratorNext, width>();
+     auto& metadata = bytecode.metadata(codeBlock);
+ 
+-    ASSERT(GET(bytecode.m_next).jsValue().isCell() && GET(bytecode.m_next).jsValue().asCell()->type() == SentinelType);
+-    JSObject* iterator = uncheckedDowncast<JSObject>(GET(bytecode.m_iterator).jsValue());;
++    ASSERT(GET(bytecode.m_next).isCell() && GET(bytecode.m_next).asCell()->type() == SentinelType);
++    JSObject* iterator = uncheckedDowncast<JSObject>(GET(bytecode.m_iterator));;
+     if (auto arrayIterator = dynamicDowncast<JSArrayIterator>(iterator)) {
+         auto* array = downcast<JSArray>(arrayIterator->iteratedObject());
+         ASSERT(isJSArray(array));
+@@ -1037,11 +1068,11 @@
+         JSValue value;
+         bool hasNext = arrayIterator->next(globalObject, value);
+         CHECK_EXCEPTION();
+-        GET(bytecode.m_done) = jsBoolean(!hasNext);
++        PUT(bytecode.m_done, jsBoolean(!hasNext));
+         if (hasNext)
+             PROFILE_VALUE_IN(value, m_valueValueProfile);
+ 
+-        GET(bytecode.m_value) = value;
++        PUT(bytecode.m_value, value);
+         return encodeResult(pc, reinterpret_cast<void*>(static_cast<uintptr_t>(mode)));
+     }
+ 
+@@ -1063,7 +1094,7 @@
+ 
+         auto result = mapIterator->nextWithAdvance(vm);
+         bool done = result.key.isEmpty();
+-        GET(bytecode.m_done) = jsBoolean(done);
++        PUT(bytecode.m_done, jsBoolean(done));
+         JSValue value;
+         if (!done) {
+             switch (kind) {
+@@ -1080,7 +1111,7 @@
+             }
+             PROFILE_VALUE_IN(value, m_valueValueProfile);
+         }
+-        GET(bytecode.m_value) = value;
++        PUT(bytecode.m_value, value);
+         return encodeResult(pc, reinterpret_cast<void*>(mode));
+     }
+ 
+@@ -1100,7 +1131,7 @@
+ 
+         JSValue nextKey = setIterator->nextWithAdvance(vm);
+         bool done = nextKey.isEmpty();
+-        GET(bytecode.m_done) = jsBoolean(done);
++        PUT(bytecode.m_done, jsBoolean(done));
+         JSValue value;
+         if (!done) {
+             switch (kind) {
+@@ -1115,7 +1146,7 @@
+             }
+             PROFILE_VALUE_IN(value, m_valueValueProfile);
+         }
+-        GET(bytecode.m_value) = value;
++        PUT(bytecode.m_value, value);
+         return encodeResult(pc, reinterpret_cast<void*>(mode));
+     }
+ 
+@@ -1145,23 +1176,23 @@
+ {
+     auto bytecode = pc->asKnownWidth<OpIteratorNext, width>();
+     auto& metadata = bytecode.metadata(codeBlock);
+-    ASSERT(GET(bytecode.m_iterator).jsValue() == vm.fastArraySentinel());
+-
+-    JSValue iterable = GET(bytecode.m_iterable).jsValue();
++    ASSERT(GET(bytecode.m_iterator) == vm.fastArraySentinel());
++
++    JSValue iterable = GET(bytecode.m_iterable);
+     RELEASE_ASSERT(isJSArray(iterable));
+     auto* array = asArray(iterable);
+     metadata.m_iterableProfile.observeStructureID(array->structureID());
+     metadata.m_iterationMetadata.seenModes = metadata.m_iterationMetadata.seenModes | IterationMode::FastArray;
+ 
+-    JSValue index = GET(bytecode.m_next).jsValue();
++    JSValue index = GET(bytecode.m_next);
+     JSValue value;
+     bool hasNext = iteratorNextFastArray(globalObject, array, index, value);
+-    GET(bytecode.m_next) = index;
+-    CHECK_EXCEPTION();
+-    GET(bytecode.m_done) = jsBoolean(!hasNext);
++    PUT(bytecode.m_next, index);
++    CHECK_EXCEPTION();
++    PUT(bytecode.m_done, jsBoolean(!hasNext));
+     if (hasNext)
+         PROFILE_VALUE_IN(value, m_valueValueProfile);
+-    GET(bytecode.m_value) = value;
++    PUT(bytecode.m_value, value);
+     END_IMPL();
+ }
+ 
+@@ -1188,17 +1219,17 @@
+ {
+     auto bytecode = pc->asKnownWidth<OpIteratorNext, width>();
+     auto& metadata = bytecode.metadata(codeBlock);
+-    ASSERT(GET(bytecode.m_iterator).jsValue() == vm.fastStringSentinel());
++    ASSERT(GET(bytecode.m_iterator) == vm.fastStringSentinel());
+     metadata.m_iterationMetadata.seenModes = metadata.m_iterationMetadata.seenModes | IterationMode::FastString;
+ 
+-    auto* string = asString(GET(bytecode.m_iterable).jsValue());
+-    auto [value, nextPosition] = JSStringIterator::advance(globalObject, vm, string, GET(bytecode.m_next).jsValue().asInt32());
+-    CHECK_EXCEPTION();
+-    GET(bytecode.m_next) = jsNumber(nextPosition);
+-    GET(bytecode.m_done) = jsBoolean(!value);
++    auto* string = asString(GET(bytecode.m_iterable));
++    auto [value, nextPosition] = JSStringIterator::advance(globalObject, vm, string, GET(bytecode.m_next).asInt32());
++    CHECK_EXCEPTION();
++    PUT(bytecode.m_next, jsNumber(nextPosition));
++    PUT(bytecode.m_done, jsBoolean(!value));
+     if (value)
+         PROFILE_VALUE_IN(value, m_valueValueProfile);
+-    GET(bytecode.m_value) = value;
++    PUT(bytecode.m_value, value);
+     END_IMPL();
+ }
+ 
+@@ -1224,20 +1255,20 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpIteratorCloseCheck>();
+-    JSValue iterable = GET(bytecode.m_iterable).jsValue();
+-    if (GET(bytecode.m_iterator).jsValue() == vm.fastStringSentinel()) {
++    JSValue iterable = GET(bytecode.m_iterable);
++    if (GET(bytecode.m_iterator) == vm.fastStringSentinel()) {
+         RELEASE_ASSERT(iterable.isString());
+         auto* iterator = JSStringIterator::create(vm, globalObject->stringIteratorStructure(), asString(iterable));
+-        iterator->setIndex(GET(bytecode.m_next).jsValue().asInt32());
+-        GET(bytecode.m_iterator) = iterator;
++        iterator->setIndex(GET(bytecode.m_next).asInt32());
++        PUT(bytecode.m_iterator, iterator);
+         END_IMPL();
+     }
+ 
+-    ASSERT(GET(bytecode.m_iterator).jsValue() == vm.fastArraySentinel());
++    ASSERT(GET(bytecode.m_iterator) == vm.fastArraySentinel());
+     RELEASE_ASSERT(isJSArray(iterable));
+     auto* iterator = JSArrayIterator::create(vm, globalObject->arrayIteratorStructure(), asArray(iterable), IterationKind::Values);
+-    iterator->setIndex(GET(bytecode.m_next).jsValue().asAnyInt());
+-    GET(bytecode.m_iterator) = iterator;
++    iterator->setIndex(GET(bytecode.m_next).asAnyInt());
++    PUT(bytecode.m_iterator, iterator);
+     END_IMPL();
+ }
+ 
+@@ -1245,21 +1276,29 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpStrcat>();
+-    RETURN(jsStringFromRegisterArray(globalObject, &GET(bytecode.m_src), bytecode.m_count));
++#if CPU(CHERI_PURECAP)
++    Vector<Register, 8> strings;
++    if (!strings.tryGrow(bytecode.m_count))
++        THROW(createOutOfMemoryError(globalObject));
++    RELEASE_ASSERT(callFrame->copyDescendingValues(bytecode.m_src.offset(), strings.mutableSpan()));
++    RETURN(jsStringFromRegisterArray(globalObject, strings.isEmpty() ? nullptr : &strings.last(), bytecode.m_count));
++#else
++    RETURN(jsStringFromRegisterArray(globalObject, &callFrame->uncheckedR(bytecode.m_src), bytecode.m_count));
++#endif
+ }
+ 
+ JSC_DEFINE_COMMON_SLOW_PATH(slow_path_to_primitive)
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpToPrimitive>();
+-    RETURN(GET_C(bytecode.m_src).jsValue().toPrimitive(globalObject));
++    RETURN(GET_C(bytecode.m_src).toPrimitive(globalObject));
+ }
+ 
+ JSC_DEFINE_COMMON_SLOW_PATH(slow_path_enter)
+ {
+     BEGIN();
+     Heap::heap(codeBlock)->writeBarrier(codeBlock);
+-    GET(codeBlock->scopeRegister()) = uncheckedDowncast<JSCallee>(callFrame->jsCallee())->scope();
++    PUT(codeBlock->scopeRegister(), uncheckedDowncast<JSCallee>(callFrame->jsCallee())->scope());
+     if (codeBlock->couldBeTainted()) [[unlikely]]
+         vm.setMightBeExecutingTaintedCode();
+     END();
+@@ -1269,14 +1308,14 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpToPropertyKey>();
+-    RETURN(GET_C(bytecode.m_src).jsValue().toPropertyKeyValue(globalObject));
++    RETURN(GET_C(bytecode.m_src).toPropertyKeyValue(globalObject));
+ }
+ 
+ JSC_DEFINE_COMMON_SLOW_PATH(slow_path_to_property_key_or_number)
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpToPropertyKeyOrNumber>();
+-    JSValue srcValue = GET_C(bytecode.m_src).jsValue();
++    JSValue srcValue = GET_C(bytecode.m_src);
+     RETURN(srcValue.isNumber() ? srcValue : srcValue.toPropertyKeyValue(globalObject));
+ }
+ 
+@@ -1284,7 +1323,7 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpGetPropertyEnumerator>();
+-    JSValue baseValue = GET_C(bytecode.m_base).jsValue();
++    JSValue baseValue = GET_C(bytecode.m_base);
+     if (baseValue.isUndefinedOrNull())
+         RETURN(vm.emptyPropertyNameEnumerator());
+ 
+@@ -1299,15 +1338,12 @@
+     BEGIN();
+     auto bytecode = pc->as<OpEnumeratorNext>();
+     auto& metadata = bytecode.metadata(codeBlock);
+-    Register& modeRegister = GET(bytecode.m_mode);
+-    Register& indexRegister = GET(bytecode.m_index);
+-    Register& nameRegister = GET(bytecode.m_propertyName);
+-
+-    auto mode = static_cast<JSPropertyNameEnumerator::Flag>(modeRegister.jsValue().asUInt32());
+-    uint32_t index = indexRegister.jsValue().asUInt32();
+-
+-    JSPropertyNameEnumerator* enumerator = uncheckedDowncast<JSPropertyNameEnumerator>(GET(bytecode.m_enumerator).jsValue());
+-    JSValue baseValue = GET(bytecode.m_base).jsValue();
++
++    auto mode = static_cast<JSPropertyNameEnumerator::Flag>(GET(bytecode.m_mode).asUInt32());
++    uint32_t index = GET(bytecode.m_index).asUInt32();
++
++    JSPropertyNameEnumerator* enumerator = uncheckedDowncast<JSPropertyNameEnumerator>(GET(bytecode.m_enumerator));
++    JSValue baseValue = GET(bytecode.m_base);
+     ASSERT(!baseValue.isUndefinedOrNull());
+     JSObject* base = baseValue.toObject(globalObject);
+     CHECK_EXCEPTION();
+@@ -1317,9 +1353,9 @@
+     CHECK_EXCEPTION();
+ 
+     metadata.m_enumeratorMetadata |= static_cast<uint8_t>(mode);
+-    modeRegister = jsNumber(static_cast<uint8_t>(mode));
+-    indexRegister = jsNumber(index);
+-    nameRegister = name ? name : vm.smallStrings.sentinelString();
++    PUT(bytecode.m_mode, jsNumber(static_cast<uint8_t>(mode)));
++    PUT(bytecode.m_index, jsNumber(index));
++    PUT(bytecode.m_propertyName, name ? name : vm.smallStrings.sentinelString());
+     END();
+ }
+ 
+@@ -1327,13 +1363,13 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpEnumeratorGetByVal>();
+-    JSValue baseValue = GET_C(bytecode.m_base).jsValue();
+-    JSValue propertyName = GET(bytecode.m_propertyName).jsValue();
++    JSValue baseValue = GET_C(bytecode.m_base);
++    JSValue propertyName = GET(bytecode.m_propertyName);
+     auto& metadata = bytecode.metadata(codeBlock);
+-    auto mode = static_cast<JSPropertyNameEnumerator::Flag>(GET(bytecode.m_mode).jsValue().asUInt32());
++    auto mode = static_cast<JSPropertyNameEnumerator::Flag>(GET(bytecode.m_mode).asUInt32());
+     metadata.m_enumeratorMetadata |= static_cast<uint8_t>(mode);
+-    JSPropertyNameEnumerator* enumerator = uncheckedDowncast<JSPropertyNameEnumerator>(GET(bytecode.m_enumerator).jsValue());
+-    unsigned index = GET(bytecode.m_index).jsValue().asInt32();
++    JSPropertyNameEnumerator* enumerator = uncheckedDowncast<JSPropertyNameEnumerator>(GET(bytecode.m_enumerator));
++    unsigned index = GET(bytecode.m_index).asInt32();
+ 
+     RETURN_PROFILED(CommonSlowPaths::opEnumeratorGetByVal(globalObject, baseValue, propertyName, index, mode, enumerator, &metadata.m_arrayProfile, &metadata.m_enumeratorMetadata));
+ }
+@@ -1342,22 +1378,22 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpEnumeratorInByVal>();
+-    JSValue baseValue = GET_C(bytecode.m_base).jsValue();
++    JSValue baseValue = GET_C(bytecode.m_base);
+     auto& metadata = bytecode.metadata(codeBlock);
+-    auto mode = static_cast<JSPropertyNameEnumerator::Flag>(GET(bytecode.m_mode).jsValue().asUInt32());
++    auto mode = static_cast<JSPropertyNameEnumerator::Flag>(GET(bytecode.m_mode).asUInt32());
+     metadata.m_enumeratorMetadata |= static_cast<uint8_t>(mode);
+ 
+     CHECK_EXCEPTION();
+-    JSPropertyNameEnumerator* enumerator = uncheckedDowncast<JSPropertyNameEnumerator>(GET(bytecode.m_enumerator).jsValue());
++    JSPropertyNameEnumerator* enumerator = uncheckedDowncast<JSPropertyNameEnumerator>(GET(bytecode.m_enumerator));
+     if (auto* base = baseValue.getObject()) {
+         if (mode == JSPropertyNameEnumerator::OwnStructureMode && base->structureID() == enumerator->cachedStructureIDForNames())
+             RETURN(jsBoolean(true));
+ 
+         if (mode == JSPropertyNameEnumerator::IndexedMode)
+-            RETURN(jsBoolean(base->hasProperty(globalObject, GET(bytecode.m_index).jsValue().asUInt32())));
+-    }
+-
+-    JSString* string = asString(GET(bytecode.m_propertyName).jsValue());
++            RETURN(jsBoolean(base->hasProperty(globalObject, GET(bytecode.m_index).asUInt32())));
++    }
++
++    JSString* string = asString(GET(bytecode.m_propertyName));
+     RETURN(jsBoolean(CommonSlowPaths::opInByVal(globalObject, baseValue, string, &metadata.m_arrayProfile)));
+ }
+ 
+@@ -1365,14 +1401,14 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpEnumeratorPutByVal>();
+-    JSValue baseValue = GET_C(bytecode.m_base).jsValue();
+-    JSValue propertyName = GET(bytecode.m_propertyName).jsValue();
+-    JSValue value = GET_C(bytecode.m_value).jsValue();
++    JSValue baseValue = GET_C(bytecode.m_base);
++    JSValue propertyName = GET(bytecode.m_propertyName);
++    JSValue value = GET_C(bytecode.m_value);
+     auto& metadata = bytecode.metadata(codeBlock);
+-    auto mode = static_cast<JSPropertyNameEnumerator::Flag>(GET(bytecode.m_mode).jsValue().asUInt32());
++    auto mode = static_cast<JSPropertyNameEnumerator::Flag>(GET(bytecode.m_mode).asUInt32());
+     metadata.m_enumeratorMetadata |= static_cast<uint8_t>(mode);
+-    JSPropertyNameEnumerator* enumerator = uncheckedDowncast<JSPropertyNameEnumerator>(GET(bytecode.m_enumerator).jsValue());
+-    unsigned index = GET(bytecode.m_index).jsValue().asInt32();
++    JSPropertyNameEnumerator* enumerator = uncheckedDowncast<JSPropertyNameEnumerator>(GET(bytecode.m_enumerator));
++    unsigned index = GET(bytecode.m_index).asInt32();
+ 
+     CommonSlowPaths::opEnumeratorPutByVal(globalObject, baseValue, propertyName, value, bytecode.m_ecmaMode, index, mode, enumerator, &metadata.m_arrayProfile, &metadata.m_enumeratorMetadata);
+     END();
+@@ -1382,21 +1418,21 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpEnumeratorHasOwnProperty>();
+-    JSValue baseValue = GET_C(bytecode.m_base).jsValue();
++    JSValue baseValue = GET_C(bytecode.m_base);
+     auto& metadata = bytecode.metadata(codeBlock);
+-    auto mode = static_cast<JSPropertyNameEnumerator::Flag>(GET(bytecode.m_mode).jsValue().asUInt32());
++    auto mode = static_cast<JSPropertyNameEnumerator::Flag>(GET(bytecode.m_mode).asUInt32());
+     metadata.m_enumeratorMetadata |= static_cast<uint8_t>(mode);
+ 
+-    JSPropertyNameEnumerator* enumerator = uncheckedDowncast<JSPropertyNameEnumerator>(GET(bytecode.m_enumerator).jsValue());
++    JSPropertyNameEnumerator* enumerator = uncheckedDowncast<JSPropertyNameEnumerator>(GET(bytecode.m_enumerator));
+     if (auto* base = baseValue.getObject()) {
+         if (mode == JSPropertyNameEnumerator::OwnStructureMode && base->structureID() == enumerator->cachedStructureIDForNames())
+             RETURN(jsBoolean(true));
+ 
+         if (mode == JSPropertyNameEnumerator::IndexedMode)
+-            RETURN(jsBoolean(base->hasOwnProperty(globalObject, GET(bytecode.m_index).jsValue().asUInt32())));
+-    }
+-
+-    JSString* string = asString(GET(bytecode.m_propertyName).jsValue());
++            RETURN(jsBoolean(base->hasOwnProperty(globalObject, GET(bytecode.m_index).asUInt32())));
++    }
++
++    JSString* string = asString(GET(bytecode.m_propertyName));
+     auto propertyName = string->toIdentifier(globalObject);
+     CHECK_EXCEPTION();
+     JSObject* baseObject = baseValue.toObject(globalObject);
+@@ -1422,10 +1458,10 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpPushWithScope>();
+-    JSObject* newScope = GET_C(bytecode.m_newScope).jsValue().toObject(globalObject);
+-    CHECK_EXCEPTION();
+-
+-    JSScope* currentScope = callFrame->uncheckedR(bytecode.m_currentScope).Register::scope();
++    JSObject* newScope = GET_C(bytecode.m_newScope).toObject(globalObject);
++    CHECK_EXCEPTION();
++
++    JSScope* currentScope = uncheckedDowncast<JSScope>(GET(bytecode.m_currentScope).asCell());
+     RETURN(JSWithScope::create(vm, globalObject, currentScope, newScope));
+ }
+ 
+@@ -1434,7 +1470,7 @@
+     BEGIN();
+     auto bytecode = pc->as<OpResolveScopeForHoistingFuncDeclInEval>();
+     const Identifier& ident = codeBlock->identifier(bytecode.m_property);
+-    JSScope* scope = callFrame->uncheckedR(bytecode.m_scope).Register::scope();
++    JSScope* scope = uncheckedDowncast<JSScope>(GET(bytecode.m_scope).asCell());
+     JSValue resolvedScope = JSScope::resolveScopeForHoistingFuncDeclInEval(globalObject, scope, ident);
+ 
+     CHECK_EXCEPTION();
+@@ -1448,7 +1484,7 @@
+     auto bytecode = pc->as<OpResolveScope>();
+     auto& metadata = bytecode.metadata(codeBlock);
+     const Identifier& ident = codeBlock->identifier(bytecode.m_var);
+-    JSScope* scope = callFrame->uncheckedR(bytecode.m_scope).Register::scope();
++    JSScope* scope = uncheckedDowncast<JSScope>(GET(bytecode.m_scope).asCell());
+     JSObject* resolvedScope = JSScope::resolve(globalObject, scope, ident);
+     // Proxy can throw an error here, e.g. Proxy in with statement's @unscopables.
+     CHECK_EXCEPTION();
+@@ -1495,8 +1531,18 @@
+     unsigned argumentCount = callFrame->argumentCount();
+     Structure* structure = globalObject->restParameterStructure();
+     unsigned numParamsToSkip = bytecode.m_numParametersToSkip;
++    unsigned restCount = argumentCount > numParamsToSkip ? argumentCount - numParamsToSkip : 0;
++#if CPU(CHERI_PURECAP)
++    Vector<JSValue, 8> arguments;
++    if (!arguments.tryGrow(restCount))
++        THROW(createOutOfMemoryError(globalObject));
++    for (unsigned i = 0; i < restCount; ++i)
++        arguments[i] = callFrame->uncheckedArgument(numParamsToSkip + i);
++    RETURN(constructArray(globalObject, structure, arguments.span().data(), restCount));
++#else
+     JSValue* argumentsToCopyRegion = callFrame->addressOfArgumentsStart() + numParamsToSkip;
+-    RETURN(constructArray(globalObject, structure, argumentsToCopyRegion, argumentCount > numParamsToSkip ? argumentCount - numParamsToSkip : 0));
++    RETURN(constructArray(globalObject, structure, argumentsToCopyRegion, restCount));
++#endif
+ }
+ 
+ JSC_DEFINE_COMMON_SLOW_PATH(slow_path_get_by_val_with_this)
+@@ -1504,9 +1550,9 @@
+     BEGIN();
+ 
+     auto bytecode = pc->as<OpGetByValWithThis>();
+-    JSValue baseValue = GET_C(bytecode.m_base).jsValue();
+-    JSValue thisValue = GET_C(bytecode.m_thisValue).jsValue();
+-    JSValue subscript = GET_C(bytecode.m_property).jsValue();
++    JSValue baseValue = GET_C(bytecode.m_base);
++    JSValue thisValue = GET_C(bytecode.m_thisValue);
++    JSValue subscript = GET_C(bytecode.m_property);
+ 
+     if (baseValue.isCell() && subscript.isString()) [[likely]] {
+         Structure& structure = *baseValue.asCell()->structure();
+@@ -1540,7 +1586,7 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpGetPrototypeOf>();
+-    JSValue value = GET_C(bytecode.m_value).jsValue();
++    JSValue value = GET_C(bytecode.m_value);
+     RETURN_PROFILED(value.getPrototype(globalObject));
+ }
+ 
+@@ -1549,9 +1595,9 @@
+     BEGIN();
+     auto bytecode = pc->as<OpPutByIdWithThis>();
+     const Identifier& ident = codeBlock->identifier(bytecode.m_property);
+-    JSValue baseValue = GET_C(bytecode.m_base).jsValue();
+-    JSValue thisVal = GET_C(bytecode.m_thisValue).jsValue();
+-    JSValue putValue = GET_C(bytecode.m_value).jsValue();
++    JSValue baseValue = GET_C(bytecode.m_base);
++    JSValue thisVal = GET_C(bytecode.m_thisValue);
++    JSValue putValue = GET_C(bytecode.m_value);
+     PutPropertySlot slot(thisVal, bytecode.m_ecmaMode.isStrict(), codeBlock->putByIdContext());
+     baseValue.putInline(globalObject, ident, putValue, slot);
+     END();
+@@ -1561,10 +1607,10 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpPutByValWithThis>();
+-    JSValue baseValue = GET_C(bytecode.m_base).jsValue();
+-    JSValue thisValue = GET_C(bytecode.m_thisValue).jsValue();
+-    JSValue subscript = GET_C(bytecode.m_property).jsValue();
+-    JSValue value = GET_C(bytecode.m_value).jsValue();
++    JSValue baseValue = GET_C(bytecode.m_base);
++    JSValue thisValue = GET_C(bytecode.m_thisValue);
++    JSValue subscript = GET_C(bytecode.m_property);
++    JSValue value = GET_C(bytecode.m_value);
+     
+     auto property = subscript.toPropertyKey(globalObject);
+     CHECK_EXCEPTION();
+@@ -1577,10 +1623,10 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpDefineDataProperty>();
+-    JSObject* base = asObject(GET_C(bytecode.m_base).jsValue());
+-    JSValue property = GET_C(bytecode.m_property).jsValue();
+-    JSValue value = GET_C(bytecode.m_value).jsValue();
+-    JSValue attributes = GET_C(bytecode.m_attributes).jsValue();
++    JSObject* base = asObject(GET_C(bytecode.m_base));
++    JSValue property = GET_C(bytecode.m_property);
++    JSValue value = GET_C(bytecode.m_value);
++    JSValue attributes = GET_C(bytecode.m_attributes);
+     ASSERT(attributes.isInt32());
+ 
+     auto propertyName = property.toPropertyKey(globalObject);
+@@ -1595,11 +1641,11 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpDefineAccessorProperty>();
+-    JSObject* base = asObject(GET_C(bytecode.m_base).jsValue());
+-    JSValue property = GET_C(bytecode.m_property).jsValue();
+-    JSValue getter = GET_C(bytecode.m_getter).jsValue();
+-    JSValue setter = GET_C(bytecode.m_setter).jsValue();
+-    JSValue attributes = GET_C(bytecode.m_attributes).jsValue();
++    JSObject* base = asObject(GET_C(bytecode.m_base));
++    JSValue property = GET_C(bytecode.m_property);
++    JSValue getter = GET_C(bytecode.m_getter);
++    JSValue setter = GET_C(bytecode.m_setter);
++    JSValue attributes = GET_C(bytecode.m_attributes);
+     ASSERT(attributes.isInt32());
+ 
+     auto propertyName = property.toPropertyKey(globalObject);
+@@ -1614,7 +1660,7 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpThrowStaticError>();
+-    JSValue errorMessageValue = GET_C(bytecode.m_message).jsValue();
++    JSValue errorMessageValue = GET_C(bytecode.m_message);
+     RELEASE_ASSERT(errorMessageValue.isString());
+     auto errorMessage = asString(errorMessageValue)->value(globalObject);
+     ErrorTypeWithExtension errorType = bytecode.m_errorType;
+@@ -1629,12 +1675,21 @@
+     ASSERT(numItems >= 0);
+     const BitVector& bitVector = codeBlock->unlinkedCodeBlock()->bitVector(bytecode.m_bitVector);
+ 
+-    JSValue* values = std::bit_cast<JSValue*>(&GET(bytecode.m_argv));
++#if CPU(CHERI_PURECAP)
++    auto valueAt = [&](int index) {
++        return GET(VirtualRegister(bytecode.m_argv.offset() - index));
++    };
++#else
++    JSValue* values = std::bit_cast<JSValue*>(&callFrame->uncheckedR(bytecode.m_argv));
++    auto valueAt = [&](int index) {
++        return values[-index];
++    };
++#endif
+ 
+     if (numItems == 1 && bitVector.get(0)) {
+         Structure* structure = globalObject->arrayStructureForIndexingTypeDuringAllocation(CopyOnWriteArrayWithContiguous);
+         if (isCopyOnWrite(structure->indexingMode())) {
+-            JSArray* result = CommonSlowPaths::allocateNewArrayBuffer(vm, structure, uncheckedDowncast<JSCellButterfly>(values[0]));
++            JSArray* result = CommonSlowPaths::allocateNewArrayBuffer(vm, structure, uncheckedDowncast<JSCellButterfly>(valueAt(0)));
+             RETURN(result);
+         }
+     }
+@@ -1642,7 +1697,7 @@
+     CheckedUint32 checkedArraySize = 0;
+     for (int i = 0; i < numItems; i++) {
+         if (bitVector.get(i)) {
+-            JSValue value = values[-i];
++            JSValue value = valueAt(i);
+             JSCellButterfly* array = uncheckedDowncast<JSCellButterfly>(value);
+             checkedArraySize += array->publicLength();
+         } else
+@@ -1664,7 +1719,7 @@
+ 
+     unsigned index = 0;
+     for (int i = 0; i < numItems; i++) {
+-        JSValue value = values[-i];
++        JSValue value = valueAt(i);
+         if (bitVector.get(i)) {
+             // We are spreading.
+             JSCellButterfly* array = uncheckedDowncast<JSCellButterfly>(value);
+@@ -1689,8 +1744,8 @@
+ {
+     BEGIN();
+     auto bytecode = pc->as<OpNewArrayWithSpecies>();
+-    JSObject* array = asObject(GET_C(bytecode.m_array).jsValue());
+-    uint64_t length = truncateDoubleToUint64(GET_C(bytecode.m_length).jsValue().asNumber());
++    JSObject* array = asObject(GET_C(bytecode.m_array));
++    uint64_t length = truncateDoubleToUint64(GET_C(bytecode.m_length).asNumber());
+     auto& metadata = bytecode.metadata(codeBlock);
+     auto& arrayAllocationProfile = metadata.m_arrayAllocationProfile;
+     auto& arrayProfile = metadata.m_arrayProfile;
+@@ -1720,7 +1775,7 @@
+     BEGIN();
+     auto bytecode = pc->as<OpNewArrayBuffer>();
+     ASSERT(bytecode.m_immutableButterfly.isConstant());
+-    JSCellButterfly* immutableButterfly = std::bit_cast<JSCellButterfly*>(GET_C(bytecode.m_immutableButterfly).jsValue().asCell());
++    JSCellButterfly* immutableButterfly = std::bit_cast<JSCellButterfly*>(GET_C(bytecode.m_immutableButterfly).asCell());
+     auto& profile = bytecode.metadata(codeBlock).m_arrayAllocationProfile;
+ 
+     IndexingType indexingMode = profile.selectIndexingType();
+@@ -1753,7 +1808,7 @@
+     BEGIN();
+ 
+     auto bytecode = pc->as<OpSpread>();
+-    JSValue iterableValue = GET_C(bytecode.m_argument).jsValue();
++    JSValue iterableValue = GET_C(bytecode.m_argument);
+ 
+     if (iterableValue.isCell()) {
+         JSCell* iterable = iterableValue.asCell();

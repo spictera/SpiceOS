@@ -26,6 +26,14 @@ def cmake_string(value):
     return '['+equals+'['+value+']'+equals+']'
 
 
+def mismatched_source_link(source, destination):
+    for subdirectory in (Path(), Path('Source')):
+        for link in (destination / subdirectory).glob('*'):
+            if link.is_symlink() and link.resolve() != (source / subdirectory / link.name).resolve():
+                return link
+    return None
+
+
 def stage_cmake_source(source, destination, overlay):
     """Copy CMake configuration, symlink unchanged source without editing upstream."""
     destination.mkdir(exist_ok=True)
@@ -126,9 +134,13 @@ def main():
     revision=subprocess.check_output(['git','-C',source,'rev-parse','HEAD'],text=True).strip()
     if revision!=REVISION:parser.error('WebKit revision differs from the recorded baseline')
     out=args.output.resolve() if args.output else candidate/'webkit-cmake'
+    staged=out/'source'
+    mismatch=mismatched_source_link(source, staged)
+    if mismatch:
+        parser.error(f'{mismatch} points to {mismatch.resolve()}, outside the selected source layout at {source}. '
+                     'Use a separate --output directory (WEBKIT_CMAKE_OUTPUT with Make).')
     out.mkdir(parents=True, exist_ok=True)
     (out/'configure-in-progress').touch()
-    staged=out/'source'
     overlay=candidate/'webkit-runtime/overlay'
     cmake_overlay=stage_cmake_source(source,staged,overlay)
     sdk=Path(cxx['command'][0]).parent

@@ -1,0 +1,83 @@
+--- a/Source/JavaScriptCore/runtime/ScopedArguments.cpp
++++ b/Source/JavaScriptCore/runtime/ScopedArguments.cpp
+@@ -90,10 +90,21 @@
+ 
+ ScopedArguments* ScopedArguments::createByCopying(JSGlobalObject* globalObject, CallFrame* callFrame, ScopedArgumentsTable* table, JSLexicalEnvironment* scope)
+ {
++#if CPU(CHERI_PURECAP)
++    VM& vm = globalObject->vm();
++    unsigned length = callFrame->argumentCount();
++    auto* callee = uncheckedDowncast<JSFunction>(callFrame->jsCallee());
++    auto* result = createUninitialized(vm, globalObject->scopedArgumentsStructure(), callee, table, scope, length);
++    unsigned namedLength = table->length();
++    for (unsigned i = namedLength; i < length; ++i)
++        result->storage()[i - namedLength].set(vm, result, callFrame->uncheckedArgument(i));
++    return result;
++#else
+     return createByCopyingFrom(
+         globalObject->vm(), globalObject->scopedArgumentsStructure(),
+         callFrame->registers() + CallFrame::argumentOffset(0), callFrame->argumentCount(),
+         uncheckedDowncast<JSFunction>(callFrame->jsCallee()), table, scope);
++#endif
+ }
+ 
+ ScopedArguments* ScopedArguments::createByCopyingFrom(VM& vm, Structure* structure, Register* argumentsStart, unsigned totalLength, JSFunction* callee, ScopedArgumentsTable* table, JSLexicalEnvironment* scope)
+--- a/Source/JavaScriptCore/runtime/JSIteratorPrototype.cpp
++++ b/Source/JavaScriptCore/runtime/JSIteratorPrototype.cpp
+@@ -129,8 +129,7 @@
+ JSC_DEFINE_CUSTOM_SETTER(iteratorProtoConstructorSetter, (JSGlobalObject* globalObject, EncodedJSValue encodedThisValue, EncodedJSValue value, PropertyName propertyName))
+ {
+     bool shouldThrow = true;
+-    setterThatIgnoresPrototypeProperties(globalObject, JSValue::decode(encodedThisValue), globalObject->iteratorPrototype(), propertyName, JSValue::decode(value), shouldThrow);
+-    return JSValue::encode(jsUndefined());
++    return setterThatIgnoresPrototypeProperties(globalObject, JSValue::decode(encodedThisValue), globalObject->iteratorPrototype(), propertyName, JSValue::decode(value), shouldThrow);
+ }
+ 
+ // https://tc39.es/proposal-iterator-helpers/#sec-get-iteratorprototype-@@tostringtag
+@@ -144,8 +143,7 @@
+ JSC_DEFINE_CUSTOM_SETTER(iteratorProtoToStringTagSetter, (JSGlobalObject* globalObject, EncodedJSValue encodedThisValue, EncodedJSValue value, PropertyName propertyName))
+ {
+     bool shouldThrow = true;
+-    setterThatIgnoresPrototypeProperties(globalObject, JSValue::decode(encodedThisValue), globalObject->iteratorPrototype(), propertyName, JSValue::decode(value), shouldThrow);
+-    return JSValue::encode(jsUndefined());
++    return setterThatIgnoresPrototypeProperties(globalObject, JSValue::decode(encodedThisValue), globalObject->iteratorPrototype(), propertyName, JSValue::decode(value), shouldThrow);
+ }
+ 
+ // https://tc39.es/proposal-iterator-helpers/#sec-iteratorprototype.toarray
+--- a/Source/JavaScriptCore/runtime/SetPrototype.cpp
++++ b/Source/JavaScriptCore/runtime/SetPrototype.cpp
+@@ -193,8 +193,10 @@
+     VM& vm = globalObject->vm();
+     auto scope = DECLARE_THROW_SCOPE(vm);
+ 
+-    if (!value.isObject()) [[unlikely]]
+-        return throwVMTypeError(globalObject, scope, "Set operation expects first argument to be an object");
++    if (!value.isObject()) [[unlikely]] {
++        throwTypeError(globalObject, scope, "Set operation expects first argument to be an object");
++        return 0;
++    }
+ 
+     JSObject* obj = asObject(value);
+ 
+@@ -204,13 +206,17 @@
+     double numSize = rawSize.toNumber(globalObject);
+     RETURN_IF_EXCEPTION(scope, 0);
+ 
+-    if (std::isnan(numSize)) [[unlikely]]
+-        return throwVMTypeError(globalObject, scope, "Set operation expects first argument to have non-NaN 'size' property"_s);
++    if (std::isnan(numSize)) [[unlikely]] {
++        throwTypeError(globalObject, scope, "Set operation expects first argument to have non-NaN 'size' property"_s);
++        return 0;
++    }
+ 
+     double intOrInfSize = jsNumber(numSize).toIntegerOrInfinity(globalObject);
+ 
+-    if (intOrInfSize < 0) [[unlikely]]
+-        return throwVMRangeError(globalObject, scope, "Set operation expects first argument to have non-negative 'size' property"_s);
++    if (intOrInfSize < 0) [[unlikely]] {
++        throwRangeError(globalObject, scope, "Set operation expects first argument to have non-negative 'size' property"_s);
++        return 0;
++    }
+ 
+     if (std::isinf(intOrInfSize)) [[unlikely]]
+         return std::numeric_limits<uint32_t>::max();

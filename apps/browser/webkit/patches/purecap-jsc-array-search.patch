@@ -1,0 +1,60 @@
+--- a/Source/JavaScriptCore/runtime/JSArray.cpp
++++ b/Source/JavaScriptCore/runtime/JSArray.cpp
+@@ -827,19 +827,36 @@
+         else if (!searchElement.isNumber() || searchElement.asNumber() != 0.0) [[unlikely]]
+             return false;
+ 
++#if CPU(CHERI_PURECAP)
++        for (; index < length; ++index) {
++            JSValue value = data[index].get();
++            if (value.isInt32() && value.asInt32() == int32Value)
++                return true;
++        }
++        return false;
++#else
+         EncodedJSValue encodedSearchElement = JSValue::encode(jsNumber(int32Value));
+         auto* result = WTF::find64(std::bit_cast<const uint64_t*>(data + index), encodedSearchElement, length - index);
+         return static_cast<bool>(result);
++#endif
+     }
+     case ArrayWithContiguous: {
+         auto& butterfly = *this->butterfly();
+         auto data = butterfly.contiguous().data();
+ 
+         if (searchElement.isObject()) {
++#if CPU(CHERI_PURECAP)
++            for (; index < length; ++index) {
++                if (data[index].get() == searchElement)
++                    return true;
++            }
++            return false;
++#else
+             auto* result = std::bit_cast<const WriteBarrier<Unknown>*>(WTF::find64(std::bit_cast<const uint64_t*>(data + index), JSValue::encode(searchElement), length - index));
+             if (result)
+                 return true;
+             return false;
++#endif
+         }
+ 
+         bool searchElementIsUndefined = searchElement.isUndefined();
+--- a/Source/JavaScriptCore/runtime/JSArrayInlines.h
++++ b/Source/JavaScriptCore/runtime/JSArrayInlines.h
+@@ -405,8 +405,17 @@
+ {
+     if constexpr (std::is_same_v<T, double>)
+         return WTF::findNaN(data, length);
+-    else
++    else {
++#if CPU(CHERI_PURECAP)
++        for (unsigned i = 0; i < length; ++i) {
++            if (data[i].get().isEmpty())
++                return true;
++        }
++        return false;
++#else
+         return WTF::find64(std::bit_cast<const uint64_t*>(data), JSValue::encode(JSValue()), length);
++#endif
++    }
+ }
+ 
+ } // namespace JSC

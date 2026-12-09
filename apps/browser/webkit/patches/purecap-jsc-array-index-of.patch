@@ -1,0 +1,62 @@
+--- a/Source/JavaScriptCore/runtime/ArrayPrototype.cpp
++++ b/Source/JavaScriptCore/runtime/ArrayPrototype.cpp
+@@ -1321,6 +1321,21 @@
+             int32Value = searchElement.asInt32AsAnyInt();
+         else if (!searchElement.isNumber() || searchElement.asNumber() != 0.0) [[unlikely]]
+             return jsNumber(-1);
++#if CPU(CHERI_PURECAP)
++        JSValue searchInt32 = jsNumber(int32Value);
++        if constexpr (direction == IndexOfDirection::Forward) {
++            for (; index < length; ++index) {
++                if (data[index].get() == searchInt32)
++                    return jsNumber(index);
++            }
++        } else {
++            do {
++                ASSERT(index < length);
++                if (data[index].get() == searchInt32)
++                    return jsNumber(index);
++            } while (index--);
++        }
++#else
+         JSValue searchInt32 = jsNumber(int32Value);
+ 
+         if constexpr (direction == IndexOfDirection::Forward) {
+@@ -1334,6 +1349,7 @@
+             if (result)
+                 return jsNumber(result - data);
+         }
++#endif
+         return jsNumber(-1);
+     }
+     case ALL_CONTIGUOUS_INDEXING_TYPES: {
+@@ -1341,12 +1357,14 @@
+         auto data = butterfly.contiguous().data();
+ 
+         if constexpr (direction == IndexOfDirection::Forward) {
++#if !CPU(CHERI_PURECAP)
+             if (searchElement.isObject()) {
+                 auto* result = std::bit_cast<const WriteBarrier<Unknown>*>(WTF::find64(std::bit_cast<const uint64_t*>(data + index), JSValue::encode(searchElement), length - index));
+                 if (result)
+                     return jsNumber(result - data);
+                 return jsNumber(-1);
+             }
++#endif
+ 
+             for (; index < length; ++index) {
+                 JSValue value = data[index].get();
+@@ -1358,12 +1376,14 @@
+                     return jsNumber(index);
+             }
+         } else {
++#if !CPU(CHERI_PURECAP)
+             if (searchElement.isObject()) {
+                 auto* result = std::bit_cast<const WriteBarrier<Unknown>*>(WTF::reverseFind64(std::bit_cast<const uint64_t*>(data), JSValue::encode(searchElement), static_cast<uint64_t>(index) + 1));
+                 if (result)
+                     return jsNumber(result - data);
+                 return jsNumber(-1);
+             }
++#endif
+ 
+             do {
+                 ASSERT(index < length);

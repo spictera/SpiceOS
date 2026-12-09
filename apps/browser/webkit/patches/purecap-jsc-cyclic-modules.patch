@@ -1,0 +1,88 @@
+--- a/Source/JavaScriptCore/runtime/CyclicModuleRecord.cpp
++++ b/Source/JavaScriptCore/runtime/CyclicModuleRecord.cpp
+@@ -154,7 +154,12 @@
+             // 7.a. Let importedModule be GetImportedModule(module, in.[[ModuleRequest]]).
+             AbstractModuleRecord* importedModule = hostResolveImportedModule(globalObject, in.moduleRequest, in.moduleRequestType);
+             RETURN_IF_EXCEPTION(scope, void());
+-#if CPU(ADDRESS64)
++#if CPU(CHERI_PURECAP)
++            if (!importedModule) [[unlikely]] {
++                throwSyntaxError(globalObject, scope, makeString("Importing module '"_s, String(in.moduleRequest.impl()), "' is not found."_s));
++                return;
++            }
++#elif CPU(ADDRESS64)
+             // rdar://107531050: Speculative crash mitigation
+             if (importedModule == std::bit_cast<AbstractModuleRecord*>(encodedJSUndefined())) [[unlikely]] {
+                 RELEASE_ASSERT(vm.exceptionForInspection(), vm.traps().maybeNeedHandling(), vm.exceptionForInspection(), importedModule);
+@@ -423,7 +428,7 @@
+         // 10.a. Assert: module.[[Status]] is either EVALUATING-ASYNC or EVALUATED.
+         ASSERT(module->status() == Status::EvaluatingAsync || module->status() == Status::Evaluated);
+         // 10.b. Assert: module.[[EvaluationError]] is EMPTY.
+-        ASSERT(module->evaluationError() == nullptr);
++        ASSERT(!module->evaluationError());
+         // 10.c. If module.[[Status]] is EVALUATED, then
+         if (module->status() == Status::Evaluated) {
+             // 10.c.i. Assert: module.[[AsyncEvaluationOrder]] is either UNSET or DONE.
+@@ -522,7 +527,7 @@
+             // (Probable spec bug (https://github.com/tc39/ecma262/issues/3766). We need an additional check here that m.[[CycleRoot]] isn't empty.)
+             ASSERT_IMPLIES(!m->cycleRoot(), m->evaluationError());
+             CyclicModuleRecord* root = m->cycleRoot();
+-            if (!root || root->evaluationError() != nullptr)
++            if (!root || root->evaluationError())
+                 continue;
+             auto pending = m->pendingAsyncDependencies();
+             // Verify the invariant in debug: execList ∋ m  iff  pending == 0 (under cycleRoot OK).
+@@ -533,7 +538,7 @@
+             // 1.a.i. Assert: m.[[Status]] is EVALUATING-ASYNC.
+             ASSERT(m->status() == CyclicModuleRecord::Status::EvaluatingAsync);
+             // 1.a.ii. Assert: m.[[EvaluationError]] is EMPTY.
+-            ASSERT(m->evaluationError() == nullptr);
++            ASSERT(!m->evaluationError());
+             // 1.a.iii. Assert: m.[[AsyncEvaluationOrder]] is an integer.
+             ASSERT(m->asyncEvaluationOrder().hasOrder());
+             // 1.a.iv. Assert: m.[[PendingAsyncDependencies]] > 0. (Implied by *pending != 0 above.)
+@@ -569,7 +574,7 @@
+         // 1. If module.[[Status]] is EVALUATED, then
+         if (module->status() == CyclicModuleRecord::Status::Evaluated) {
+             // 1.a. Assert: module.[[EvaluationError]] is not EMPTY.
+-            ASSERT(module->evaluationError() != nullptr);
++            ASSERT(module->evaluationError());
+             // 1.b. Return UNUSED.
+             continue;
+         }
+@@ -578,7 +583,7 @@
+         // 3. Assert: module.[[AsyncEvaluationOrder]] is an integer.
+         ASSERT(module->asyncEvaluationOrder().hasOrder());
+         // 4. Assert: module.[[EvaluationError]] is EMPTY.
+-        ASSERT(module->evaluationError() == nullptr);
++        ASSERT(!module->evaluationError());
+         // 5. Set module.[[EvaluationError]] to ThrowCompletion(error).
+         module->setEvaluationError(vm, error);
+         // 6. Set module.[[Status]] to EVALUATED.
+@@ -612,7 +617,7 @@
+     // 1. If module.[[Status]] is EVALUATED, then
+     if (status() == CyclicModuleRecord::Status::Evaluated) {
+         // 1.a. Assert: module.[[EvaluationError]] is not EMPTY.
+-        ASSERT(evaluationError() != nullptr);
++        ASSERT(evaluationError());
+         // 1.b. Return UNUSED.
+         RELEASE_AND_RETURN(scope, void());
+     }
+@@ -621,7 +626,7 @@
+     // 3. Assert: module.[[AsyncEvaluationOrder]] is an integer.
+     ASSERT(asyncEvaluationOrder().hasOrder());
+     // 4. Assert: module.[[EvaluationError]] is EMPTY.
+-    ASSERT(evaluationError() == nullptr);
++    ASSERT(!evaluationError());
+     // 5. Set module.[[AsyncEvaluationOrder]] to DONE.
+     setAsyncEvaluationOrder(AbstractModuleRecord::AsyncEvaluationOrder::done());
+     // 6. Set module.[[Status]] to EVALUATED.
+@@ -655,7 +660,7 @@
+         // 12.a. If m.[[Status]] is EVALUATED, then
+         if (m->status() == CyclicModuleRecord::Status::Evaluated) {
+             // 12.a.i. Assert: m.[[EvaluationError]] is not EMPTY.
+-            ASSERT(m->evaluationError() != nullptr);
++            ASSERT(m->evaluationError());
+         // 12.b. Else if m.[[HasTLA]] is true, then
+         } else if (m->hasTLA()) {
+             // 12.b.i. Perform ExecuteAsyncModule(m).

@@ -1,0 +1,44 @@
+--- a/Source/WTF/wtf/CheckedArithmetic.h
++++ b/Source/WTF/wtf/CheckedArithmetic.h
+@@ -288,7 +288,10 @@
+         // Don't use the builtin if the int128 type is WTF::[U]Int128Impl.
+         // Also don't use the builtin for __[u]int128_t on Clang/Linux.
+         // See https://bugs.llvm.org/show_bug.cgi?id=16404
+-#if !HAVE(INT128_T) || (COMPILER(CLANG) && OS(LINUX)) || HAVE(BROKEN_STATIC_ANALYZER_INT128_OVERFLOW)
++#if CPU(CHERI_PURECAP)
++        // The RISC-V purecap backend cannot lower the wide overflow libcall.
++        if constexpr (sizeof(ResultType) <= sizeof(uint64_t)) {
++#elif !HAVE(INT128_T) || (COMPILER(CLANG) && OS(LINUX)) || HAVE(BROKEN_STATIC_ANALYZER_INT128_OVERFLOW)
+         if constexpr (sizeof(LHS) <= sizeof(uint64_t) || sizeof(RHS) <= sizeof(uint64_t)) {
+ #endif
+             ResultType temp;
+@@ -296,7 +299,7 @@
+                 return false;
+             result = temp;
+             return true;
+-#if !HAVE(INT128_T) || (COMPILER(CLANG) && OS(LINUX)) || HAVE(BROKEN_STATIC_ANALYZER_INT128_OVERFLOW)
++#if CPU(CHERI_PURECAP) || !HAVE(INT128_T) || (COMPILER(CLANG) && OS(LINUX)) || HAVE(BROKEN_STATIC_ANALYZER_INT128_OVERFLOW)
+         }
+ #endif
+ #endif
+@@ -386,7 +389,10 @@
+         // Don't use the builtin if the int128 type is WTF::Int128Impl.
+         // Also don't use the builtin for __int128_t on Clang/Linux.
+         // See https://bugs.llvm.org/show_bug.cgi?id=16404
+-#if !HAVE(INT128_T) || (COMPILER(CLANG) && OS(LINUX)) || HAVE(BROKEN_STATIC_ANALYZER_INT128_OVERFLOW)
++#if CPU(CHERI_PURECAP)
++        // The RISC-V purecap backend cannot lower the wide overflow libcall.
++        if constexpr (sizeof(ResultType) <= sizeof(uint64_t)) {
++#elif !HAVE(INT128_T) || (COMPILER(CLANG) && OS(LINUX)) || HAVE(BROKEN_STATIC_ANALYZER_INT128_OVERFLOW)
+         if constexpr (sizeof(LHS) <= sizeof(uint64_t) || sizeof(RHS) <= sizeof(uint64_t)) {
+ #endif
+             ResultType temp;
+@@ -394,7 +400,7 @@
+                 return false;
+             result = temp;
+             return true;
+-#if !HAVE(INT128_T) || (COMPILER(CLANG) && OS(LINUX)) || HAVE(BROKEN_STATIC_ANALYZER_INT128_OVERFLOW)
++#if CPU(CHERI_PURECAP) || !HAVE(INT128_T) || (COMPILER(CLANG) && OS(LINUX)) || HAVE(BROKEN_STATIC_ANALYZER_INT128_OVERFLOW)
+         }
+ #endif
+ #endif

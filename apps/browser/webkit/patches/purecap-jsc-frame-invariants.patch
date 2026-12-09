@@ -1,0 +1,35 @@
+--- a/Source/JavaScriptCore/runtime/AssertInvariants.cpp
++++ b/Source/JavaScriptCore/runtime/AssertInvariants.cpp
+@@ -37,6 +37,14 @@
+ 
+ void assertInvariants()
+ {
++#if CPU(CHERI_PURECAP)
++    // The managed interpreter addresses typed slots and a separate frame header.
++    static_assert(sizeof(Register) == sizeof(EncodedJSValue));
++    static_assert(alignof(Register) == alignof(EncodedJSValue));
++    static_assert(sizeof(WriteBarrier<Unknown>) == sizeof(JSValue));
++    static_assert(alignof(WriteBarrier<Unknown>) == alignof(JSValue));
++    static_assert(alignof(PurecapCallFrameHeader) >= alignof(Register));
++#else
+     // Assertions to match LowLevelInterpreter.asm. If you change any of this code, be
+     // prepared to change LowLevelInterpreter.asm as well!!
+     {
+@@ -73,12 +81,17 @@
+ 
+         ASSERT(!(reinterpret_cast<ptrdiff_t>((reinterpret_cast<WriteBarrier<JSCell>*>(0x4000)->slot())) - 0x4000));
+     }
++#endif
+ 
+     // FIXME: make these assertions less horrible.
+ #if ASSERT_ENABLED
+     Vector<int> testVector;
+     testVector.resize(42);
++#if CPU(CHERI_PURECAP)
++    ASSERT(testVector.size() == 42);
++#else
+     ASSERT(std::bit_cast<uint32_t*>(&testVector)[sizeof(void*) / sizeof(uint32_t) + 1] == 42);
++#endif
+     ASSERT(std::bit_cast<int**>(&testVector)[0] == testVector.begin());
+ #endif
+ 

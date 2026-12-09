@@ -142,7 +142,7 @@
      }
 
 -#if CPU(ADDRESS64)
-+#if CPU(ADDRESS64) || CPU(CHERI_PURECAP)
++#if CPU(ADDRESS64) && !CPU(CHERI_PURECAP)
      template<typename U>
      Status slowAppend(U v) { return Base::slowAppend(std::bit_cast<JSValue>(v)); }
  #else

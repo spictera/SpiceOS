@@ -1,0 +1,28 @@
+--- a/Source/JavaScriptCore/runtime/JSCellButterfly.h
++++ b/Source/JavaScriptCore/runtime/JSCellButterfly.h
+@@ -191,7 +191,11 @@
+ 
+     static constexpr size_t offsetOfData()
+     {
++#if CPU(CHERI_PURECAP)
++        return WTF::roundUpToMultipleOf<alignof(WriteBarrier<Unknown>)>(sizeof(JSCellButterfly));
++#else
+         return WTF::roundUpToMultipleOf<sizeof(WriteBarrier<Unknown>)>(sizeof(JSCellButterfly));
++#endif
+     }
+ 
+     static constexpr ptrdiff_t offsetOfPublicLength()
+--- a/Source/JavaScriptCore/runtime/JSCellButterfly.cpp
++++ b/Source/JavaScriptCore/runtime/JSCellButterfly.cpp
+@@ -68,6 +68,11 @@
+ }
+ 
+ static_assert(JSCellButterfly::offsetOfData() == sizeof(JSCellButterfly), "m_header needs to be adjacent to Data");
++#if CPU(CHERI_PURECAP)
++static_assert(JSCellButterfly::offsetOfData() % alignof(WriteBarrier<Unknown>) == 0);
++static_assert(JSCellButterfly::offsetOfPublicLength() - IndexingHeader::offsetOfPublicLength()
++    == JSCellButterfly::offsetOfData() - sizeof(IndexingHeader));
++#endif
+ 
+ JSCellButterfly* JSCellButterfly::createFromClonedArguments(JSGlobalObject* globalObject, ClonedArguments* arguments)
+ {

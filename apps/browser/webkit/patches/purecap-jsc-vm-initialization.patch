@@ -1,0 +1,27 @@
+--- a/Source/JavaScriptCore/runtime/VM.cpp
++++ b/Source/JavaScriptCore/runtime/VM.cpp
+@@ -190,9 +190,14 @@
+ #include "WasmDebugServerUtilities.h"
+ #endif
+ 
++#include <atomic>
+ #include <span>
+ 
+ namespace JSC {
++
++#if CPU(CHERI_PURECAP)
++extern JS_EXPORT_PRIVATE std::atomic<unsigned> activeJSGlobalObjectSignpostIntervalCount;
++#endif
+ 
+ DEFINE_ALLOCATOR_WITH_HEAP_IDENTIFIER(VM);
+ 
+@@ -254,8 +259,7 @@
+ static bool vmCreationShouldCrash = false;
+ 
+ VM::VM(VMType vmType, HeapType heapType, WTF::RunLoop* runLoop, bool* success)
+-    : topCallFrame(CallFrame::noCaller())
+-    , m_identifier(VMIdentifier::generate())
++    : m_identifier(VMIdentifier::generate())
+     , m_apiLock(adoptRef(*new JSLock(this)))
+     , m_runLoop(runLoop ? *runLoop : WTF::RunLoop::currentSingleton())
+     , m_random(Options::seedOfVMRandomForFuzzer() ? Options::seedOfVMRandomForFuzzer() : cryptographicallyRandomNumber<uint32_t>())

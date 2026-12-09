@@ -1,0 +1,36 @@
+--- a/Source/JavaScriptCore/runtime/AtomicsObject.cpp
++++ b/Source/JavaScriptCore/runtime/AtomicsObject.cpp
+@@ -631,6 +631,7 @@
+     return atomicReadModifyWrite(globalObject, callFrame, XorFunc());
+ }
+ 
++#if !CPU(CHERI_PURECAP)
+ IGNORE_WARNINGS_BEGIN("frame-address")
+ 
+ JSC_DEFINE_JIT_OPERATION(operationAtomicsAdd, EncodedJSValue, (JSGlobalObject* globalObject, EncodedJSValue base, EncodedJSValue index, EncodedJSValue operand))
+@@ -732,6 +733,7 @@
+ }
+ 
+ IGNORE_WARNINGS_END
++#endif
+ 
+ } // namespace JSC
+ 
+--- a/Source/JavaScriptCore/runtime/AtomicsObject.h
++++ b/Source/JavaScriptCore/runtime/AtomicsObject.h
+@@ -51,6 +51,7 @@
+     void finishCreation(VM&, JSGlobalObject*);
+ };
+ 
++#if !CPU(CHERI_PURECAP)
+ JSC_DECLARE_JIT_OPERATION(operationAtomicsAdd, EncodedJSValue, (JSGlobalObject*, EncodedJSValue base, EncodedJSValue index, EncodedJSValue operand));
+ JSC_DECLARE_JIT_OPERATION(operationAtomicsAnd, EncodedJSValue, (JSGlobalObject*, EncodedJSValue base, EncodedJSValue index, EncodedJSValue operand));
+ JSC_DECLARE_JIT_OPERATION(operationAtomicsCompareExchange, EncodedJSValue, (JSGlobalObject*, EncodedJSValue base, EncodedJSValue index, EncodedJSValue expected, EncodedJSValue newValue));
+@@ -61,6 +62,7 @@
+ JSC_DECLARE_JIT_OPERATION(operationAtomicsStore, EncodedJSValue, (JSGlobalObject*, EncodedJSValue base, EncodedJSValue index, EncodedJSValue operand));
+ JSC_DECLARE_JIT_OPERATION(operationAtomicsSub, EncodedJSValue, (JSGlobalObject*, EncodedJSValue base, EncodedJSValue index, EncodedJSValue operand));
+ JSC_DECLARE_JIT_OPERATION(operationAtomicsXor, EncodedJSValue, (JSGlobalObject*, EncodedJSValue base, EncodedJSValue index, EncodedJSValue operand));
++#endif
+ 
+ JS_EXPORT_PRIVATE EncodedJSValue getWaiterListSize(JSGlobalObject*, CallFrame*);
+ 
