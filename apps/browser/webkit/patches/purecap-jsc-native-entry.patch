@@ -1,0 +1,61 @@
+--- a/Source/JavaScriptCore/interpreter/Interpreter.cpp
++++ b/Source/JavaScriptCore/interpreter/Interpreter.cpp
+@@ -1607,6 +1607,34 @@
+     RELEASE_AND_RETURN(scope, executeCallImpl(vm, targetFunction, callData, boundThis, context, combinedArgs));
+ }
+ 
++#if CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT)
++static EncodedJSValue executePurecapNative(VM& vm, const ProtoCallFrame& proto, TaggedNativeFunction function)
++{
++    auto* globalObject = proto.globalObject;
++    RELEASE_ASSERT(vm.currentThreadIsHoldingAPILock());
++    RELEASE_ASSERT(globalObject && &globalObject->vm() == &vm);
++    RELEASE_ASSERT(function);
++
++    auto scope = DECLARE_THROW_SCOPE(vm);
++    if (!vm.isEntered() || vm.topCallFrame || vm.topEntryFrame || proto.context) {
++        throwException(globalObject, scope, createError(globalObject, "Unsupported managed native call frame"_s));
++        return {};
++    }
++
++    auto argumentCount = static_cast<size_t>(proto.argumentCount());
++    RELEASE_ASSERT(!argumentCount || proto.args);
++    DeferGCForAWhile deferGC(vm);
++    PurecapFrameStack frames(&vm.topCallFrame);
++    if (!frames.pushEntry(proto.calleeValueForEntry(), proto.thisValue(), { proto.args, argumentCount },
++            argumentCount + 1, 0, nullptr)) {
++        throwOutOfMemoryError(globalObject, scope);
++        return {};
++    }
++
++    RELEASE_AND_RETURN(scope, function(globalObject, frames.top()));
++}
++#endif
++
+ ALWAYS_INLINE JSValue Interpreter::executeCallImpl(VM& vm, JSObject* function, const CallData& callData, JSValue thisValue, JSCell* context, const ArgList& args)
+ {
+     auto clobberizeValidator = makeScopeExit([&] {
+@@ -1685,7 +1713,11 @@
+         return JSValue::decode(vmEntryToWasm(uncheckedDowncast<WebAssemblyFunction>(function)->jsToWasm(ArityCheckMode::MustCheckArity).taggedPtr(), &vm, &protoCallFrame));
+ #endif
+ 
++#if CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT)
++    return JSValue::decode(executePurecapNative(vm, protoCallFrame, nativeFunction));
++#else
+     return JSValue::decode(vmEntryToNative(nativeFunction.taggedPtr(), &vm, &protoCallFrame));
++#endif
+ }
+ 
+ JSValue Interpreter::executeCall(JSObject* function, const CallData& callData, JSValue thisValue, JSCell* context, const ArgList& args)
+@@ -1782,7 +1814,11 @@
+         result = vmEntryToJavaScript(jitCode->addressForCall(), &vm, &protoCallFrame);
+ #endif
+     } else
++#if CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT)
++        result = executePurecapNative(vm, protoCallFrame, constructData.native.function);
++#else
+         result = vmEntryToNative(constructData.native.function.taggedPtr(), &vm, &protoCallFrame);
++#endif
+ 
+     // We need to do an explicit exception check so that we don't return a non-null JSObject*
+     // if an exception was thrown.

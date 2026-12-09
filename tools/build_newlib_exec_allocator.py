@@ -18,7 +18,8 @@ REMOVED = [f'libc_a-{name}.o' for name in (
     'fstatr', 'isattyr', 'unlinkr', 'gettimeofdayr', 'signalr', 'exit', '_Exit', 'clock',
     'fcntlr','sysfcntl','sysopen','sysclose','sysread','syswrite','syslseek','sysfstat','sysisatty','sysunlink','sysgettod','getentropyr')]
 REQUIRED = ['_malloc_r', '_calloc_r', '_realloc_r', '_free_r', '_memalign_r',
-            '_valloc_r', '_pvalloc_r', '_malloc_usable_size_r', '_malloc_trim_r', '__getreent']
+            '_valloc_r', '_pvalloc_r', '_malloc_usable_size_r', '_malloc_trim_r', '__getreent',
+            'SpiceOSNewlibMarkTaskCrashing', 'SpiceOSNewlibTaskIsCrashing']
 LOCK_HOOKS = ['__retarget_lock_'+name for name in ('init','init_recursive','close','close_recursive','acquire','acquire_recursive','try_acquire','try_acquire_recursive','release','release_recursive')]
 LOCK_OBJECTS = ['__lock___'+name for name in ('sfp_recursive_mutex','atexit_recursive_mutex','at_quick_exit_mutex','malloc_recursive_mutex','env_recursive_mutex','tz_mutex','dd_hash_mutex','arc4random_mutex')]
 REQUIRED += LOCK_HOOKS + LOCK_OBJECTS + ['_open_r','_close_r','_read_r','_write_r',

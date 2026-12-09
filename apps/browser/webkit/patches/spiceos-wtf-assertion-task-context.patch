@@ -1,0 +1,40 @@
+--- a/Source/WTF/wtf/Assertions.cpp
++++ b/Source/WTF/wtf/Assertions.cpp
+@@ -29,6 +29,9 @@
+ #include <wtf/Assertions.h>
+ 
+ #include <atomic>
++#if OS(SPICEOS)
++#include <spiceos/exec_context.h>
++#endif
+ #include <stdio.h>
+ #include <string.h>
+ #include <wtf/Compiler.h>
+@@ -136,17 +139,27 @@
+ #endif
+ 
+ static std::atomic<bool> someThreadIsCrashing;
++#if !OS(SPICEOS)
+ thread_local static bool thisThreadIsCrashing;
++#endif
+ 
+ void notifyCurrentThreadIsCrashing()
+ {
++#if OS(SPICEOS)
++    SpiceOSNewlibMarkTaskCrashing();
++#else
+     thisThreadIsCrashing = true;
++#endif
+     someThreadIsCrashing.store(true);
+ }
+ 
+ bool isAnotherThreadCrashing()
+ {
++#if OS(SPICEOS)
++    return someThreadIsCrashing.load() && !SpiceOSNewlibTaskIsCrashing();
++#else
+     return someThreadIsCrashing.load() && !thisThreadIsCrashing;
++#endif
+ }
+ 
+ } // namespace WTF

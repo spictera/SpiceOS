@@ -83,6 +83,9 @@ int NewlibContextWorker(unsigned seed)
     CHECK(SpiceOSNewlibTaskInit());
     struct _reent *first=__getreent();
     CHECK(!errno&&_REENT_RAND_NEXT(first)==1);
+    CHECK(!SpiceOSNewlibTaskIsCrashing());
+    SpiceOSNewlibMarkTaskCrashing();
+    CHECK(SpiceOSNewlibTaskIsCrashing());
     errno=4001+index;first->__cleanup=ContextCleanup;
     first->_cvtbuf=malloc(96);CHECK(first->_cvtbuf);first->_cvtlen=96;
     CHECK(SpiceOSNewlibTaskFini());
@@ -91,6 +94,8 @@ int NewlibContextWorker(unsigned seed)
     /* malloc triggers lazy creation of a fresh, initialized context. */
     void *initial=malloc(32);CHECK(initial);free(initial);
     CHECK(!errno&&_REENT_RAND_NEXT(__getreent())==1);
+    CHECK(!SpiceOSNewlibTaskIsCrashing());
+    if (!index) SpiceOSNewlibMarkTaskCrashing();
     worker->task=CurrentTask();worker->context=__getreent();worker->error=&errno;
     worker->context->__cleanup=ContextCleanup;
     worker->context->_cvtbuf=malloc(96);CHECK(worker->context->_cvtbuf);
@@ -101,6 +106,7 @@ int NewlibContextWorker(unsigned seed)
     uint64_t deadline=Ticks()+1200000000ULL;
     while(!__atomic_load_n(&workers[1-index].published,__ATOMIC_ACQUIRE))CHECK(Ticks()<deadline);
     CHECK(worker->context!=workers[1-index].context&&worker->error!=workers[1-index].error);
+    CHECK(SpiceOSNewlibTaskIsCrashing()==!index);
     CHECK(strtok(NULL,",")==text+4);
     volatile size_t impossible=SIZE_MAX;
     for(unsigned i=0;i<1000;i++){
