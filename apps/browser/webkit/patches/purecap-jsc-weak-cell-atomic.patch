@@ -1,0 +1,68 @@
+--- a/Source/JavaScriptCore/heap/WeakImpl.h
++++ b/Source/JavaScriptCore/heap/WeakImpl.h
+@@ -60,7 +60,14 @@
+     // access, clear() is faster and does better bookkeeping.
+     JS_EXPORT_PRIVATE void clearConcurrently();
+ 
+-    JSValue jsValue() { return JSValue::decode(m_jsValue.load<MemoryOrder::Relaxed>()); }
++    JSValue jsValue()
++    {
++#if CPU(CHERI_PURECAP)
++        return JSValue(m_jsValue.load<MemoryOrder::Relaxed>());
++#else
++        return JSValue::decode(m_jsValue.load<MemoryOrder::Relaxed>());
++#endif
++    }
+     WeakHandleOwner* weakHandleOwner() { return weakHandleOwnerOf(stateWord()); }
+     void* context() { return m_context.load<MemoryOrder::Relaxed>(); }
+ 
+@@ -86,13 +93,22 @@
+     uintptr_t stateWord();
+     State setDeallocated();
+ 
++#if CPU(CHERI_PURECAP)
++    // Weak handles store cells only. Null represents an empty value.
++    Atomic<JSCell*> m_jsValue;
++#else
+     Atomic<EncodedJSValue> m_jsValue;
++#endif
+     Atomic<uintptr_t> m_weakHandleOwner;
+     Atomic<void*> m_context { nullptr };
+ };
+ 
+ inline WeakImpl::WeakImpl()
++#if CPU(CHERI_PURECAP)
++    : m_jsValue(nullptr)
++#else
+     : m_jsValue(JSValue::encode(JSValue()))
++#endif
+     , m_weakHandleOwner(Deallocated)
+ {
+ }
+@@ -102,7 +118,11 @@
+     ASSERT(state() == Deallocated);
+     ASSERT(jsValue && jsValue.isCell());
+     ASSERT(!(std::bit_cast<uintptr_t>(weakHandleOwner) & StateMask));
++#if CPU(CHERI_PURECAP)
++    m_jsValue.store<MemoryOrder::Relaxed>(jsValue.asCell());
++#else
+     m_jsValue.store<MemoryOrder::Relaxed>(JSValue::encode(jsValue));
++#endif
+     m_context.store<MemoryOrder::Relaxed>(context);
+     m_weakHandleOwner.store<MemoryOrder::Relaxed>(std::bit_cast<uintptr_t>(weakHandleOwner) | Live);
+ }
+@@ -126,12 +146,12 @@
+ inline WeakImpl::WeakImplSnapshot WeakImpl::trySetFinalized(uintptr_t deadStateWord)
+ {
+     ASSERT(stateOf(deadStateWord) == Dead);
+-    JSValue jsValue = JSValue::decode(m_jsValue.load<MemoryOrder::Relaxed>());
++    JSValue value = jsValue();
+     void* context = m_context.load<MemoryOrder::Relaxed>();
+     // A concurrent clear() may have already deallocated.
+     if (m_weakHandleOwner.compareExchangeStrong<MemoryOrder::AcquireRelease>(deadStateWord, withState(deadStateWord, Finalized)) != deadStateWord)
+         return { };
+-    return { jsValue, weakHandleOwnerOf(deadStateWord), context };
++    return { value, weakHandleOwnerOf(deadStateWord), context };
+ }
+ 
+ } // namespace JSC
