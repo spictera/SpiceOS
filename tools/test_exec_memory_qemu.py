@@ -22,11 +22,15 @@ def main():
     parser.add_argument('--require-marker', action='append', default=[],
                         help='Additional serial success marker required')
     parser.add_argument('--program', type=Path, help='Install the loaded newlib acceptance image as NewlibTest')
+    parser.add_argument('--loaded-program-only', action='store_true',
+                        help='Check startup and loaded application completion without kernel stress workers')
     parser.add_argument('--fresh-disk', action='store_true',
                         help='Use a fresh disposable filesystem instead of copying --disk')
     args = parser.parse_args()
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error('--timeout must be finite and positive')
+    if args.loaded_program_only and not args.program:
+        parser.error('--loaded-program-only requires --program')
     with tempfile.TemporaryDirectory(prefix='exec-memory-') as temp:
         work = Path(temp)
         if args.output:
@@ -64,22 +68,31 @@ def main():
                     text = serial.read_text(errors='replace') if serial.exists() else ''
                     if 'FAILED' in text or 'memory check failed:' in text or 'newlib check failed:' in text or 'TRAP ' in text:
                         raise AssertionError(text)
-                    if ('memory API and CHERI bounds tests passed' in text and
-                        text.count('SMP memory worker passed') == 2 and
-                        text.count('all floating-point registers and rounding state survived preemption') == 2 and
+                    if args.loaded_program_only:
+                        completed = 'newlib loaded startup, constructors, exit callbacks and stream cleanup passed' in text
+                    else:
+                        completed = (
+                            text.count('SMP memory worker passed') == 2 and
+                            text.count('all floating-point registers and rounding state survived preemption') == 2 and
+                            'dos.library file, directory, and command tests passed' in text
+                        )
+                    if (completed and 'memory API and CHERI bounds tests passed' in text and
                         'LVGL first frame presented' in text and
-                        'dos.library file, directory, and command tests passed' in text and
                         all(marker in text for marker in args.require_marker)):
                         (work / 'result.json').write_text(json.dumps({
                             'passed': True, 'kernel': str(args.kernel.resolve()),
                             'kernel_sha256': hashlib.sha256(args.kernel.read_bytes()).hexdigest(),
                             'accel': args.accel, 'harts': 2, 'host_timeout': args.timeout,
+                            'loaded_program_only': args.loaded_program_only,
                             'required_markers': args.require_marker,
                             'program': str(args.program.resolve()) if args.program else None,
                             'program_sha256': hashlib.sha256(args.program.read_bytes()).hexdigest() if args.program else None,
                             'serial_log': str(serial),
                         }, indent=2) + '\n')
-                        print('PASS: CHERI bounds/permissions, memory APIs, both hart workers, LVGL and DOS boot')
+                        if args.loaded_program_only:
+                            print('PASS: CHERI bounds, desktop startup, and loaded program completion')
+                        else:
+                            print('PASS: CHERI bounds/permissions, memory APIs, both hart workers, LVGL and DOS boot')
                         if args.output:
                             print('Evidence: ' + str(work))
                         return
