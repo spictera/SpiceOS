@@ -1,0 +1,60 @@
+--- a/Source/JavaScriptCore/interpreter/InterpreterInlines.h
++++ b/Source/JavaScriptCore/interpreter/InterpreterInlines.h
+@@ -27,6 +27,8 @@
+ #pragma once
+ 
+ #include "CachedCall.h"
++#include "CallData.h"
++#include "JSFunction.h"
+ #include "Exception.h"
+ #include "FrameTracers.h"
+ #include "FunctionCodeBlock.h"
+@@ -99,6 +101,11 @@
+ 
+ ALWAYS_INLINE JSValue Interpreter::executeCachedCall(CachedCall& cachedCall)
+ {
++#if CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT)
++    auto* function = cachedCall.function();
++    return executeCall(function, JSFunction::getCallData(function), cachedCall.m_protoCallFrame.thisValue(),
++        nullptr, ArgList { cachedCall.m_arguments });
++#else
+     VM& vm = this->vm();
+     auto throwScope = DECLARE_THROW_SCOPE(vm);
+ 
+@@ -124,7 +131,8 @@
+ 
+     // Execute the code:
+     throwScope.release();
+     return JSValue::decode(vmEntryToJavaScript(entry, &vm, &cachedCall.m_protoCallFrame));
++#endif
+ }
+ 
+ #if (CPU(ARM64) || CPU(X86_64)) && CPU(ADDRESS64) && !ENABLE(C_LOOP)
+--- a/Source/JavaScriptCore/runtime/JSMicrotask.cpp
++++ b/Source/JavaScriptCore/runtime/JSMicrotask.cpp
+@@ -92,6 +92,16 @@
+     auto scope = DECLARE_THROW_SCOPE(vm);
+     static_assert(sizeof...(args) <= MicrotaskCall::maxCallArguments);
+ 
++#if CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT)
++    UNUSED_PARAM(microtaskCallCache);
++    auto callData = JSC::getCallDataInline(functionObject);
++    if (callData.type == CallData::Type::None)
++        return throwTypeError(globalObject, scope, message);
++
++    std::array<EncodedJSValue, sizeof...(args)> arguments { JSValue::encode(args)... };
++    RELEASE_AND_RETURN(scope, vm.interpreter.executeCall(asObject(functionObject), callData, thisValue, context,
++        ArgList { arguments.data(), arguments.size() }));
++#else
+     if (microtaskCallCache) [[likely]] {
+         if (auto* microtaskCall = microtaskCallCache->find(functionObject)) [[likely]] {
+             if (!vm.isSafeToRecurseSoft()) [[unlikely]]
+@@ -206,7 +216,8 @@
+         return JSValue::decode(vmEntryToWasm(uncheckedDowncast<WebAssemblyFunction>(functionObject)->jsToWasm(ArityCheckMode::MustCheckArity).taggedPtr(), &vm, &protoCallFrame));
+ #endif
+ 
+     return JSValue::decode(vmEntryToNative(nativeFunction.taggedPtr(), &vm, &protoCallFrame));
++#endif
+ }
+ 
+ // runInternalMicrotask dispatches with a tail call per job, which requires every job to share its

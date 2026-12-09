@@ -117,7 +117,7 @@ def main():
     parser.add_argument('--ruby',type=Path,help='Real host Ruby interpreter, if not on PATH')
     parser.add_argument('--jobs',type=int,default=2)
     parser.add_argument('--build-jsc', action='store_true',
-                        help='Build the JavaScriptCore target after the WTF build')
+                        help='Build the JavaScriptCore archive and companion objects after WTF')
     args=parser.parse_args()
     local_ruby=ROOT/'build/host-tools/bin/ruby'
     if args.ruby is None and local_ruby.is_file():args.ruby=local_ruby
@@ -325,7 +325,8 @@ def main():
                   and checks.get('llint_generation', {}).get('passed', False))
         if passed:
             checks['javascriptcore_build'] = run(
-                ['cmake', '--build', build, '--target', 'JavaScriptCore', '--parallel', str(args.jobs)],
+                ['cmake', '--build', build, '--target', 'JavaScriptCore', 'JavaScriptCoreJIT',
+                 '--parallel', str(args.jobs)],
                 out/'javascriptcore-build.log', env=env)
             checks['javascriptcore_build']['attempted'] = True
         passed = passed and checks['javascriptcore_build'].get('passed', False)
