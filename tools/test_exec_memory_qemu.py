@@ -35,14 +35,20 @@ def main():
         disk = work / 'disk.img'
         serial = work / 'serial.log'
         if args.fresh_disk:
-            disk.write_bytes(bytes(16 * 1024 * 1024))
+            payload_size = (ROOT / 'workbench.bin').stat().st_size
+            if args.program:
+                payload_size += 2 * args.program.stat().st_size
+            mib = 1024 * 1024
+            with disk.open('wb') as stream:
+                stream.truncate(max(16, 2 + payload_size // mib) * mib)
         else:
             shutil.copyfile(args.disk, disk)
         subprocess.run(['python3', str(ROOT / 'tools/install_workbench.py'), str(disk),
                         str(ROOT / 'workbench.bin')], check=True)
         if args.program:
             from install_workbench import install_entries
-            install_entries(str(disk), [('NewlibTest', args.program.read_bytes()), ('NewlibReturn', args.program.read_bytes())])
+            program = args.program.read_bytes()
+            install_entries(str(disk), [('NewlibTest', program), ('NewlibReturn', program)])
         command = [args.qemu, '-M', 'virt', '-m', '1G', '-smp', '2', '-accel', args.accel, '-cpu', 'any', '-display', 'none',
                    '-monitor', 'none', '-serial', 'file:' + str(serial), '-bios', 'none',
                    '-kernel', str(args.kernel.resolve()), '-global', 'virtio-mmio.force-legacy=false',

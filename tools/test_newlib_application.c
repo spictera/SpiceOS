@@ -43,6 +43,9 @@ extern int NewlibThreadsSelfTest(void);
 #ifdef SPICEOS_NEWLIB_WTF_TEST
 extern int NewlibWtfSelfTest(void);
 #endif
+#ifdef SPICEOS_NEWLIB_JSC_TEST
+extern int NewlibJavaScriptCoreSelfTest(void);
+#endif
 static int Main(int argc,char **argv)
 {
     CHECK(constructed&&argc==2&&!strcmp(argv[1],"acceptance"));
@@ -132,6 +135,9 @@ static int Main(int argc,char **argv)
 #endif
 #ifdef SPICEOS_NEWLIB_THREADS_TEST
     CHECK(NewlibThreadsSelfTest());
+#endif
+#ifdef SPICEOS_NEWLIB_JSC_TEST
+    CHECK(NewlibJavaScriptCoreSelfTest());
 #endif
     report=fopen("/runtime-report.txt","w");CHECK(report);
     CHECK(fputs("main\n",report)>=0&&atexit(AtExit)==0);

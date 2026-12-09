@@ -12,3 +12,21 @@
 │ 8. Browser Window & Input Integration into Workbench   │ Pending  │
 └────────────────────────────────────────────────────────┴──────────┘
 ```
+
+### JavaScriptCore archive linked (2026-12-09)
+
+The isolated purecap JSCOnly build now completes all 323 build steps and links
+`lib/libJavaScriptCore.a` (2.2 MiB, riscv64 purecap, interpreter-only). The
+blocker was `MarkedVector.h`: purecap is `CPU(ADDRESS64)`, so the base class
+does not define `StorageType`/`storageType()`, yet the derived constructor path
+required it. `purecap-jsc-markedvector-guard.patch` was already correct; the
+stale isolated staged source tree simply predates it. Re-staging the overlay
+(`make webkit-runtime` output) into the isolated `source/` tree and rebuilding
+produced `javascriptcore-retry.log` with zero `error:` lines and a linked
+archive.
+
+This is still not a runnable engine: no JavaScript source has been evaluated
+against the archive, no collector has run, and the browser remains Workbench
+with LVGL chrome. The next engine milestone is a loaded SpiceOS application that
+initializes the VM, evaluates a script, and survives a collection — then WebCore
+software rendering into Workbench.
