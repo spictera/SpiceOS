@@ -1,0 +1,11 @@
+--- a/Source/JavaScriptCore/bytecode/LazyValueProfile.cpp
++++ b/Source/JavaScriptCore/bytecode/LazyValueProfile.cpp
+@@ -71,7 +71,7 @@
+             return &profile;
+     }
+ 
+-    m_data->operandValueProfiles.appendConcurrently(LazyOperandValueProfile(key));
++    m_data->operandValueProfiles.appendConcurrently(key);
+     return &m_data->operandValueProfiles.last();
+ }
+ 

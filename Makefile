@@ -891,6 +891,14 @@ configure-webkit-spiceos: $(NEWLIB_WTF)/report.json
 build-javascriptcore-spiceos: $(NEWLIB_WTF)/report.json
 	python3 tools/configure_webkit_spiceos.py --candidate $(NEWLIB_PURECAP) --webkit "$(WEBKIT_SOURCE)" --output "$(WEBKIT_CMAKE_OUTPUT)" --jobs "$(WEBKIT_JOBS)" --build-jsc
 
+JSC_SMOKE_OUTPUT = $(WEBKIT_CMAKE_OUTPUT)/smoke
+.PHONY: build-javascriptcore-smoke test-javascriptcore-spiceos
+build-javascriptcore-smoke: build-javascriptcore-spiceos build/tests/newlib-application-header.o
+	python3 tools/link_javascriptcore_smoke.py --sdk "$(CHERI)" --candidate "$(NEWLIB_PURECAP)" --webkit-build "$(WEBKIT_CMAKE_OUTPUT)/build" --header build/tests/newlib-application-header.o --output "$(JSC_SMOKE_OUTPUT)"
+
+test-javascriptcore-spiceos: kernel-newlib-test.elf workbench.bin build-javascriptcore-smoke
+	python3 tools/test_exec_memory_qemu.py --kernel kernel-newlib-test.elf --qemu "$(QEMU_SYSTEM)" --timeout 600 --fresh-disk --program "$(JSC_SMOKE_OUTPUT)/jsc-smoke.bin" --require-marker 'JavaScriptCore completed a full collection and evaluated source again' $(if $(WEBKIT_RUNTIME_TEST_OUTPUT),--output "$(WEBKIT_RUNTIME_TEST_OUTPUT)")
+
 ICU_SOURCE_ARCHIVE ?= build/runtime/icu-source/icu4c-78.3-sources.tgz
 .PHONY: newlib-icu-data
 newlib-icu-data: $(NEWLIB_EXEC_ARCHIVE)
