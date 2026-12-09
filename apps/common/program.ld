@@ -44,4 +44,4 @@ SECTIONS {
 	}
 	__app_memory_end = .;
 }
-ASSERT(__app_memory_end - __app_start <= 8388608, "application exceeds loader limit")
+ASSERT(__app_memory_end - __app_start <= 64 * 1024 * 1024, "application exceeds loader limit")

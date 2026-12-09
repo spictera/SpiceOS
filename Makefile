@@ -696,7 +696,7 @@ test-keymap: kernel.elf workbench.bin
 test-browser-javascript:
 	python3 tools/test_browser_javascript.py
 
-build/libraries/program_library.o: libraries/program_library.c libraries/program_library.h libraries/program_image.h
+build/libraries/program_library.o: libraries/program_library.c libraries/program_library.h libraries/program_image.h exec/memory_capability.h
 	mkdir -p $(@D)
 	$(CC) $(CFLAGS) -fno-builtin -MMD -MP -c $< -o $@
 

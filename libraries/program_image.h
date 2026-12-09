@@ -7,7 +7,7 @@
 #define PROGRAM_IMAGE_MAGIC   UINT64_C(0x315050414f534153)
 #define PROGRAM_IMAGE_VERSION 1
 #define PROGRAM_LINK_ADDRESS  UINT64_C(0x10000)
-#define PROGRAM_IMAGE_LIMIT   (8u*1024u*1024u)
+#define PROGRAM_IMAGE_LIMIT   (64u*1024u*1024u)
 
 typedef struct ProgramImageHeader {
 	uint64_t magic,version,link_address,image_size,memory_size,entry_offset,reloc_offset,reloc_size;

@@ -2,6 +2,7 @@
 #include "program_image.h"
 #include "dos_library.h"
 #include <exec/execbase.h>
+#include <exec/memory_capability.h>
 #include <proto/exec.h>
 #include <string.h>
 
@@ -94,15 +95,18 @@ static void *Load(const char *path,int *error)
 		goto done;
 	}
 
-	size_t capacity = (header.memory_size + 65535)&~(size_t) 65535;
-	allocation = AllocVec(capacity + 65535,MEMF_ANY);
+	const size_t alignment_mask = ~(size_t)65535;
+	size_t capacity = MemRepresentable((header.memory_size + 65535) & alignment_mask);
+	size_t base_mask = MemAlignmentMask(capacity) & alignment_mask;
+	size_t padding = ~base_mask;
+	allocation = AllocVec(capacity + padding,MEMF_ANY);
 
 	if(!allocation)
 	{
 		failure = DOS_ENOSPC;
 		goto done;
 	}
-	uint64_t base = (__builtin_cheri_address_get(allocation) + 65535)&~UINT64_C(65535);
+	uint64_t base = (MemAddress(allocation) + padding) & base_mask;
 	uint8_t *image = __builtin_cheri_bounds_set_exact(__builtin_cheri_address_set(allocation,base),capacity);
 	if(!__builtin_cheri_tag_get(image)) goto done;
 	memset(image,0,capacity);
