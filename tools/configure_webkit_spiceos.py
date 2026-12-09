@@ -174,6 +174,7 @@ def main():
                # intentionally refuses an unverified engine entry.
                '-DJSC_PURECAP_CLOOP_OPERAND_EXPERIMENT=1',
                '-DJSC_PURECAP_CLOOP_DISPATCH_EXPERIMENT=1',
+               '-DJSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT=1',
                '-DJSC_PURECAP_LAYOUT_EXTRACTOR_EXPERIMENT=1','-DUSE_SYSTEM_MALLOC=1',
                '-idirafter',str(overlay/'Source/WTF/wtf'),
                '-idirafter',str(overlay/'Source/JavaScriptCore/llint'),
@@ -271,7 +272,8 @@ def main():
     commands = json.loads(commands_path.read_text()) if commands_path.exists() else []
     required_flags = ('-DJSC_PURECAP_VALUE_EXPERIMENT=1', '-DJSC_PURECAP_FRAME_EXPERIMENT=1',
                       '-DJSC_PURECAP_CLOOP_OPERAND_EXPERIMENT=1',
-                      '-DJSC_PURECAP_CLOOP_DISPATCH_EXPERIMENT=1', '-D__SPICEOS__=1')
+                      '-DJSC_PURECAP_CLOOP_DISPATCH_EXPERIMENT=1',
+                      '-DJSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT=1', '-D__SPICEOS__=1')
     missing = [flag for flag in required_flags
                if not any(flag in shlex.split(entry['command']) for entry in commands)]
     checks['compile_flags'] = {'passed': bool(commands) and not missing, 'commands': len(commands),
