@@ -1,12 +1,15 @@
 /* Resident allocation and failure paths for the no-exceptions C++ runtime. */
 #include <new>
 #include <cstdlib>
+#include <exception>
 #include <malloc.h>
 #include <reent.h>
 
 namespace std 
 {
 	const nothrow_t nothrow{}; 
+
+	[[noreturn]] void terminate() noexcept { std::abort(); }
 }
 
 extern "C" 

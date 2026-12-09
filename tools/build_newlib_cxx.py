@@ -73,7 +73,7 @@ def main():
                # enables POSIX and the extensions this freestanding target hides.
                '-D_GNU_SOURCE']
     checks, inputs, objects = {}, {}, []
-    libcxx_sources = ('verbose_abort', 'mutex', 'mutex_destructor',
+    libcxx_sources = ('verbose_abort', 'algorithm', 'mutex', 'mutex_destructor',
                       'condition_variable', 'condition_variable_destructor',
                       'chrono', 'system_error')
     abi = source.parent / 'libcxxabi'
@@ -109,7 +109,8 @@ def main():
                 '_ZnwmSt11align_val_tRKSt9nothrow_t', '_ZnamSt11align_val_tRKSt9nothrow_t',
                 '_ZdlPvmSt11align_val_t', '_ZdaPvmSt11align_val_t',
                 '_ZdlPvSt11align_val_tRKSt9nothrow_t', '_ZdaPvSt11align_val_tRKSt9nothrow_t', '_ZSt7nothrow',
-                '__dynamic_cast', '__cxa_bad_cast', '__cxa_bad_typeid', '__cxa_pure_virtual', '_ZTISt9type_info')
+                '__dynamic_cast', '__cxa_bad_cast', '__cxa_bad_typeid', '__cxa_pure_virtual', '_ZTISt9type_info',
+                '_ZSt9terminatev')
     forbidden = [n for n in ('malloc', 'free', 'calloc', 'realloc', '__cxa_atexit', '__cxa_finalize') if counts[n]]
     undefined = subprocess.check_output([sdk / 'llvm-nm', '--undefined-only', '--format=posix',
                                         output / 'acceptance.o'], text=True)

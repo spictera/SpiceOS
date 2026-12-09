@@ -127,6 +127,10 @@ extern "C" int NewlibCxxSelfTest()
     }
     pointers.reserve(512);
     for(unsigned i=0;i<97;i++)CHECK(Same(pointers[i],__builtin_cheri_bounds_set_exact(storage->data()+i*16,16)));
+    std::array<unsigned,97> keys;
+    for(unsigned i=0;i<keys.size();i++)keys[i]=(i*37)%keys.size();
+    std::sort(keys.begin(),keys.end());
+    for(unsigned i=0;i<keys.size();i++)CHECK(keys[i]==i);
     std::vector<Object> objects;
     for(unsigned i=0;i<97;i++){
         unsigned key=(i*37)%97;

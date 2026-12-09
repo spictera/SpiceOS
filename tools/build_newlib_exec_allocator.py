@@ -9,6 +9,12 @@ import shutil
 import subprocess
 from probe_newlib_runtime import FLAGS, ROOT, run
 
+COMPILER_RT_BUILTINS = (
+    'extenddftf2', 'trunctfdf2', 'addtf3', 'comparetf2', 'divtf3', 'multf3', 'subtf3',
+    'divti3', 'modti3', 'udivti3', 'udivmodti4', 'floattidf', 'fixdfti', 'clzti2',
+    'riscv/fp_mode',
+)
+
 # These all instantiate upstream _mallocr.c and share dlmalloc's heap state.
 # Stats/tuning wrappers are retained, but their unsupported _r implementations
 # are deliberately absent: using them must fail to link, not pull in a second heap.
@@ -25,7 +31,7 @@ LOCK_OBJECTS = ['__lock___'+name for name in ('sfp_recursive_mutex','atexit_recu
 REQUIRED += LOCK_HOOKS + LOCK_OBJECTS + ['_open_r','_close_r','_read_r','_write_r',
     '_lseek_r','_fcntl_r','fcntl','_fstat_r','_isatty_r','_unlink_r','_gettimeofday_r',
     'open','close','read','write','lseek','fstat','isatty','unlink','gettimeofday','getentropy','_getentropy_r',
-    'clock_gettime','clock_getres','clock','exit','_Exit','_exit','SpiceOSNewlibRunMain','__extenddftf2','__trunctfdf2','pthread_create','pthread_join','pthread_exit','pthread_self','pthread_equal',
+    'clock_gettime','clock_getres','clock','exit','_Exit','_exit','SpiceOSNewlibRunMain','pthread_create','pthread_join','pthread_exit','pthread_self','pthread_equal',
     'pthread_attr_init','pthread_attr_destroy','pthread_attr_getstacksize','pthread_attr_setstacksize']
 
 REQUIRED += ['pthread_'+name for name in (
@@ -35,6 +41,8 @@ REQUIRED += ['pthread_'+name for name in (
     'condattr_setpshared','condattr_getpshared','cond_init','cond_destroy',
     'cond_wait','cond_signal','cond_broadcast','key_create','key_delete',
     'setspecific','getspecific','once')]
+REQUIRED += ['__' + name for name in COMPILER_RT_BUILTINS if '/' not in name and name != 'comparetf2']
+REQUIRED += ['__eqtf2', '__fe_getround', '__fe_raise_inexact']
 
 
 def main():
@@ -63,17 +71,19 @@ def main():
             raise SystemExit(f'compile failed: {checks[name]["log"]}')
         objects.append(obj)
     builtins = (args.compiler_rt.resolve() if args.compiler_rt else sdk.parents[2] / 'llvm-project/compiler-rt') / 'lib/builtins'
-    for name in ('extenddftf2','trunctfdf2'):
-        source = builtins / f'{name}.c'
+    for relative in COMPILER_RT_BUILTINS:
+        source = builtins / f'{relative}.c'
         if not source.exists():
-            parser.error('LLVM conversion helpers require --compiler-rt /path/to/compiler-rt')
+            parser.error('LLVM arithmetic helpers require --compiler-rt /path/to/compiler-rt')
+        name = source.stem
+        inputs[str(source)] = hashlib.sha256(source.read_bytes()).hexdigest()
         obj = output / f'compiler_rt_{name}.o'
         checks[name] = run([*command, '-c', source, '-o', obj], output / f'{name}.log')
         if not checks[name]['passed']:
             raise SystemExit(f'compile failed: {checks[name]["log"]}')
         objects.append(obj)
     for source in sorted(builtins.iterdir()):
-        if source.name in ('extenddftf2.c','trunctfdf2.c') or source.suffix in ('.h','.inc'):
+        if source.suffix in ('.h','.inc'):
             inputs[str(source)] = hashlib.sha256(source.read_bytes()).hexdigest()
     for name in ('exec_alloc','exec_context','exec_locks','exec_io','exec_time','exec_entropy','exec_startup','exec_pthread','exec_pthread_internal'):
         header = ROOT / f'libc/newlib/{name}.h'
