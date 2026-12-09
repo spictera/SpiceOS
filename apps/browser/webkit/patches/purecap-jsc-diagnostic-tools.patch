@@ -1,0 +1,237 @@
+--- a/Source/JavaScriptCore/tools/JSDollarVM.cpp
++++ b/Source/JavaScriptCore/tools/JSDollarVM.cpp
+@@ -25,6 +25,8 @@
+  */
+ 
+ #include "config.h"
++
++#if !CPU(CHERI_PURECAP)
+ #include "JSDollarVM.h"
+ 
+ #include "AccessCase.h"
+@@ -5094,3 +5096,5 @@
+ } // namespace JSC
+ 
+ IGNORE_WARNINGS_END
++
++#endif // !CPU(CHERI_PURECAP)
+--- a/Source/JavaScriptCore/runtime/JSGlobalObject.cpp
++++ b/Source/JavaScriptCore/runtime/JSGlobalObject.cpp
+@@ -2141,8 +2141,12 @@
+ 
+     initStaticGlobals(vm);
+     
++#if !CPU(CHERI_PURECAP)
+     if (Options::useDollarVM()) [[unlikely]]
+         exposeDollarVM(vm);
++#endif
++
++
+ 
+ #if ENABLE(WEBASSEMBLY)
+     if (Wasm::isSupported()) {
+@@ -3176,6 +3180,7 @@
+     return numberFormat;
+ }
+ 
++#if !CPU(CHERI_PURECAP)
+ SUPPRESS_ASAN void JSGlobalObject::exposeDollarVM(VM& vm)
+ {
+     RELEASE_ASSERT(g_jscConfig.restrictedOptionsEnabled && Options::useDollarVM());
+@@ -3192,6 +3197,7 @@
+ 
+     putDirect(vm, Identifier::fromString(vm, "$vm"_s), dollarVM, static_cast<unsigned>(PropertyAttribute::DontEnum));
+ }
++#endif
+ 
+ void JSGlobalObject::addStaticGlobals(std::span<GlobalPropertyInfo> globals)
+ {
+--- a/Source/JavaScriptCore/runtime/JSGlobalObject.h
++++ b/Source/JavaScriptCore/runtime/JSGlobalObject.h
+@@ -1255,7 +1255,9 @@
+     WeakRandom& weakRandom() { return m_weakRandom; }
+ 
+     bool needsSiteSpecificQuirks() const { return m_needsSiteSpecificQuirks; }
++#if !CPU(CHERI_PURECAP)
+     JS_EXPORT_PRIVATE void exposeDollarVM(VM&);
++#endif
+ 
+ #if JSC_OBJC_API_ENABLED
+     JSWrapperMap* wrapperMap() const { return m_wrapperMap.get(); }
+--- a/Source/JavaScriptCore/runtime/Options.cpp
++++ b/Source/JavaScriptCore/runtime/Options.cpp
+@@ -854,6 +854,9 @@
+ #if CPU(CHERI_PURECAP) || (!CPU(X86_64) && !CPU(ARM64))
+     Options::useConcurrentGC() = false;
+ #endif
++#if CPU(CHERI_PURECAP)
++    Options::useDollarVM() = false;
++#endif
+ #if !CPU(X86_64) && !CPU(ARM64)
+     Options::forceUnlinkedDFG() = false;
+     Options::useWasmSIMD() = false;
+--- a/Source/JavaScriptCore/tools/Integrity.cpp
++++ b/Source/JavaScriptCore/tools/Integrity.cpp
+@@ -97,7 +97,11 @@
+     if (!Options::randomIntegrityAuditRate()) {
+         m_triggerBits = 0; // Never trigger, and don't bother reloading.
+         if (IntegrityInternal::verbose)
++#if CPU(CHERI_PURECAP)
++            dataLogLn("disabled Integrity audits: trigger bits ", RawHex(static_cast<uintptr_t>(m_triggerBits)));
++#else
+             dataLogLn("disabled Integrity audits: trigger bits ", RawHex(m_triggerBits));
++#endif
+         return false;
+     }
+ 
+@@ -110,7 +114,11 @@
+         m_triggerBits = m_triggerBits | (static_cast<uint64_t>(trigger) << i);
+     }
+     if (IntegrityInternal::verbose)
++#if CPU(CHERI_PURECAP)
++        dataLogLn("reloaded Integrity trigger bits ", RawHex(static_cast<uintptr_t>(m_triggerBits)));
++#else
+         dataLogLn("reloaded Integrity trigger bits ", RawHex(m_triggerBits));
++#endif
+     ASSERT(m_triggerBits >= (1ull << 63));
+     return vm.random().getUint32() <= threshold;
+ }
+@@ -313,8 +321,12 @@
+     if (!cell)
+         return cell;
+ 
++#if CPU(CHERI_PURECAP)
++    AUDIT_VERIFY(EncodedJSValue::tryCell(cell).has_value(), "Invalid cell capability: cell %p", cell);
++#else
+     JSValue value = JSValue::decode(static_cast<EncodedJSValue>(std::bit_cast<uintptr_t>(cell)));
+     AUDIT_VERIFY(value.isCell(), "Invalid cell address: cell %p", cell);
++#endif
+ 
+     VM& vm = cell->vm();
+     analyzeVM(vm, action);
+--- a/Source/JavaScriptCore/tools/VMInspector.cpp
++++ b/Source/JavaScriptCore/tools/VMInspector.cpp
+@@ -58,11 +58,26 @@
+ // Returns null if the callFrame doesn't actually correspond to any active VM.
+ VM* VMInspector::vmForCallFrame(CallFrame* callFrame)
+ {
++#if CPU(CHERI_PURECAP)
++    if (!callFrame)
++        return nullptr;
++    return VMManager::findMatchingVM([&](VM& vm) {
++        if (!vm.currentThreadIsHoldingAPILock())
++            return false;
++        bool found = false;
++        StackVisitor::visitFrom(vm.topCallFrame, [&](const CallFrame& frame, size_t) {
++            found = &frame == callFrame;
++            return !found;
++        });
++        return found;
++    });
++#else
+     return VMManager::findMatchingVM([&] (VM& vm) -> bool {
+         void* stackBottom = vm.stackPointerAtVMEntry(); // high memory
+         void* stackTop = vm.stackLimit(); // low memory
+         return stackBottom > callFrame && callFrame > stackTop;
+     });
++#endif
+ }
+ 
+ WTF_IGNORES_THREAD_SAFETY_ANALYSIS auto VMInspector::isValidExecutableMemory(void* machinePC) -> std::expected<bool, Error>
+@@ -240,6 +255,68 @@
+     return functor.found;
+ }
+ 
++#if CPU(CHERI_PURECAP)
++CodeBlock* VMInspector::codeBlockForFrame(VM* vm, CallFrame* topCallFrame, unsigned frameNumber)
++{
++    if (!ensureCurrentThreadOwnsJSLock(vm))
++        return nullptr;
++    CodeBlock* codeBlock = nullptr;
++    StackVisitor::visitFrom(topCallFrame, [&](const CallFrame& frame, size_t depth) {
++        if (depth != frameNumber)
++            return true;
++        codeBlock = frame.codeBlock();
++        return false;
++    });
++    return codeBlock;
++}
++
++static void dumpManagedFrame(const CallFrame& frame, size_t index)
++{
++    dataLogLn("[", index, "] frame ", RawPointer(&frame), " code block ",
++        RawPointer(frame.codeBlock()), " bytecode ", frame.bytecodeIndex(),
++        " arguments ", frame.argumentCount());
++}
++
++void VMInspector::dumpCallFrame(VM* vm, CallFrame* callFrame, unsigned framesToSkip)
++{
++    if (!ensureCurrentThreadOwnsJSLock(vm))
++        return;
++    StackVisitor::visitFrom(callFrame, [&](const CallFrame& frame, size_t depth) {
++        if (depth < framesToSkip)
++            return true;
++        dumpManagedFrame(frame, 0);
++        return false;
++    });
++}
++
++void VMInspector::dumpRegisters(CallFrame* callFrame)
++{
++    if (!vmForCallFrame(callFrame)) {
++        dataLogLn("Cannot find callFrame on any VM stack owned by the current thread.");
++        return;
++    }
++
++    dumpManagedFrame(*callFrame, 0);
++    dataLogLn("this: ", callFrame->thisValue());
++    for (unsigned index = 0; index < callFrame->argumentCount(); ++index)
++        dataLogLn("argument ", index, ": ", callFrame->argument(index));
++    for (size_t index = 0; index < callFrame->localCount(); ++index) {
++        if (auto value = callFrame->local(index))
++            dataLogLn("local ", index, ": ", *value);
++    }
++}
++
++void VMInspector::dumpStack(VM* vm, CallFrame* topCallFrame, unsigned framesToSkip)
++{
++    if (!ensureCurrentThreadOwnsJSLock(vm))
++        return;
++    StackVisitor::visitFrom(topCallFrame, [&](const CallFrame& frame, size_t depth) {
++        if (depth >= framesToSkip)
++            dumpManagedFrame(frame, depth - framesToSkip);
++        return true;
++    });
++}
++#else
+ CodeBlock* VMInspector::codeBlockForFrame(VM* vm, CallFrame* topCallFrame, unsigned frameNumber)
+ {
+     if (!ensureCurrentThreadOwnsJSLock(vm))
+@@ -466,6 +543,8 @@
+     StackVisitor::visit(topCallFrame, *vm, functor);
+ }
+ 
++#endif
++
+ void VMInspector::dumpValue(JSValue value)
+ {
+     dataLogLn(value);
+@@ -495,6 +574,10 @@
+ 
+ void VMInspector::dumpCellMemoryToStream(JSCell* cell, PrintStream& out)
+ {
++#if CPU(CHERI_PURECAP)
++    out.println("Cell ", RawPointer(cell), " class ", cell->className(),
++        " size ", cell->cellSize(), " structure ", RawPointer(cell->structure()));
++#else
+     StructureID structureID = cell->structureID();
+     Structure* structure = cell->structure();
+     IndexingType indexingTypeAndMisc = cell->indexingTypeAndMisc();
+@@ -621,6 +704,7 @@
+         INDENT dumpSlot(slots, slotIndex);
+ 
+ #undef INDENT
++#endif
+ }
+ 
+ void VMInspector::dumpSubspaceHashes(VM* vm)

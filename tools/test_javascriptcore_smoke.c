@@ -43,9 +43,26 @@ int NewlibJavaScriptCoreSelfTest(void)
     JSObjectRef root = passed ? JSObjectMake(context, NULL, NULL) : NULL;
     if (root) {
         JSValueProtect(context, root);
-        JSSynchronousGarbageCollectForDebugging(context);
-        passed = JSValueIsObject(context, root) && EvaluateNumber(context, "40 + 3", 43);
+        JSStringRef key = JSStringCreateWithUTF8CString("beforeCollection");
+        JSValueRef exception = NULL;
+        passed = key != NULL;
+        if (key) {
+            JSObjectSetProperty(context, root, key, JSValueMakeNumber(context, 42),
+                kJSPropertyAttributeNone, &exception);
+            if (!exception) {
+                JSSynchronousGarbageCollectForDebugging(context);
+                JSValueRef value = JSObjectGetProperty(context, root, key, &exception);
+                passed = value && !exception && JSValueIsNumber(context, value)
+                    && JSValueToNumber(context, value, &exception) == 42 && !exception;
+            } else
+                passed = 0;
+            if (exception)
+                ReportException(context, exception);
+            JSStringRelease(key);
+        }
         JSValueUnprotect(context, root);
+        if (passed)
+            passed = EvaluateNumber(context, "40 + 3", 43);
     } else
         passed = 0;
     JSGlobalContextRelease(context);
