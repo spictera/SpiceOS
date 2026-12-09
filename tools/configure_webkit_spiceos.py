@@ -150,11 +150,17 @@ def main():
     overlay_files = sorted(path for path in overlay.rglob('*') if path.is_file())
     for path in overlay_files:
         for base in (source,staged):
-            mappings.append({'type':'file','name':str(base/path.relative_to(overlay)),
-                             'external-contents':str(path)})
-    overlay_digest = hashlib.sha256(''.join(digest(path) for path in overlay_files).encode()).hexdigest()
+            virtual_path = base / path.relative_to(overlay)
+            # Ninja must be able to stat the paths that Clang records in depfiles.
+            mappings.append({'type':'file','name':str(virtual_path),
+                             'external-contents':str(path),
+                             'use-external-name':not virtual_path.exists()})
+    vfs_contents = json.dumps({'version':0,'case-sensitive':True,'use-external-names':False,
+                               'roots':mappings},indent=2)+'\n'
+    overlay_digest = hashlib.sha256(
+        (vfs_contents + ''.join(digest(path) for path in overlay_files)).encode()).hexdigest()
     vfs=out/f'source-vfs-{overlay_digest[:16]}.json'
-    vfs.write_text(json.dumps({'version':0,'case-sensitive':True,'use-external-names':False,'roots':mappings},indent=2)+'\n')
+    vfs.write_text(vfs_contents)
     cflags=[*FLAGS,'-fPIC','-nostdinc','-I',str(sysroot/'usr/include'),
             '-isystem',str(resource/'include'),'-D__SPICEOS__=1','-ivfsoverlay',str(vfs)]
     # Probe executables stay minimal. WebKit itself needs POSIX/XSI declarations
