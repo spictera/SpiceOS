@@ -1,0 +1,64 @@
+--- a/Source/WTF/wtf/posix/FileSystemPOSIX.cpp
++++ b/Source/WTF/wtf/posix/FileSystemPOSIX.cpp
+@@ -166,6 +166,13 @@
+ #endif
+ 
+ #if OS(SPICEOS)
++FileHandle createDumpFile(StringView filename, StringView extension, StringView path)
++{
++    if (path.isEmpty())
++        return { };
++    return openFile(makeString(path, pathSeparator, filename, extension), FileOpenMode::ReadWrite);
++}
++
+ std::pair<String, FileHandle> openTemporaryFile(StringView, StringView, const String&)
+ {
+     // The DOS adapter cannot guarantee the private creation mode required here.
+--- a/Source/JavaScriptCore/heap/MachineStackMarker.cpp
++++ b/Source/JavaScriptCore/heap/MachineStackMarker.cpp
+@@ -55,7 +55,7 @@
+     conservativeRoots.add(conductingMutatorState.stackTop, conductingMutatorState.stackOrigin, jitStubRoutines, codeBlocks);
+ }
+ 
+-#if !(OS(SPICEOS) && CPU(CHERI_PURECAP))
++#if !OS(SPICEOS)
+ NODELETE static inline int osRedZoneAdjustment()
+ {
+     int redZoneAdjustment = 0;
+@@ -76,7 +76,6 @@
+ #endif
+     return redZoneAdjustment;
+ }
+-#endif
+ 
+ NODELETE static std::pair<void*, size_t> captureStack(Thread& thread, void* stackTop)
+ {
+@@ -226,11 +225,20 @@
+     *buffer = fastMalloc(*capacity);
+ }
+ 
++#endif // !OS(SPICEOS)
++
+ void MachineThreads::gatherConservativeRoots(ConservativeRoots& conservativeRoots, JITStubRoutineSet& jitStubRoutines, CodeBlockSet& codeBlocks, CurrentThreadState* conductingMutatorState, Thread* conductorThread)
+ {
+     if (conductingMutatorState)
+         gatherFromConductor(conservativeRoots, jitStubRoutines, codeBlocks, *conductingMutatorState);
+ 
++#if OS(SPICEOS)
++    // The port can scan the conducting mutator's saved state. A different
++    // registered mutator requires a coordinated park and register snapshot.
++    Locker locker { m_threadGroup->getLock() };
++    for (const Ref<Thread>& thread : m_threadGroup->threads(locker))
++        RELEASE_ASSERT(thread.ptr() == conductorThread && conductingMutatorState);
++#else
+     size_t size;
+     size_t capacity = 0;
+     void* buffer = nullptr;
+@@ -243,6 +251,7 @@
+ 
+     conservativeRoots.add(buffer, static_cast<char*>(buffer) + size, jitStubRoutines, codeBlocks);
+     fastFree(buffer);
++#endif
+ }
+ 
+ NEVER_INLINE int callWithCurrentThreadState(NOESCAPE const ScopedLambda<void(CurrentThreadState&)>& lambda)
