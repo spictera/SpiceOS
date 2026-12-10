@@ -35,6 +35,7 @@ static void Run(void)
 int NewlibApplicationSelfTest(void)
 {
     static Task_t task={.tc_Name="newlib.application.test"};
-    static _Alignas(16) unsigned char stack[65536];
+    /* JavaScriptCore reserves 128 KiB below its soft native stack limit. */
+    static _Alignas(16) unsigned char stack[256 * 1024];
     return ExecSetTaskCredentials(&task,1001,100,1004)&&AddTask(&task,Run,stack,sizeof(stack),0);
 }

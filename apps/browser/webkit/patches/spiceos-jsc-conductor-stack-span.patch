@@ -1,0 +1,30 @@
+--- a/Source/JavaScriptCore/heap/MachineStackMarker.cpp
++++ b/Source/JavaScriptCore/heap/MachineStackMarker.cpp
+@@ -48,11 +48,27 @@
+ {
+     if (conductingMutatorState.registerState) {
+         void* registersBegin = conductingMutatorState.registerState;
++#if OS(SPICEOS) && CPU(CHERI_PURECAP)
++        static_assert(sizeof(RegisterState) % sizeof(void*) == 0);
++        void* registersEnd = conductingMutatorState.registerState + 1;
++#else
+         void* registersEnd = reinterpret_cast<void*>(roundUpToMultipleOf<sizeof(void*)>(reinterpret_cast<uintptr_t>(conductingMutatorState.registerState + 1)));
++#endif
+         conservativeRoots.add(registersBegin, registersEnd, jitStubRoutines, codeBlocks);
+     }
+ 
++#if OS(SPICEOS) && CPU(CHERI_PURECAP)
++    // stackTop may be bounded to the local CurrentThreadState object.
++    // Derive the scan capability from the registered stack bounds.
++    void* begin = nullptr;
++    size_t bytes = 0;
++    const auto& stack = Thread::currentSingleton().stack();
++    RELEASE_ASSERT(WTF::spiceosStackSnapshotRange(stack.end(), conductingMutatorState.stackOrigin,
++        conductingMutatorState.stackTop, begin, bytes));
++    conservativeRoots.add(begin, static_cast<char*>(begin) + bytes, jitStubRoutines, codeBlocks);
++#else
+     conservativeRoots.add(conductingMutatorState.stackTop, conductingMutatorState.stackOrigin, jitStubRoutines, codeBlocks);
++#endif
+ }
+ 
+ #if !OS(SPICEOS)
