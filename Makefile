@@ -408,6 +408,19 @@ desktop-package: workbench.bin icon-package
 NATIVE_DESKTOP_PACKAGE ?= build/spiceos-desktop.native.spice
 INSTALLER_PACKAGE ?= $(NATIVE_DESKTOP_PACKAGE)
 
+INSTALLER_APP_PACKAGES ?= $(APP_PACKAGE_DIR)/modplayer.spice \
+	$(APP_PACKAGE_DIR)/mp3player.spice \
+	$(APP_PACKAGE_DIR)/videoplayer.spice \
+	$(APP_PACKAGE_DIR)/narrator.spice
+INSTALLER_BUNDLE ?= build/installer-bundle.native.bin
+
+.PHONY: installer-bundle
+installer-bundle: $(INSTALLER_BUNDLE)
+
+$(INSTALLER_BUNDLE): $(INSTALLER_PACKAGE) $(INSTALLER_APP_PACKAGES) tools/make_installer_bundle.py
+	mkdir -p "$(@D)"
+	python3 tools/make_installer_bundle.py "$@" $(INSTALLER_PACKAGE) $(INSTALLER_APP_PACKAGES)
+
 .PHONY: native-desktop-package kernel-install.elf
 native-desktop-package: $(NATIVE_DESKTOP_PACKAGE)
 
@@ -450,9 +463,19 @@ QEMU_BOOT_ARGS ?= -bios none -kernel kernel.elf
 QEMU_BOOT_FILES ?= kernel.elf
 QEMU_SMP ?= 4
 
-.PHONY: installer-firmware installer-usb run-usb-installer run-bootable-disk
+.PHONY: installer-firmware installer-usb installer-usb-all installer-bundle run-usb-installer run-bootable-disk
 installer-firmware: $(INSTALLER_FIRMWARE)
 installer-usb: $(INSTALLER_USB)
+
+# USB media that installs the desktop and every separate application package.
+installer-usb-all: kernel-install.elf-bundle tools/make_installer_usb.py
+	mkdir -p "$(dir $(INSTALLER_USB))"
+	python3 tools/make_installer_usb.py kernel-install.elf-bundle "$(INSTALLER_USB)" --mcopy "$(MTOOLS_MCOPY)"
+
+kernel-install.elf-bundle: $(KERNEL_OBJECTS) filesystem_service.bin networking_service.bin kernel.ld installer/boot_payload.S $(INSTALLER_BUNDLE)
+	mkdir -p build/installer
+	$(CC) $(CFLAGS) -DINSTALLER_PACKAGE_PATH='"$(abspath $(INSTALLER_BUNDLE))"' -c installer/boot_payload.S -o build/installer/boot_payload.o
+	$(CC) $(CFLAGS) $(LDFLAGS) $(KERNEL_OBJECTS) build/installer/boot_payload.o -o $@
 
 $(INSTALLER_FIRMWARE): $(UBOOT_ARCHIVE) installer/uboot/spiceosload.c tools/build_installer_firmware.py
 	@test -n "$(UBOOT_ARCHIVE)" || { echo "Set UBOOT_ARCHIVE to the U-Boot v2025.10 source tarball"; exit 1; }

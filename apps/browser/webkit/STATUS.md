@@ -60,3 +60,16 @@ probe still pulled in the Unix VFS and failed on filesystem APIs including
 The dependency source packages and trial builds are in
 `build/runtime/webcore-sources`. CMake diagnostics are in
 `webkit-webcore/webkit-configure.log` under the purecap runtime directory.
+
+### Libxml2 local-file probe (2026-12-10)
+
+The newlib adapter supplies DOS-backed `stat` for file type and size, plus
+`dup` aliases that share the same DOS file handle and offset. A loaded CHERI
+QEMU application passed the descriptor checks. A second loaded probe linked
+libxml2, parsed a local XML file, and completed both application exit paths.
+Its serial output is in `build/webcore-libxml2-qemu/serial.log`.
+
+The compiler runtime now supplies the three long-double conversion helpers
+used by SQLite. Its Unix VFS still fails to link against the available
+filesystem APIs, including `fsync`, `ftruncate`, and `getcwd`. WebCore
+layout and rendering remain pending.
