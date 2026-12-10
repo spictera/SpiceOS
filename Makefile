@@ -859,6 +859,7 @@ test-newlib-cxx: kernel-newlib-test.elf workbench.bin build/tests/newlib-cxx-app
 WEBKIT_SOURCE ?= WebKit
 WEBKIT_CMAKE_OUTPUT ?= $(NEWLIB_PURECAP)/webkit-cmake
 WEBKIT_PAL_OUTPUT ?= $(NEWLIB_PURECAP)/webkit-pal
+WEBKIT_WEBCORE_OUTPUT ?= $(NEWLIB_PURECAP)/webkit-webcore
 WEBKIT_JOBS ?= 2
 
 .PHONY: probe-webkit-runtime
@@ -895,6 +896,10 @@ build-javascriptcore-spiceos: $(NEWLIB_WTF)/report.json
 .PHONY: build-webcore-pal-spiceos
 build-webcore-pal-spiceos: $(NEWLIB_WTF)/report.json
 	python3 tools/configure_webkit_spiceos.py --candidate $(NEWLIB_PURECAP) --webkit "$(WEBKIT_SOURCE)" --output "$(WEBKIT_PAL_OUTPUT)" --jobs "$(WEBKIT_JOBS)" --build-pal
+
+.PHONY: configure-webcore-spiceos
+configure-webcore-spiceos: $(NEWLIB_WTF)/report.json
+	python3 tools/configure_webkit_spiceos.py --candidate $(NEWLIB_PURECAP) --webkit "$(WEBKIT_SOURCE)" --output "$(WEBKIT_WEBCORE_OUTPUT)" --jobs "$(WEBKIT_JOBS)" --configure-webcore
 
 JSC_SMOKE_OUTPUT = $(WEBKIT_CMAKE_OUTPUT)/smoke
 .PHONY: build-javascriptcore-smoke test-javascriptcore-spiceos

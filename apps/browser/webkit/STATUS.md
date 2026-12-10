@@ -42,3 +42,21 @@ The ASCII fast path uses an 8-byte scalar word on purecap, so both PAL text
 codec translation units compile with the available ASCII masks and byte fillers.
 The result is recorded in `build/runtime/newlib-purecap/webkit-pal/report.json`.
 WebCore layout, rendering, and Workbench integration remain pending.
+
+### WebCore configuration (2026-12-10)
+
+`make configure-webcore-spiceos WEBKIT_SOURCE=build/webkit-jsc-pinned` stages
+WebCore from the pinned revision and configures it with the SpiceOS cross
+toolchain in `build/runtime/newlib-purecap/webkit-webcore`. The configuration
+disables XSLT for the initial HTML/CSS milestone. Its dependency checks use host
+gperf and link target programs against the libraries found in the sysroot.
+
+SpiceOS threads, ICU, host GNU gperf 3.3, and the zlib 1.3.1 compression
+link probe passed. Libxml2 2.15.2 compiled to a static archive, but the XML
+parsing probe could not link because `_stat` and `dup` are unavailable.
+The SQLite 3.46.1 trial archive also compiled. Its in-memory database link
+probe still pulled in the Unix VFS and failed on filesystem APIs including
+`fsync`, `ftruncate`, and `getcwd`, as well as long-double conversion helpers.
+The dependency source packages and trial builds are in
+`build/runtime/webcore-sources`. CMake diagnostics are in
+`webkit-webcore/webkit-configure.log` under the purecap runtime directory.
