@@ -13,11 +13,13 @@
 
 #define FD_COUNT 11
 
+enum ConsoleStream { CONSOLE_NONE, CONSOLE_INPUT, CONSOLE_OUTPUT, CONSOLE_ERROR };
+
 struct Descriptors { 
 	DOSLibrary_t *dos; 
 	DOSFile_t *files[FD_COUNT]; 
 	uint32_t flags[FD_COUNT]; 
-	unsigned closed; 
+	enum ConsoleStream console[FD_COUNT];
 };
 
 static int Fail(struct _reent *r,int error)
@@ -69,8 +71,16 @@ static struct Descriptors *Table(struct _reent *r)
 
 	if(!*slot)
 	{
-		*slot = AllocVec(sizeof(struct Descriptors),MEMF_CLEAR);
-		if(!*slot) Fail(r,ENOMEM);
+		struct Descriptors *t = AllocVec(sizeof(*t),MEMF_CLEAR);
+		if(!t)
+		{
+			Fail(r,ENOMEM);
+			return NULL;
+		}
+		t->console[0] = CONSOLE_INPUT;
+		t->console[1] = CONSOLE_OUTPUT;
+		t->console[2] = CONSOLE_ERROR;
+		*slot = t;
 	}
 	return *slot;
 }
@@ -78,11 +88,19 @@ static struct Descriptors *Table(struct _reent *r)
 static int Valid(struct _reent *r,struct Descriptors *t,int fd)
 {
 	if(!t) return 0;
-	if(fd < 0||fd >= FD_COUNT||(fd < 3 ? (t->closed&(1u<<fd)) != 0 : !t->files[fd]))
+	if(fd < 0||fd >= FD_COUNT||(!t->files[fd]&&!t->console[fd]))
 	{
 		Fail(r,EBADF);return 0;
 	}
 	return 1;
+}
+
+static int CloseFileDescriptor(struct Descriptors *t,int fd)
+{
+	DOSFile_t *file = t->files[fd];
+	for(int i = 0;i < FD_COUNT;i++)
+		if(i != fd && t->files[i] == file) return 0;
+	return t->dos->CloseFile(file);
 }
 
 void SpiceOSNewlibIOCleanup(void *value)
@@ -91,8 +109,12 @@ void SpiceOSNewlibIOCleanup(void *value)
 
 	if(!t) return;
 
-	for(int i = 3;i < FD_COUNT;i++)
-		if(t->files[i]) t->dos->CloseFile(t->files[i]);
+	for(int i = 0;i < FD_COUNT;i++)
+		if(t->files[i])
+		{
+			CloseFileDescriptor(t,i);
+			t->files[i] = NULL;
+		}
 
 	if(t->dos) CloseLibrary(&t->dos->library);
 	FreeVec(t);
@@ -124,7 +146,7 @@ int _open_r(struct _reent *r,const char *path,int flags,int mode)
 
 	int fd;
 	for(fd = 3;fd < FD_COUNT;fd++)
-		if(!t->files[fd]) break;
+		if(!t->files[fd]&&!t->console[fd]) break;
 
 	if(fd == FD_COUNT) return Fail(r,EMFILE);
 	if(!t->dos) t->dos = OpenLibrary(DOS_LIBRARY_NAME,DOS_FLAGS_LIBRARY_VERSION);
@@ -144,13 +166,13 @@ int _close_r(struct _reent *r,int fd)
 	struct Descriptors *t = Table(r);
 
 	if(!Valid(r,t,fd)) return -1;
-	if(fd<3)
+	if(t->console[fd])
 	{
-		t->closed|=1u<<fd;
+		t->console[fd] = CONSOLE_NONE;
 		return 0;
 	}
 
-	int result = t->dos->CloseFile(t->files[fd]);
+	int result = CloseFileDescriptor(t,fd);
 
 	if(result) return Fail(r,Error(result));
 
@@ -165,7 +187,7 @@ _ssize_t _read_r(struct _reent *r,int fd,void *buffer,size_t count)
 	if(!Valid(r,t,fd)) return -1;
 	if(count > INT64_MAX) return Fail(r,EINVAL);
 	if(!BufferValid(buffer,count,__CHERI_CAP_PERMISSION_PERMIT_STORE__)) return Fail(r,EFAULT);
-	if(fd < 3)return Fail(r,fd == 0 ? ENOTSUP : EBADF);
+	if(t->console[fd]) return Fail(r,t->console[fd] == CONSOLE_INPUT ? ENOTSUP : EBADF);
 	if(!(t->flags[fd]&DOS_OPEN_READ)) return Fail(r,EBADF);
 
 	int64_t n = t->dos->ReadFile(t->files[fd],buffer,count);
@@ -180,8 +202,8 @@ _ssize_t _write_r(struct _reent *r,int fd,const void *buffer,size_t count)
 	if(!Valid(r,t,fd)) return -1;
 	if(count > INT64_MAX) return Fail(r,EINVAL);
 	if(!BufferValid(buffer,count,__CHERI_CAP_PERMISSION_PERMIT_LOAD__)) return Fail(r,EFAULT);
-	if(fd == 0) return Fail(r,EBADF);
-	if(fd < 3)
+	if(t->console[fd] == CONSOLE_INPUT) return Fail(r,EBADF);
+	if(t->console[fd])
 	{
 		IORequest_t request = {0};
 		if(OpenDevice("serial.device",0,&request,0)) return Fail(r,EIO);
@@ -207,11 +229,22 @@ _off_t _lseek_r(struct _reent *r,int fd,_off_t offset,int origin)
 	struct Descriptors *t = Table(r);
 
 	if(!Valid(r,t,fd)) return -1;
-	if(fd < 3)return Fail(r,ESPIPE);
+	if(t->console[fd]) return Fail(r,ESPIPE);
 
 	int64_t n = t->dos->SeekFile(t->files[fd],offset,origin);
 
 	return n < 0 ? Fail(r,Error((int)n)) : n;
+}
+
+static int FillStat(struct _reent *r,struct stat *out,uint64_t size,mode_t type)
+{
+	if(size > INT64_MAX) return Fail(r,EOVERFLOW);
+	memset(out,0,sizeof(*out));
+	out->st_mode = type;
+	out->st_nlink = 1;
+	out->st_size = size;
+	out->st_blksize = 512;
+	return 0;
 }
 
 int _fstat_r(struct _reent *r,int fd,struct stat *out)
@@ -223,20 +256,41 @@ int _fstat_r(struct _reent *r,int fd,struct stat *out)
 
 	uint64_t size = 0;
 
-	if(fd >= 3)
+	if(t->files[fd])
 	{
 		int result = t->dos->FileSize(t->files[fd],&size);
 
 		if(result) return Fail(r,Error(result));
 	}
 
-	memset(out,0,sizeof(*out));
-	out->st_mode  	= fd < 3 ? S_IFCHR : S_IFREG;
-	out->st_nlink 	= 1;
-	out->st_size  	= size;
-	out->st_blksize = 512;
+	return FillStat(r,out,size,t->console[fd] ? S_IFCHR : S_IFREG);
+}
 
-	return 0;
+int _stat_r(struct _reent *r,const char *path,struct stat *out)
+{
+	if(PathValid(r,path)) return -1;
+	if(!BufferValid(out,sizeof(*out),__CHERI_CAP_PERMISSION_PERMIT_STORE__)) return Fail(r,EFAULT);
+
+	DOSLibrary_t *dos = OpenLibrary(DOS_LIBRARY_NAME,DOS_INFO_LIBRARY_VERSION);
+	if(!dos) return Fail(r,ENOSYS);
+	SpiceFSMetadata_t metadata;
+	uint64_t size;
+	bool directory;
+	int result = dos->Inspect(path,&metadata,&size,&directory);
+	/* The filesystem root is listable but has no metadata entry. */
+	if(result == DOS_EINVAL)
+	{
+		DOSDirectory_t *root = dos->OpenDir(path);
+		if(root)
+		{
+			result = dos->CloseDir(root);
+			size = 0;
+			directory = true;
+		}
+	}
+	CloseLibrary(&dos->library);
+	if(result) return Fail(r,Error(result));
+	return FillStat(r,out,size,directory ? S_IFDIR : S_IFREG);
 }
 
 int _isatty_r(struct _reent *r,int fd)
@@ -244,7 +298,7 @@ int _isatty_r(struct _reent *r,int fd)
 	struct Descriptors *t = Table(r);
 
 	if(!Valid(r,t,fd)) return 0;
-	if(fd < 3) return 1;
+	if(t->console[fd]) return 1;
 
 	Fail(r,ENOTTY);
 	return 0;
@@ -295,6 +349,27 @@ int fstat(int fd,struct stat *s)
 	return _fstat_r(__getreent(),fd,s);
 }
 
+int stat(const char *path,struct stat *s)
+{
+	return _stat_r(__getreent(),path,s);
+}
+
+int dup(int fd)
+{
+	struct _reent *r = __getreent();
+	struct Descriptors *t = Table(r);
+	if(!Valid(r,t,fd)) return -1;
+	for(int alias = 0;alias < FD_COUNT;alias++)
+		if(!t->files[alias]&&!t->console[alias])
+		{
+			t->files[alias] = t->files[fd];
+			t->flags[alias] = t->flags[fd];
+			t->console[alias] = t->console[fd];
+			return alias;
+		}
+	return Fail(r,EMFILE);
+}
+
 int isatty(int fd)
 {
 	return _isatty_r(__getreent(),fd);
@@ -312,7 +387,7 @@ int _fcntl_r(struct _reent *r,int fd,int command,int argument)
 
 	if(!Valid(r,t,fd)) return -1;
 	if(command != F_GETFL) return Fail(r,ENOTSUP);
-	if(fd < 3) return fd ? O_WRONLY : O_RDONLY;
+	if(t->console[fd]) return t->console[fd] == CONSOLE_INPUT ? O_RDONLY : O_WRONLY;
 
 	uint32_t flags = t->flags[fd];
 	int access = (flags&(DOS_OPEN_READ|DOS_OPEN_WRITE)) == (DOS_OPEN_READ|DOS_OPEN_WRITE) ? O_RDWR :
