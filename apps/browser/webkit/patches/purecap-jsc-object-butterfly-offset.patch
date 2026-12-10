@@ -1,0 +1,52 @@
+--- a/Source/JavaScriptCore/runtime/JSObject.h
++++ b/Source/JavaScriptCore/runtime/JSObject.h
+@@ -444,13 +444,9 @@
+ 
+     Butterfly* butterfly() LIFETIME_BOUND
+     {
+-        // Access m_butterfly field of JSObjectWithButterfly regardless of whether this object is a derived class of JSObjectWithButterfly.
+-        // This is safe as atom of GC heap allocation is 16 bytes, thus the butterfly field, offset from 8 byte, is always accessible.
+-        // We intentionally load it regardless to make this function branchless. This is critical to keep this fast while we have butterfly-less objects.
+-        auto* b = *std::bit_cast<Butterfly**>(std::bit_cast<char*>(this) + butterflyOffset());
+         if (type() == WebAssemblyGCObjectType) [[unlikely]]
+-            b = nullptr;
+-        return b;
++            return nullptr;
++        return *std::bit_cast<Butterfly**>(std::bit_cast<char*>(this) + butterflyOffset());
+     }
+ 
+     ConstPropertyStorage outOfLineStorage() const { return butterfly()->propertyStorage(); }
+@@ -629,10 +625,7 @@
+ 
+     static constexpr size_t offsetOfInlineStorage();
+ 
+-    static constexpr ptrdiff_t butterflyOffset()
+-    {
+-        return sizeof(JSObject);
+-    }
++    static constexpr ptrdiff_t butterflyOffset();
+ 
+     void* butterflyAddress()
+     {
+@@ -889,6 +882,11 @@
+     unsigned m_32BitPadding;
+ #endif
+ };
++
++constexpr ptrdiff_t JSObject::butterflyOffset()
++{
++    return OBJECT_OFFSETOF(JSObjectWithButterfly, m_butterfly);
++}
+ 
+ constexpr size_t JSObject::offsetOfInlineStorage()
+ {
+@@ -1313,7 +1311,8 @@
+ 
+ static_assert(!(sizeof(JSObjectWithButterfly) % sizeof(WriteBarrierBase<Unknown>)), "JSObject inline storage has correct alignment");
+ static_assert(sizeof(JSObject) == sizeof(JSCell), "JSObject should be the same size as JSCell (no butterfly)");
+-static_assert(JSObject::butterflyOffset() == sizeof(JSObject), "butterfly offset must be right after JSObject");
++static_assert(JSObject::butterflyOffset() >= sizeof(JSObject));
++static_assert(!(JSObject::butterflyOffset() % alignof(Butterfly*)));
+ 
+ ALWAYS_INLINE Identifier makeIdentifier(VM& vm, ASCIILiteral literal)
+ {
