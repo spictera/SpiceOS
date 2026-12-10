@@ -66,7 +66,10 @@ def main():
                 deadline = time.monotonic() + args.timeout
                 while time.monotonic() < deadline:
                     text = serial.read_text(errors='replace') if serial.exists() else ''
-                    if 'FAILED' in text or 'memory check failed:' in text or 'newlib check failed:' in text or 'TRAP ' in text:
+                    if any(marker in text for marker in (
+                        'FAILED', 'memory check failed:', 'newlib check failed:', 'TRAP ',
+                        'newlib: Exec rejected allocator ownership',
+                    )):
                         raise AssertionError(text)
                     if args.loaded_program_only:
                         completed = 'newlib loaded startup, constructors, exit callbacks and stream cleanup passed' in text

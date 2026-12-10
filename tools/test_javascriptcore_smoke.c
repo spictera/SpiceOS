@@ -7,12 +7,13 @@ extern void JSSynchronousGarbageCollectForDebugging(JSContextRef);
 static void ReportException(JSGlobalContextRef context, JSValueRef exception)
 {
     JSStringRef message = JSValueToStringCopy(context, exception, NULL);
-    if (!message)
-        return;
     char text[512];
-    if (JSStringGetUTF8CString(message, text, sizeof(text)))
+    if (message && JSStringGetUTF8CString(message, text, sizeof(text)))
         fprintf(stderr, "JavaScriptCore evaluation exception: %s\n", text);
-    JSStringRelease(message);
+    else
+        fputs("JavaScriptCore evaluation raised an exception with no printable message\n", stderr);
+    if (message)
+        JSStringRelease(message);
 }
 
 static int EvaluateNumber(JSGlobalContextRef context, const char *expression, double expected)
@@ -23,11 +24,26 @@ static int EvaluateNumber(JSGlobalContextRef context, const char *expression, do
     JSValueRef exception = NULL;
     JSValueRef result = JSEvaluateScript(context, source, NULL, NULL, 1, &exception);
     JSStringRelease(source);
-    int passed = result && !exception && JSValueIsNumber(context, result)
-        && JSValueToNumber(context, result, &exception) == expected && !exception;
-    if (exception)
+    if (exception) {
         ReportException(context, exception);
-    return passed;
+        return 0;
+    }
+    if (!result || !JSValueIsNumber(context, result)) {
+        fprintf(stderr, "JavaScriptCore evaluation returned %s for %s\n",
+            result ? "a non-numeric value" : "no value", expression);
+        return 0;
+    }
+    double actual = JSValueToNumber(context, result, &exception);
+    if (exception) {
+        ReportException(context, exception);
+        return 0;
+    }
+    if (actual != expected) {
+        fprintf(stderr, "JavaScriptCore evaluated %s to %.17g, expected %.17g\n",
+            expression, actual, expected);
+        return 0;
+    }
+    return 1;
 }
 
 int NewlibJavaScriptCoreSelfTest(void)
