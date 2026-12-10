@@ -1,30 +1,93 @@
---- a/Source/JavaScriptCore/heap/PreciseAllocation.h
-+++ b/Source/JavaScriptCore/heap/PreciseAllocation.h
-@@ -157,7 +157,15 @@
- 
-     static constexpr unsigned alignment = MarkedBlock::atomSize;
-     static constexpr unsigned halfAlignment = alignment / 2;
+--- a/Source/JavaScriptCore/heap/MarkedBlock.h
++++ b/Source/JavaScriptCore/heap/MarkedBlock.h
+@@ -74,7 +74,13 @@
+     friend class Header;
+     friend class Handle;
+ public:
 +#if CPU(CHERI_PURECAP)
-+    // The typed JSObjectWithButterfly header spans four 16-byte atoms, so two
-+    // half-aligned allocations share a cache line only if the adjustment
-+    // covers at least one whole header. MarkedBlock::atomSize stays 16 to keep
-+    // JSCell::atomSize's invariant; the precise-allocation pair widens instead.
-+    static constexpr unsigned cacheLineAdjustment = 4 * halfAlignment;
++    // Keep the 16-byte address bit clear for marked-block cells. Precise
++    // allocations set it while retaining natural capability alignment.
++    static constexpr size_t atomSize = 2 * alignof(void*);
 +#else
-     static constexpr unsigned cacheLineAdjustment = 2 * halfAlignment;
+     static constexpr size_t atomSize = 16; // bytes
 +#endif
  
-     // The header size must be packed to full alignment size. Because the cell start address
-     // always begins immediately after the header, this allows isAlignedForPreciseAllocation()
-
+     // Block size must be at least as large as the system page size.
+     static constexpr size_t blockSize = std::max(16 * KB, CeilingOnPageSize);
+--- a/Source/JavaScriptCore/runtime/JSCell.h
++++ b/Source/JavaScriptCore/runtime/JSCell.h
+@@ -106,7 +106,11 @@
+ 
+     static constexpr uint8_t numberOfLowerTierPreciseCells = 8;
+ 
+-    static constexpr size_t atomSize = 16; // This needs to be larger or equal to 16.
++#if CPU(CHERI_PURECAP)
++    static constexpr size_t atomSize = 2 * alignof(void*);
++#else
++    static constexpr size_t atomSize = 16;
++#endif
+ 
+     static constexpr bool isResizableOrGrowableSharedTypedArray = false;
+ 
 --- a/Source/JavaScriptCore/heap/PreciseAllocation.cpp
 +++ b/Source/JavaScriptCore/heap/PreciseAllocation.cpp
-@@ -47,5 +47,9 @@
- // We require cacheLineAdjustment to be 2 * halfAlignment because we always apply the cacheLineAdjustment
+@@ -32,12 +32,13 @@
+ #include "Scribble.h"
+ #include "SubspaceInlines.h"
+ #include "WeakSetInlines.h"
++#include <cstddef>
+ 
+ namespace JSC {
+ 
+ NODELETE constexpr size_t dataCacheLineSize()
+ {
+-#if CPU(ARM64) || CPU(X86_64)
++#if CPU(ARM64) || CPU(X86_64) || CPU(CHERI_PURECAP)
+     return 64;
+ #else
+     return 32; // This is a conservative assumption.
+@@ -48,6 +49,8 @@
  // after we've calibrated for the cell address to start at an odd halfAlignment. This way, adding
  // cacheLineAdjustment still keeps the cell address starting at an odd halfAlignment.
-+#if CPU(CHERI_PURECAP)
-+static_assert(PreciseAllocation::cacheLineAdjustment == 4 * PreciseAllocation::halfAlignment);
-+#else
  static_assert(PreciseAllocation::cacheLineAdjustment == 2 * PreciseAllocation::halfAlignment);
-+#endif
++static_assert(PreciseAllocation::halfAlignment <= alignof(std::max_align_t));
++static_assert(PreciseAllocation::halfAlignment % alignof(PreciseAllocation) == 0);
+ 
+ // The purpose of cacheLineAdjustment is to ensure that the JSObject header word and its butterfly
+ // are both in the same cache line. Therefore, cacheLineAdjustment must be greater than sizeof(JSObjectWithButterfly)
+@@ -60,9 +63,8 @@
+ 
+ NODELETE static inline bool isAlignedForPreciseAllocation(void* memory)
+ {
+-    // Checks if the allocated pointer is 16 byte aligned. If it's 16 byte aligned,
+-    // then the object will have halfAlignment because headerSize() ensures that it
+-    // has an odd halfAlignment at the end.
++    // The header and cell have the same low address bits because headerSize()
++    // is a multiple of the marked-block atom size.
+     uintptr_t allocatedPointer = std::bit_cast<uintptr_t>(memory);
+     uintptr_t maskedPointer = allocatedPointer & (PreciseAllocation::alignment - 1);
+     ASSERT(!maskedPointer || maskedPointer == PreciseAllocation::halfAlignment);
+@@ -83,7 +85,6 @@
+         heap.vm().verifyCanGC();
+ 
+     size_t adjustedAlignmentAllocationSize = headerSize() + size + halfAlignment + cacheLineAdjustment;
+-    static_assert(halfAlignment == 8, "We assume that memory returned by malloc has alignment >= 8.");
+     
+     // We must use tryAllocateMemory instead of tryAllocateAlignedMemory since we want to use "realloc" feature.
+     void* space = subspace->alignedMemoryAllocator()->tryAllocateMemory(adjustedAlignmentAllocationSize);
+@@ -114,7 +115,6 @@
+ {
+     ASSERT(!isLowerTierPrecise());
+     size_t adjustedAlignmentAllocationSize = headerSize() + size + halfAlignment + cacheLineAdjustment;
+-    static_assert(halfAlignment == 8, "We assume that memory returned by malloc has alignment >= 8.");
+ 
+     ASSERT(subspace == m_subspace);
+ 
+@@ -163,7 +163,6 @@
+ 
+ 
+     size_t adjustedAlignmentAllocationSize = headerSize() + size + halfAlignment + cacheLineAdjustment;
+-    static_assert(halfAlignment == 8, "We assume that memory returned by malloc has alignment >= 8.");
+ 
+     void* space = subspace->alignedMemoryAllocator()->tryAllocateMemory(adjustedAlignmentAllocationSize);
+     RELEASE_ASSERT(space);
