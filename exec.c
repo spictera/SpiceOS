@@ -53,6 +53,115 @@ static size_t InstallerPackageSize(void)
 	return (uintptr_t)_installer_package_end - (uintptr_t)_installer_package_start;
 }
 
+/* The embedded payload is either a single native package or a bundle of
+ * several (desktop first, then the separate application packages). The walk
+ * below yields the byte offset and length of each package in turn. */
+static bool InstallerIsBundle(void)
+{
+	return InstallerPackageSize() >= 12 &&
+		!memcmp((const void *)__builtin_cheri_address_set(
+			__builtin_cheri_global_data_get(), (uintptr_t)_installer_package_start),
+			"SASBNDL\0", 8);
+}
+
+static uint32_t InstallerBundleCount(void)
+{
+	const uint8_t *start = (const uint8_t *)__builtin_cheri_address_set(
+		__builtin_cheri_global_data_get(), (uintptr_t)_installer_package_start);
+	return (uint32_t)start[8] | ((uint32_t)start[9] << 8) |
+		((uint32_t)start[10] << 16) | ((uint32_t)start[11] << 24);
+}
+
+static uint32_t InstallerBundleOffset(unsigned index)
+{
+	/* Index "count" is the end of the last package. */
+	if (index >= InstallerBundleCount()) return (uint32_t)InstallerPackageSize();
+	const uint8_t *start = (const uint8_t *)__builtin_cheri_address_set(
+		__builtin_cheri_global_data_get(), (uintptr_t)_installer_package_start);
+	const uint8_t *entry = start + 12 + 8 * index;
+	return (uint32_t)entry[0] | ((uint32_t)entry[1] << 8) |
+		((uint32_t)entry[2] << 16) | ((uint32_t)entry[3] << 24);
+}
+
+/* Returns the offset of the first package, or 0 when the payload is empty. */
+static size_t InstallerFirstOffset(void)
+{
+	if (!InstallerPackageSize()) return 0;
+	if (!InstallerIsBundle()) return 0;
+	if (!InstallerBundleCount() ||
+	    InstallerBundleOffset(0) != 12 + 8 * InstallerBundleCount() ||
+	    InstallerBundleOffset(0) > InstallerPackageSize()) return 0;
+	return InstallerBundleOffset(0);
+}
+
+/* Yields the offset of the next package, or 0 after the last one. */
+static size_t InstallerNextOffset(size_t offset)
+{
+	if (!InstallerIsBundle()) return 0;
+	uint32_t count = InstallerBundleCount();
+	for (uint32_t i = 0; i < count; i++)
+		if (InstallerBundleOffset(i) == offset)
+		{
+			size_t next = InstallerBundleOffset(i + 1);
+			return next > offset && next <= InstallerPackageSize() ? next : 0;
+		}
+	return 0;
+}
+{
+	const uint8_t *start = (const uint8_t *)__builtin_cheri_address_set(
+		__builtin_cheri_global_data_get(), (uintptr_t)_installer_package_start);
+	const uint8_t *end = start + InstallerPackageSize();
+	if (cursor)
+	{
+		*size = (size_t)(end - cursor);
+		return cursor;
+	}
+	if (InstallerPackageSize() >= 8 && !memcmp(start, "SASBNDL\0", 8) &&
+	    InstallerPackageSize() >= 12)
+	{
+		uint32_t count = (uint32_t)start[8] | ((uint32_t)start[9] << 8) |
+			((uint32_t)start[10] << 16) | ((uint32_t)start[11] << 24);
+		const uint8_t *first = start + 12 + 8 * count;
+		if (count && first <= end)
+		{
+			*size = (size_t)(end - first);
+			return first;
+		}
+	}
+	*size = InstallerPackageSize();
+	return start;
+}
+
+static const uint8_t *InstallerPayloadNext(const uint8_t *cursor)
+{
+	const uint8_t *start = (const uint8_t *)__builtin_cheri_address_set(
+		__builtin_cheri_global_data_get(), (uintptr_t)_installer_package_start);
+	if (cursor < start || cursor >= start + InstallerPackageSize()) return NULL;
+	if (memcmp(start, "SASBNDL\0", 8)) return NULL;
+	uint32_t count = (uint32_t)start[8] | ((uint32_t)start[9] << 8) |
+		((uint32_t)start[10] << 16) | ((uint32_t)start[11] << 24);
+	const uint8_t *table = start + 12;
+	const uint8_t *end = start + InstallerPackageSize();
+	for (uint32_t i = 0; i < count; i++)
+	{
+		uint32_t offset = (uint32_t)table[8 * i] | ((uint32_t)table[8 * i + 1] << 8) |
+			((uint32_t)table[8 * i + 2] << 16) | ((uint32_t)table[8 * i + 3] << 24);
+		const uint8_t *package = start + offset;
+		if (package > end) return NULL;
+		if (package == cursor)
+		{
+			uint32_t next_offset = i + 1 < count
+				? (uint32_t)table[8 * (i + 1)] | ((uint32_t)table[8 * (i + 1) + 1] << 8) |
+					((uint32_t)table[8 * (i + 1) + 2] << 16) | ((uint32_t)table[8 * (i + 1) + 3] << 24)
+				: (uint32_t)InstallerPackageSize();
+			const uint8_t *next = start + next_offset;
+			if (next <= cursor || next > end) return NULL;
+			return next;
+		}
+	}
+	return NULL;
+}
+
 static int64_t ReadInstallerPackage(void *source, uint64_t offset, void *target, size_t length)
 {
 	(void)source;
@@ -100,8 +209,18 @@ static void BootInstallerTask(void)
 	}
 	else
 	{
-		int result = SpiceOSPackageInstall(dos, ReadInstallerPackage, NULL,
-		                                 InstallerPackageSize(), InstallerProgress);
+		size_t size;
+		const uint8_t *cursor = InstallerPayloadAt(&size, NULL);
+		int result = DOS_OK;
+		unsigned packages = 0;
+		while (cursor && result == DOS_OK)
+		{
+			packages++;
+			result = SpiceOSPackageInstall(dos, ReadInstallerPackage, NULL,
+				(size_t)(cursor - (const uint8_t *)0), InstallerProgress);
+			if (result != DOS_OK) break;
+			cursor = InstallerPayloadNext(cursor);
+		}
 		if (result == DOS_OK)
 		{
 			installed = true;
@@ -109,7 +228,9 @@ static void BootInstallerTask(void)
 		}
 		else
 		{
-			uart_puts("SpiceOS installer: failed with DOS error -");
+			uart_puts("SpiceOS installer: package ");
+			PrintDisplayDimension(packages);
+			uart_puts(" failed with DOS error -");
 			PrintDisplayDimension((uint32_t)-result);
 			uart_puts("\r\n");
 		}
