@@ -34,7 +34,7 @@ def mismatched_source_link(source, destination):
     return None
 
 
-def stage_cmake_source(source, destination, overlay):
+def stage_cmake_source(source, destination, overlay, build_pal=False):
     """Copy CMake configuration, symlink unchanged source without editing upstream."""
     destination.mkdir(exist_ok=True)
     for entry in source.iterdir():
@@ -45,6 +45,12 @@ def stage_cmake_source(source, destination, overlay):
             target.symlink_to(entry, target_is_directory=entry.is_dir())
     staged_source = destination / 'Source'
     staged_source.mkdir(exist_ok=True)
+    if build_pal:
+        webcore = staged_source / 'WebCore'
+        if webcore.is_symlink():
+            raise RuntimeError('PAL requires an isolated output directory')
+        archive = subprocess.check_output(['git', '-C', source, 'archive', REVISION, 'Source/WebCore/PAL'])
+        subprocess.run(['tar', '-xf', '-', '-C', destination], input=archive, check=True)
     for entry in (source / 'Source').iterdir():
         target = staged_source / entry.name
         if entry.name == 'cmake':
@@ -106,7 +112,19 @@ def stage_cmake_source(source, destination, overlay):
     adapter_files = [adapter_dir/name for name in ('SpiceOSThreads.cmake', 'SpiceOSThreadsProbe.cpp', 'SpiceOSICUProbe.cpp')]
     for adapter in adapter_files:
         shutil.copyfile(adapter, staged_source/'cmake'/adapter.name)
-    return [common, platform, options, macros, *adapter_files, *bmalloc_overlay]
+    source_cmake = staged_source / 'CMakeLists.txt'
+    if build_pal:
+        original = (source / 'Source/CMakeLists.txt').read_text()
+        anchor = 'if (ENABLE_WEBCORE)\n'
+        if original.count(anchor) != 1:
+            raise RuntimeError('Pinned WebCore CMake entry changed')
+        if source_cmake.is_symlink():
+            source_cmake.unlink()
+        source_cmake.write_text(original.replace(anchor,
+            'set(PAL_LIBRARY_TYPE STATIC)\nadd_subdirectory(WebCore/PAL/pal)\n\n' + anchor))
+    elif not source_cmake.is_symlink():
+        raise RuntimeError('JSCOnly requires an output directory separate from the PAL build')
+    return [common, platform, options, macros, source_cmake, *adapter_files, *bmalloc_overlay]
 
 
 def main():
@@ -118,6 +136,8 @@ def main():
     parser.add_argument('--jobs',type=int,default=2)
     parser.add_argument('--build-jsc', action='store_true',
                         help='Build the JavaScriptCore archive and companion objects after WTF')
+    parser.add_argument('--build-pal', action='store_true',
+                        help='Build WebCore platform abstraction in an isolated tree')
     args=parser.parse_args()
     local_ruby=ROOT/'build/host-tools/bin/ruby'
     if args.ruby is None and local_ruby.is_file():args.ruby=local_ruby
@@ -133,7 +153,7 @@ def main():
         if digest(Path(path))!=h:parser.error(f'overlay input changed: {path}; run make webkit-runtime')
     revision=subprocess.check_output(['git','-C',source,'rev-parse','HEAD'],text=True).strip()
     if revision!=REVISION:parser.error('WebKit revision differs from the recorded baseline')
-    out=args.output.resolve() if args.output else candidate/'webkit-cmake'
+    out=args.output.resolve() if args.output else candidate/('webkit-pal' if args.build_pal else 'webkit-cmake')
     staged=out/'source'
     mismatch=mismatched_source_link(source, staged)
     if mismatch:
@@ -142,7 +162,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     (out/'configure-in-progress').touch()
     overlay=candidate/'webkit-runtime/overlay'
-    cmake_overlay=stage_cmake_source(source,staged,overlay)
+    cmake_overlay=stage_cmake_source(source,staged,overlay,args.build_pal)
     sdk=Path(cxx['command'][0]).parent
     sysroot=candidate/'sysroot'
     resource=Path(subprocess.check_output([sdk/'clang','-print-resource-dir'],text=True).strip())
@@ -338,6 +358,13 @@ def main():
                 out/'javascriptcore-build.log', env=env)
             checks['javascriptcore_build']['attempted'] = True
         passed = passed and checks['javascriptcore_build'].get('passed', False)
+    if args.build_pal:
+        checks['pal_build'] = {'attempted': False, 'reason': 'SPICEOS dependency build failed'}
+        if passed:
+            checks['pal_build'] = run(['cmake', '--build', build, '--target', 'PAL',
+                '--parallel', str(args.jobs)], out/'pal-build.log', env=env)
+            checks['pal_build']['attempted'] = True
+        passed = passed and checks['pal_build'].get('passed', False)
     inputs={str(path):digest(path) for path in (*cmake_overlay,Path(__file__).resolve(),
         ROOT/'tools/webkit_offset_table.py', ROOT/'tools/fold_replay.py',
         ROOT/'tools/stage_webkit_cloop.py', cloop_backend, cloop_patch,
