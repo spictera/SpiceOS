@@ -1,15 +1,14 @@
 # WebKit port activity
 
-Status: JSCOnly builds the WTF archive for SpiceOS, and a loaded QEMU probe
-has exercised its thread lifecycle and DOS file access. The purecap
-JavaScriptCore interpreter and collector are still gated. Workbench
-continues to use the existing browser.
+JSCOnly builds the WTF and JavaScriptCore archives for SpiceOS. A loaded
+CHERI QEMU smoke application evaluated JavaScript, completed a full collection,
+and evaluated a second script. See [the port status](STATUS.md) and
+[the purecap audit](PURECAP.md) for the tested boundary.
 
-The next engine milestone is a loaded JavaScriptCore program that evaluates a
-script and survives a collection. The first WebCore milestone is software
-rendering of a local HTML/CSS page through Workbench, including input and
-viewport updates. Navigation and resource loading follow before changing the
-default browser. See [the purecap audit](PURECAP.md) for the tested boundary.
+The WebCore port starts with the Platform Abstraction Layer. The first rendering
+milestone is a local HTML/CSS page rendered in software through Workbench,
+including input and viewport updates. Workbench uses the existing browser while
+the port progresses through rendering, navigation, and resource loading.
 
 `make configure-webkit-spiceos` builds WTF with the staged SpiceOS toolchain.
 `make build-javascriptcore-spiceos` also attempts the upstream JavaScriptCore

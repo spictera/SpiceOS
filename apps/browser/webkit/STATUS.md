@@ -29,8 +29,10 @@ archive.
 
 A SpiceOS application loaded in CHERI QEMU evaluated a script, ran a synchronous
 full collection, read a property from a protected object, and evaluated a
-second script. Both application exit paths completed. The passing image used
-the compiled JavaScriptCore archive and the patched collector object.
+second script. Both application exit paths completed. A subsequent build using
+`make test-javascriptcore-spiceos` linked the smoke application against the
+rebuilt JavaScriptCore archive. Its CHERI QEMU serial log records the collection
+and second evaluation, followed by application startup and exit checks.
 
 The WebCore port starts with its Platform Abstraction Layer. The
 `build-webcore-pal-spiceos` target stages PAL from the same pinned revision in
