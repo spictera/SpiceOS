@@ -1,0 +1,30 @@
+--- a/Source/WTF/wtf/text/ASCIIFastPath.h
++++ b/Source/WTF/wtf/text/ASCIIFastPath.h
+@@ -70,9 +70,12 @@
+     return !(reinterpret_cast<uintptr_t>(pointer) & mask);
+ }
+ 
+-// Assuming that a pointer is the size of a "machine word", then
+-// uintptr_t is an integer type that is also a machine word.
+-typedef uintptr_t MachineWord;
++#if CPU(CHERI_PURECAP)
++// Text fast paths use scalar words and never load capability slots.
++using MachineWord = uint64_t;
++#else
++using MachineWord = uintptr_t;
++#endif
+ const uintptr_t machineWordAlignmentMask = sizeof(MachineWord) - 1;
+ 
+ inline bool isAlignedToMachineWord(const void* pointer)
+@@ -82,7 +85,11 @@
+ 
+ template<typename T> inline T* alignToMachineWord(T* pointer)
+ {
++#if CPU(CHERI_PURECAP)
++    return __builtin_cheri_address_set(pointer, __builtin_cheri_address_get(pointer) & ~(sizeof(MachineWord) - 1));
++#else
+     return reinterpret_cast<T*>(reinterpret_cast<uintptr_t>(pointer) & ~machineWordAlignmentMask);
++#endif
+ }
+ 
+ template<size_t size, typename CharacterType> struct NonASCIIMask;
