@@ -8,7 +8,7 @@
 │ 4. JSC Purecap Type System & Memory Model              │  90% Done│
 │ 5. JavaScriptCore (JSC) Engine Compilation             │ Builds   │
 │ 6. JSC Native Target Execution & GC Validation         │ Smoke OK │
-│ 7. WebCore Software Rendering & Layout                 │ Pending  │
+│ 7. WebCore Software Rendering & Layout                 │ PAL builds│
 │ 8. Browser Window & Input Integration into Workbench   │ Pending  │
 └────────────────────────────────────────────────────────┴──────────┘
 ```
@@ -34,7 +34,11 @@ second script. Both application exit paths completed. A subsequent build using
 rebuilt JavaScriptCore archive. Its CHERI QEMU serial log records the collection
 and second evaluation, followed by application startup and exit checks.
 
-The WebCore port starts with its Platform Abstraction Layer. The
-`build-webcore-pal-spiceos` target stages PAL from the same pinned revision in
-an isolated output tree. WebCore layout, rendering, and Workbench integration
-remain pending.
+### WebCore PAL archive linked (2026-12-10)
+
+`make build-webcore-pal-spiceos WEBKIT_SOURCE=build/webkit-jsc-pinned`
+rebuilt WTF from the staged purecap overlay and linked `lib/libPAL.a`.
+The ASCII fast path uses an 8-byte scalar word on purecap, so both PAL text
+codec translation units compile with the available ASCII masks and byte fillers.
+The result is recorded in `build/runtime/newlib-purecap/webkit-pal/report.json`.
+WebCore layout, rendering, and Workbench integration remain pending.
