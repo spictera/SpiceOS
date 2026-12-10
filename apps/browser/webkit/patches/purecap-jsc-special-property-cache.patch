@@ -1,0 +1,57 @@
+--- a/Source/JavaScriptCore/runtime/StructureRareDataInlines.h
++++ b/Source/JavaScriptCore/runtime/StructureRareDataInlines.h
+@@ -42,6 +42,16 @@
+ // FIXME: Use ObjectPropertyConditionSet instead.
+ // https://bugs.webkit.org/show_bug.cgi?id=216112
+ struct SpecialPropertyCacheEntry {
++    static JSValue disabledValue()
++    {
++#if CPU(CHERI_PURECAP)
++        // The disabled marker stays internal to the cache and is not a GC cell.
++        return JSValue(JSValue::HashTableDeletedValue);
++#else
++        return JSCell::seenMultipleCalleeObjects();
++#endif
++    }
++
+     WTF_DEPRECATED_MAKE_STRUCT_FAST_ALLOCATED(SpecialPropertyCacheEntry);
+     ~SpecialPropertyCacheEntry();
+ 
+@@ -98,7 +108,7 @@
+     if (!cache)
+         return JSValue();
+     JSValue value = cache->m_cache[static_cast<unsigned>(key)].m_value.get();
+-    if (value == JSCell::seenMultipleCalleeObjects())
++    if (value == SpecialPropertyCacheEntry::disabledValue())
+         return JSValue();
+ #if ASSERT_ENABLED
+     if (value && value.isCell())
+@@ -165,7 +175,7 @@
+     auto* cache = m_specialPropertyCache.get();
+     if (!cache)
+         return true;
+-    return cache->m_cache[static_cast<unsigned>(key)].m_value.get() != JSCell::seenMultipleCalleeObjects();
++    return cache->m_cache[static_cast<unsigned>(key)].m_value.get() != SpecialPropertyCacheEntry::disabledValue();
+ }
+ 
+ inline SpecialPropertyCache& StructureRareData::ensureSpecialPropertyCache()
+--- a/Source/JavaScriptCore/runtime/StructureRareData.cpp
++++ b/Source/JavaScriptCore/runtime/StructureRareData.cpp
+@@ -124,7 +124,7 @@
+ {
+     // Invalidate the memoized fast-path verdict along with the cache it is derived from.
+     setCachedHasDefaultToPrimitiveFastAndNonObservable(TriState::Indeterminate);
+-    ensureSpecialPropertyCache().m_cache[static_cast<unsigned>(key)].m_value.setWithoutWriteBarrier(JSCell::seenMultipleCalleeObjects());
++    ensureSpecialPropertyCache().m_cache[static_cast<unsigned>(key)].m_value.setWithoutWriteBarrier(SpecialPropertyCacheEntry::disabledValue());
+ }
+ 
+ void StructureRareData::cacheSpecialPropertySlow(JSGlobalObject* globalObject, VM& vm, Structure* ownStructure, JSValue value, CachedSpecialPropertyKey key, const PropertySlot& slot)
+@@ -233,7 +233,7 @@
+     auto& cache = objectToStringCache->m_cache[static_cast<unsigned>(key)];
+     cache.m_missWatchpoints.clear();
+     cache.m_equivalenceWatchpoint.reset();
+-    if (cache.m_value.get() != JSCell::seenMultipleCalleeObjects())
++    if (cache.m_value.get() != SpecialPropertyCacheEntry::disabledValue())
+         cache.m_value.clear();
+ }
+ 

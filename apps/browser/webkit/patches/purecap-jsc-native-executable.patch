@@ -1,0 +1,23 @@
+--- a/Source/JavaScriptCore/runtime/NativeExecutable.cpp
++++ b/Source/JavaScriptCore/runtime/NativeExecutable.cpp
+@@ -63,15 +63,18 @@
+     Base::finishCreation(vm);
+     m_jitCodeForCall = WTF::move(callThunk);
+     m_jitCodeForConstruct = WTF::move(constructThunk);
++#if !CPU(CHERI_PURECAP) || !defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT)
+     m_jitCodeForCallWithArityCheck = m_jitCodeForCall->addressForCall(ArityCheckMode::MustCheckArity);
+     m_jitCodeForConstructWithArityCheck = m_jitCodeForConstruct->addressForCall(ArityCheckMode::MustCheckArity);
+-    m_name = name;
+-    m_length = length;
+ 
+     assertIsTaggedWith<JSEntryPtrTag>(m_jitCodeForCall->addressForCall(ArityCheckMode::ArityCheckNotRequired).taggedPtr());
+     assertIsTaggedWith<JSEntryPtrTag>(m_jitCodeForConstruct->addressForCall(ArityCheckMode::ArityCheckNotRequired).taggedPtr());
+     assertIsTaggedWith<JSEntryPtrTag>(m_jitCodeForCallWithArityCheck.taggedPtr());
+     assertIsTaggedWith<JSEntryPtrTag>(m_jitCodeForConstructWithArityCheck.taggedPtr());
++#endif
++    // Managed native calls use m_function and m_constructor directly.
++    m_name = name;
++    m_length = length;
+ }
+ 
+ NativeExecutable::NativeExecutable(VM& vm, TaggedNativeFunction function, TaggedNativeFunction constructor, ImplementationVisibility implementationVisibility)
