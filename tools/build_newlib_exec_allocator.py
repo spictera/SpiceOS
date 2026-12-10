@@ -11,6 +11,7 @@ from probe_newlib_runtime import FLAGS, ROOT, run
 
 COMPILER_RT_BUILTINS = (
     'extenddftf2', 'trunctfdf2', 'addtf3', 'comparetf2', 'divtf3', 'multf3', 'subtf3',
+    'fixunstfdi', 'floatunditf', 'floatditf',
     'divti3', 'modti3', 'udivti3', 'udivmodti4', 'floattidf', 'fixdfti', 'clzti2',
     'riscv/fp_mode',
 )
@@ -21,16 +22,16 @@ COMPILER_RT_BUILTINS = (
 REMOVED = [f'libc_a-{name}.o' for name in (
     'mallocr', 'freer', 'callocr', 'reallocr', 'malignr', 'vallocr', 'pvallocr',
     'msizer', 'mallinfor', 'mallstatsr', 'malloptr', 'cfreer', 'getreent', 'lock', 'openr', 'closer', 'readr', 'writer', 'lseekr',
-    'fstatr', 'isattyr', 'unlinkr', 'gettimeofdayr', 'signalr', 'exit', '_Exit', 'clock',
-    'fcntlr','sysfcntl','sysopen','sysclose','sysread','syswrite','syslseek','sysfstat','sysisatty','sysunlink','sysgettod','getentropyr')]
+    'fstatr', 'statr', 'isattyr', 'unlinkr', 'gettimeofdayr', 'signalr', 'exit', '_Exit', 'clock',
+    'fcntlr','sysfcntl','sysopen','sysclose','sysread','syswrite','syslseek','sysfstat','sysstat','sysisatty','sysunlink','sysgettod','getentropyr')]
 REQUIRED = ['_malloc_r', '_calloc_r', '_realloc_r', '_free_r', '_memalign_r',
             '_valloc_r', '_pvalloc_r', '_malloc_usable_size_r', '_malloc_trim_r', '__getreent',
             'SpiceOSNewlibMarkTaskCrashing', 'SpiceOSNewlibTaskIsCrashing']
 LOCK_HOOKS = ['__retarget_lock_'+name for name in ('init','init_recursive','close','close_recursive','acquire','acquire_recursive','try_acquire','try_acquire_recursive','release','release_recursive')]
 LOCK_OBJECTS = ['__lock___'+name for name in ('sfp_recursive_mutex','atexit_recursive_mutex','at_quick_exit_mutex','malloc_recursive_mutex','env_recursive_mutex','tz_mutex','dd_hash_mutex','arc4random_mutex')]
 REQUIRED += LOCK_HOOKS + LOCK_OBJECTS + ['_open_r','_close_r','_read_r','_write_r',
-    '_lseek_r','_fcntl_r','fcntl','_fstat_r','_isatty_r','_unlink_r','_gettimeofday_r',
-    'open','close','read','write','lseek','fstat','isatty','unlink','gettimeofday','getentropy','_getentropy_r',
+    '_lseek_r','_fcntl_r','fcntl','_fstat_r','_stat_r','_isatty_r','_unlink_r','_gettimeofday_r',
+    'open','close','read','write','lseek','fstat','stat','dup','isatty','unlink','gettimeofday','getentropy','_getentropy_r',
     'clock_gettime','clock_getres','clock','exit','_Exit','_exit','SpiceOSNewlibRunMain','pthread_create','pthread_join','pthread_exit','pthread_self','pthread_equal',
     'pthread_attr_init','pthread_attr_destroy','pthread_attr_getstacksize','pthread_attr_setstacksize']
 

@@ -75,9 +75,19 @@ static int Main(int argc,char **argv)
     CHECK(write(fd,"abc",3)==3&&lseek(fd,0,SEEK_SET)==0);
     memset(out,0,sizeof(out));CHECK(read(fd,out,3)==3&&!memcmp(out,"abc",3));
     struct stat st;CHECK(fstat(fd,&st)==0&&S_ISREG(st.st_mode)&&st.st_size==3);
+    CHECK(stat("/runtime.txt",&st)==0&&S_ISREG(st.st_mode)&&st.st_size==3);
+    CHECK(stat("/",&st)==0&&S_ISDIR(st.st_mode));
+    CHECK(stat("/missing-newlib-file",&st)==-1&&errno==ENOENT);
     CHECK(!isatty(fd)&&errno==ENOTTY);
     CHECK(lseek(fd,-1,SEEK_SET)==-1&&errno==EINVAL);
+    int alias=dup(fd);CHECK(alias>=3&&alias!=fd);
+    CHECK(lseek(alias,1,SEEK_SET)==1&&read(fd,out,1)==1&&out[0]=='b');
     CHECK(close(fd)==0&&close(fd)==-1&&errno==EBADF);
+    CHECK(read(alias,out,1)==1&&out[0]=='c'&&close(alias)==0);
+    CHECK(dup(alias)==-1&&errno==EBADF);
+    alias=dup(STDOUT_FILENO);
+    CHECK(alias>=3&&isatty(alias)&&fstat(alias,&st)==0&&S_ISCHR(st.st_mode));
+    CHECK(close(alias)==0&&isatty(STDOUT_FILENO));
     fd=open("/runtime.txt",O_RDONLY);CHECK(fd>=3);
     CHECK((fcntl(fd,F_GETFL)&O_ACCMODE)==O_RDONLY);
     CHECK(write(fd,"x",1)==-1&&errno==EBADF);
@@ -101,6 +111,7 @@ static int Main(int argc,char **argv)
     int descriptors[8],count=0;
     while(count<8){int value=open("/runtime.txt",O_RDONLY);CHECK(value>=3);descriptors[count++]=value;}
     CHECK(open("/runtime.txt",O_RDONLY)==-1&&errno==EMFILE);
+    CHECK(dup(descriptors[0])==-1&&errno==EMFILE);
     for(int i=0;i<count;i++)CHECK(close(descriptors[i])==0);
     CHECK(unlink("/runtime.txt")==0);
     struct timespec a,b,res;
