@@ -107,68 +107,16 @@ static size_t InstallerNextOffset(size_t offset)
 		}
 	return 0;
 }
-{
-	const uint8_t *start = (const uint8_t *)__builtin_cheri_address_set(
-		__builtin_cheri_global_data_get(), (uintptr_t)_installer_package_start);
-	const uint8_t *end = start + InstallerPackageSize();
-	if (cursor)
-	{
-		*size = (size_t)(end - cursor);
-		return cursor;
-	}
-	if (InstallerPackageSize() >= 8 && !memcmp(start, "SASBNDL\0", 8) &&
-	    InstallerPackageSize() >= 12)
-	{
-		uint32_t count = (uint32_t)start[8] | ((uint32_t)start[9] << 8) |
-			((uint32_t)start[10] << 16) | ((uint32_t)start[11] << 24);
-		const uint8_t *first = start + 12 + 8 * count;
-		if (count && first <= end)
-		{
-			*size = (size_t)(end - first);
-			return first;
-		}
-	}
-	*size = InstallerPackageSize();
-	return start;
-}
-
-static const uint8_t *InstallerPayloadNext(const uint8_t *cursor)
-{
-	const uint8_t *start = (const uint8_t *)__builtin_cheri_address_set(
-		__builtin_cheri_global_data_get(), (uintptr_t)_installer_package_start);
-	if (cursor < start || cursor >= start + InstallerPackageSize()) return NULL;
-	if (memcmp(start, "SASBNDL\0", 8)) return NULL;
-	uint32_t count = (uint32_t)start[8] | ((uint32_t)start[9] << 8) |
-		((uint32_t)start[10] << 16) | ((uint32_t)start[11] << 24);
-	const uint8_t *table = start + 12;
-	const uint8_t *end = start + InstallerPackageSize();
-	for (uint32_t i = 0; i < count; i++)
-	{
-		uint32_t offset = (uint32_t)table[8 * i] | ((uint32_t)table[8 * i + 1] << 8) |
-			((uint32_t)table[8 * i + 2] << 16) | ((uint32_t)table[8 * i + 3] << 24);
-		const uint8_t *package = start + offset;
-		if (package > end) return NULL;
-		if (package == cursor)
-		{
-			uint32_t next_offset = i + 1 < count
-				? (uint32_t)table[8 * (i + 1)] | ((uint32_t)table[8 * (i + 1) + 1] << 8) |
-					((uint32_t)table[8 * (i + 1) + 2] << 16) | ((uint32_t)table[8 * (i + 1) + 3] << 24)
-				: (uint32_t)InstallerPackageSize();
-			const uint8_t *next = start + next_offset;
-			if (next <= cursor || next > end) return NULL;
-			return next;
-		}
-	}
-	return NULL;
-}
+static size_t InstallerReadBase;
 
 static int64_t ReadInstallerPackage(void *source, uint64_t offset, void *target, size_t length)
 {
-	(void)source;
-	size_t size = InstallerPackageSize();
+	/* Package reads are relative to the current package in the bundle. */
+	size_t base = InstallerReadBase;
+	size_t size = InstallerPackageSize() - base;
 	if (offset > size || length > size - offset) return DOS_EIO;
 	const void *bytes = __builtin_cheri_address_set(__builtin_cheri_global_data_get(),
-		(uintptr_t)_installer_package_start + offset);
+		(uintptr_t)_installer_package_start + base + offset);
 	memcpy(target, bytes, length);
 	return length;
 }
@@ -209,17 +157,19 @@ static void BootInstallerTask(void)
 	}
 	else
 	{
-		size_t size;
-		const uint8_t *cursor = InstallerPayloadAt(&size, NULL);
+		size_t offset = InstallerFirstOffset();
 		int result = DOS_OK;
 		unsigned packages = 0;
-		while (cursor && result == DOS_OK)
+		while (offset && result == DOS_OK)
 		{
 			packages++;
+			size_t next = InstallerNextOffset(offset);
+			if (!next) next = InstallerPackageSize();
+			InstallerReadBase = offset;
 			result = SpiceOSPackageInstall(dos, ReadInstallerPackage, NULL,
-				(size_t)(cursor - (const uint8_t *)0), InstallerProgress);
+				(next - offset), InstallerProgress);
 			if (result != DOS_OK) break;
-			cursor = InstallerPayloadNext(cursor);
+			offset = next < InstallerPackageSize() ? InstallerNextOffset(next) : 0;
 		}
 		if (result == DOS_OK)
 		{
