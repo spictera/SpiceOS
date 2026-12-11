@@ -1417,6 +1417,57 @@ static int WriteRange(SpiceFSRequest_t *request)
 	return SPICE_FS_OK;
 }
 
+static int ResizeFile(SpiceFSRequest_t *request)
+{
+	if(!ValidName(request->name)) return SPICE_FS_EINVAL;
+	uint64_t size = request->length;
+	if(size > disk_sector_count * SPICE_FS_SECTOR_SIZE) return SPICE_FS_E2BIG;
+	int index = FindEntry(request->name);
+	if(index < 0) return SPICE_FS_ENOENT;
+	const SpiceFSOnDiskEntry_t *entry = &directory->entries[index];
+	if(entry->flags & SPICE_FS_FLAG_DIRECTORY) return SPICE_FS_EINVAL;
+	if(size > entry->size)
+	{
+		/* The range writer zero-fills the gap before publishing the new size. */
+		uint8_t zero = 0;
+		SpiceFSRequest_t write = *request;
+		write.offset = size - 1;
+		write.length = 1;
+		write.buffer = &zero;
+		int result = WriteRange(&write);
+		if(!result) request->file_size = write.file_size;
+		return result;
+	}
+	int result = CheckPermission(entry,request->caller_user_id,request->caller_group_id,
+		request->caller_application_id,SPICE_FS_PERM_UPDATE);
+	if(result) return result;
+	if(size != entry->size)
+	{
+		SpiceFSOnDiskDirectory_t *updated = directory_candidates[active_directory^1];
+		CopyBytes(updated,directory,directory_bytes);
+		updated->entries[index].size = size;
+		if(!size) updated->entries[index].start_lba = 0;
+		result = CommitDirectory(updated);
+		if(result) return result;
+	}
+	request->file_size = size;
+	return SPICE_FS_OK;
+}
+
+static int SyncFile(SpiceFSRequest_t *request)
+{
+	if(!ValidName(request->name)) return SPICE_FS_EINVAL;
+	int index = FindEntry(request->name);
+	if(index < 0) return SPICE_FS_ENOENT;
+	const SpiceFSOnDiskEntry_t *entry = &directory->entries[index];
+	if(entry->flags & SPICE_FS_FLAG_DIRECTORY) return SPICE_FS_EINVAL;
+	uint8_t permission = request->requested_permissions;
+	if(permission != SPICE_FS_PERM_READ && permission != SPICE_FS_PERM_UPDATE) return SPICE_FS_EINVAL;
+	int result = CheckPermission(entry,request->caller_user_id,request->caller_group_id,
+		request->caller_application_id,permission);
+	return result ? result : FlushDisk();
+}
+
 static int DeleteFile(SpiceFSRequest_t *request)
 {
 	if (!ValidName(request->name)) 
@@ -1455,9 +1506,13 @@ static int ListFiles(SpiceFSRequest_t *request)
 	if (request->name[0]) 
 	{
 		int parent_index = FindEntry(request->name);
-		if (parent_index < 0 || !(directory->entries[parent_index].flags & SPICE_FS_FLAG_DIRECTORY))
+		if (parent_index < 0)
 		{
 			return SPICE_FS_ENOENT;
+		}
+		if (!(directory->entries[parent_index].flags & SPICE_FS_FLAG_DIRECTORY))
+		{
+			return SPICE_FS_ENOTDIR;
 		}
 		int permission = CheckPermission(&directory->entries[parent_index],
 			request->caller_user_id, request->caller_group_id,
@@ -1586,7 +1641,7 @@ static int RemoveDirectory(SpiceFSRequest_t *request)
 	}
 	if (!(directory->entries[index].flags & SPICE_FS_FLAG_DIRECTORY))
 	{
-		return SPICE_FS_EINVAL;
+		return SPICE_FS_ENOTDIR;
 	}
 	int permission = CheckPermission(&directory->entries[index],
 		request->caller_user_id, request->caller_group_id,
@@ -1866,6 +1921,37 @@ static void FilesystemSpace(SpiceFSRequest_t *request)
 	request->actual = (disk_sector_count > occupied ? disk_sector_count - occupied : 0) * SPICE_FS_SECTOR_SIZE;
 }
 
+static int ProbeAccess(const SpiceFSRequest_t *request)
+{
+	uint8_t permissions = request->requested_permissions;
+	if(permissions & ~(SPICE_FS_PERM_READ | SPICE_FS_PERM_UPDATE | SPICE_FS_PERM_EXECUTE))
+		return SPICE_FS_EINVAL;
+	if(!request->name[0]) return SPICE_FS_OK;
+	if(!ValidName(request->name)) return SPICE_FS_EINVAL;
+	int index = FindEntry(request->name);
+	if(index < 0) return SPICE_FS_ENOENT;
+	const SpiceFSOnDiskEntry_t *entry = &directory->entries[index];
+	if(entry->flags & SPICE_FS_FLAG_DIRECTORY)
+	{
+		if(permissions & SPICE_FS_PERM_UPDATE)
+			permissions = (permissions & ~SPICE_FS_PERM_UPDATE) | SPICE_FS_PERM_CREATE;
+		if(permissions & SPICE_FS_PERM_EXECUTE)
+			permissions = (permissions & ~SPICE_FS_PERM_EXECUTE) | SPICE_FS_PERM_READ;
+	}
+	const SpiceFSRequest_t *saved = consent_request;
+	consent_request = NULL;
+	int result = SPICE_FS_OK;
+	for(unsigned bit = SPICE_FS_PERM_READ; permissions && !result; bit <<= 1)
+		if(permissions & bit)
+		{
+			permissions &= ~bit;
+			result = CheckPermission(entry,request->caller_user_id,request->caller_group_id,
+				request->caller_application_id,bit);
+		}
+	consent_request = saved;
+	return result;
+}
+
 static int HandleRequest(SpiceFSRequest_t *request)
 {
 	request->actual = 0;
@@ -1896,6 +1982,12 @@ static int HandleRequest(SpiceFSRequest_t *request)
 			return ReadFile(request);
 		case SPICE_FS_WRITE_RANGE:
 			return WriteRange(request);
+		case SPICE_FS_RESIZE:
+			return ResizeFile(request);
+		case SPICE_FS_SYNC_FILE:
+			return SyncFile(request);
+		case SPICE_FS_CHECK_ACCESS:
+			return ProbeAccess(request);
 		case SPICE_FS_WRITE:
 			return WriteFile(request);
 		case SPICE_FS_CREATE:

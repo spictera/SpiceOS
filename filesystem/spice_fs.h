@@ -24,6 +24,7 @@
 #define SPICE_FS_E2BIG -7
 #define SPICE_FS_EACCES -8
 #define SPICE_FS_ECONSENT -9
+#define SPICE_FS_ENOTDIR -10
 
 #define SPICE_FS_PERM_READ   0x01
 #define SPICE_FS_PERM_CREATE 0x02
@@ -54,7 +55,10 @@ typedef enum SpiceFSOperation {
 	SPICE_FS_CHANGE_ACCESS       = 18,
 	SPICE_FS_CONSENT_NEXT        = 19,
 	SPICE_FS_CONSENT_DECIDE      = 20,
-	SPICE_FS_CHECK_EXECUTE       = 21
+	SPICE_FS_CHECK_EXECUTE       = 21,
+	SPICE_FS_RESIZE              = 22,
+	SPICE_FS_SYNC_FILE           = 23,
+	SPICE_FS_CHECK_ACCESS        = 24
 } SpiceFSOperation_t;
 
 typedef enum {
