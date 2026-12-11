@@ -62,6 +62,12 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
             patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-purecap-color-and-name.patch'
             subprocess.run(['patch', '--batch', '--forward', '-p1', '-i', patch],
                            cwd=destination, check=True)
+            # Capability pointers double the plain pointer members, so the
+            # upstream allocation-size budgets no longer hold on purecap.
+            budget_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-purecap-size-budgets.patch'
+            subprocess.run(['patch', '--batch', '--forward', '-p1', '-i', budget_patch],
+                           cwd=destination, check=True)
+            webcore_inputs.append(budget_patch)
             webcore_inputs.extend((patch, webcore/'dom/QualifiedName.h',
                                          webcore/'platform/graphics/Color.h'))
             port_dir = ROOT/'apps/browser/webkit/port'
