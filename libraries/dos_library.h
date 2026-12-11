@@ -13,6 +13,8 @@
 #define DOS_MOVE_LIBRARY_VERSION 4
 #define DOS_INFO_LIBRARY_VERSION 5
 #define DOS_CONSENT_LIBRARY_VERSION 6
+#define DOS_FILE_SYNC_LIBRARY_VERSION 7
+#define DOS_ACCESS_LIBRARY_VERSION 8
 
 #define DOS_OPEN_READ   0x01u
 #define DOS_OPEN_WRITE  0x02u
@@ -71,6 +73,9 @@ typedef struct DOSLibrary {
 	int             (*NextConsent)    (NotificationPrompt *prompt);
 	int             (*DecideConsent)  (uint64_t id, NotificationDecision decision, bool inherit);
 	int             (*CheckExecute)   (const char *path);
+	int             (*ResizeFile)     (DOSFile_t *file, uint64_t size);
+	int             (*SyncFile)       (DOSFile_t *file);
+	int             (*CheckAccess)    (const char *path, uint8_t permissions);
 } DOSLibrary_t;
 
 _Static_assert(offsetof(DOSLibrary_t, library) == 0, "library header must be the first member");

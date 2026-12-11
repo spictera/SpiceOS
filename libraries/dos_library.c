@@ -144,11 +144,14 @@ static int DOSChangeAccess(const char *, SpiceFSAccessChange_t, uint64_t, uint8_
 static int DOSNextConsent(NotificationPrompt *prompt);
 static int DOSDecideConsent(uint64_t id, NotificationDecision decision, bool inherit);
 static int DOSCheckExecute(const char *path);
+static int DOSResizeFile(DOSFile_t *file,uint64_t size);
+static int DOSSyncFile(DOSFile_t *file);
+static int DOSCheckAccess(const char *path,uint8_t permissions);
 
 DOSLibrary_t DOSLibrary = {
 	.library = {
 		.name       = DOS_LIBRARY_NAME,
-		.version    = DOS_CONSENT_LIBRARY_VERSION,
+		.version    = DOS_ACCESS_LIBRARY_VERSION,
 		.revision   = DOS_LIBRARY_REVISION,
 		.open_count = 0
 	},
@@ -176,7 +179,10 @@ DOSLibrary_t DOSLibrary = {
 	.ChangeAccess    = DOSChangeAccess,
 	.NextConsent     = DOSNextConsent,
 	.DecideConsent   = DOSDecideConsent,
-	.CheckExecute    = DOSCheckExecute
+	.CheckExecute    = DOSCheckExecute,
+	.ResizeFile      = DOSResizeFile,
+	.SyncFile        = DOSSyncFile,
+	.CheckAccess     = DOSCheckAccess
 };
 
 /* DOS operations retain this mutex across filesystem IPC. A contending
@@ -347,6 +353,7 @@ static int MapFilesystemResult(int result)
 		case SPICE_FS_ENOTSUP: return DOS_ENOTSUP;
 		case SPICE_FS_EACCES:  return DOS_EACCES;
 		case SPICE_FS_ECONSENT:return DOS_ECONSENT;
+		case SPICE_FS_ENOTDIR: return DOS_ENOTDIR;
 		default:               return DOS_EIO;
 	}
 }
@@ -563,6 +570,49 @@ static int DOSFileSize(DOSFile_t *file,uint64_t *size)
 
 	if(IsValidFileHandle(file,&index)) result = ReadWholeFile(file_handles[index]->path,size);
 
+	UnlockDOS();
+	return result;
+}
+
+static int DOSResizeFile(DOSFile_t *file,uint64_t size)
+{
+	LockDOS();
+	size_t index;
+	int result = DOS_EINVAL;
+	if(IsValidFileHandle(file,&index))
+	{
+		DOSFile_t_impl *handle = file_handles[index];
+		if(handle->is_speak) result = DOS_ENOTSUP;
+		else if(handle->mode & DOS_OPEN_WRITE)
+		{
+			SpiceFSRequest_t request = {0};
+			result = MakeFSRequest(&request,SPICE_FS_RESIZE,handle->path);
+			request.length = size;
+			if(!result) result = FilesystemRequest(&request);
+			if(!result) handle->size = request.file_size;
+		}
+	}
+	UnlockDOS();
+	return result;
+}
+
+static int DOSSyncFile(DOSFile_t *file)
+{
+	LockDOS();
+	size_t index;
+	int result = DOS_EINVAL;
+	if(IsValidFileHandle(file,&index))
+	{
+		DOSFile_t_impl *handle = file_handles[index];
+		if(handle->is_speak) result = DOS_ENOTSUP;
+		else
+		{
+			SpiceFSRequest_t request = {0};
+			result = MakeFSRequest(&request,SPICE_FS_SYNC_FILE,handle->path);
+			request.requested_permissions = handle->mode & DOS_OPEN_WRITE ? SPICE_FS_PERM_UPDATE : SPICE_FS_PERM_READ;
+			if(!result) result = FilesystemRequest(&request);
+		}
+	}
 	UnlockDOS();
 	return result;
 }
@@ -1188,6 +1238,14 @@ static int DOSPathRequest(SpiceFSRequest_t *request, SpiceFSOperation_t operatio
 	char resolved[SPICE_FS_MAX_PATH + 1] = {0};
 	int result = ResolvePath(path, resolved);
 	return result == DOS_OK ? MakeFSRequest(request, operation, resolved) : result;
+}
+
+static int DOSCheckAccess(const char *path,uint8_t permissions)
+{
+	SpiceFSRequest_t request = {0};
+	int result = DOSPathRequest(&request,SPICE_FS_CHECK_ACCESS,path);
+	request.requested_permissions = permissions;
+	return result ? result : FilesystemRequest(&request);
 }
 
 static int DOSInspect(const char *path, SpiceFSMetadata_t *metadata, uint64_t *size, bool *directory)
