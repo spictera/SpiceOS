@@ -1,0 +1,178 @@
+--- a/Source/WebCore/dom/QualifiedName.h
++++ b/Source/WebCore/dom/QualifiedName.h
+@@ -126,11 +126,11 @@
+     add(hasher, impl.m_prefix, impl.m_localName, impl.m_namespaceURI);
+ }
+ 
+ inline void add(Hasher& hasher, const QualifiedName& name)
+ {
+-    add(hasher, std::bit_cast<uintptr_t>(name.impl()));
++    add(hasher, name.impl());
+ }
+ 
+ WEBCORE_EXPORT extern LazyNeverDestroyed<const QualifiedName> anyName;
+ inline const QualifiedName& anyQName() { return anyName; }
+ 
+--- a/Source/WebCore/platform/graphics/Color.h
++++ b/Source/WebCore/platform/graphics/Color.h
+@@ -277,20 +277,28 @@
+ 
+     static uint64_t encodedFlags(OptionSet<FlagsIncludingPrivate>);
+     static uint64_t encodedColorSpace(ColorSpaceName);
+     static uint64_t encodedInlineColor(SRGBA<uint8_t>);
+     static uint64_t encodedPackedInlineColor(PackedColor::RGBA);
++#if !CPU(CHERI_PURECAP)
+     static uint64_t encodedOutOfLineComponents(Ref<OutOfLineComponents>&&);
++#endif
+ 
+     static OptionSet<FlagsIncludingPrivate> decodedFlags(uint64_t);
+     static ColorSpaceName decodedColorSpace(uint64_t);
+     static SRGBA<uint8_t> decodedInlineColor(uint64_t);
+     static PackedColor::RGBA decodedPackedInlineColor(uint64_t);
++#if !CPU(CHERI_PURECAP)
+     static OutOfLineComponents& decodedOutOfLineComponents(uint64_t);
++#endif
+ 
+     static constexpr uint64_t invalidColorAndFlags = 0;
+     uint64_t m_colorAndFlags { invalidColorAndFlags };
++#if CPU(CHERI_PURECAP)
++    // Keep the capability separate from packed color-space and flag bits.
++    OutOfLineComponents* m_outOfLineComponents { nullptr };
++#endif
+ };
+ 
+ inline void add(Hasher& hasher, const Color& color)
+ {
+     if (color.isOutOfLine())
+@@ -394,10 +402,13 @@
+     m_colorAndFlags = encodedFlags({ FlagsIncludingPrivate::HashTableDeletedValue });
+ }
+ 
+ inline Color::Color(const Color& other)
+     : m_colorAndFlags(other.m_colorAndFlags)
++#if CPU(CHERI_PURECAP)
++    , m_outOfLineComponents(other.m_outOfLineComponents)
++#endif
+ {
+     if (isOutOfLine())
+         asOutOfLine().ref();
+ }
+ 
+@@ -406,17 +417,24 @@
+     *this = WTF::move(other);
+ }
+ 
+ inline Color& Color::operator=(const Color& other)
+ {
+-    if (m_colorAndFlags == other.m_colorAndFlags)
++    if (m_colorAndFlags == other.m_colorAndFlags
++#if CPU(CHERI_PURECAP)
++        && m_outOfLineComponents == other.m_outOfLineComponents
++#endif
++    )
+         return *this;
+ 
+     if (isOutOfLine())
+         asOutOfLine().deref();
+ 
+     m_colorAndFlags = other.m_colorAndFlags;
++#if CPU(CHERI_PURECAP)
++    m_outOfLineComponents = other.m_outOfLineComponents;
++#endif
+ 
+     if (isOutOfLine())
+         asOutOfLine().ref();
+ 
+     return *this;
+@@ -430,10 +448,13 @@
+     if (isOutOfLine())
+         asOutOfLine().deref();
+ 
+     m_colorAndFlags = other.m_colorAndFlags;
+     other.m_colorAndFlags = invalidColorAndFlags;
++#if CPU(CHERI_PURECAP)
++    m_outOfLineComponents = std::exchange(other.m_outOfLineComponents, nullptr);
++#endif
+     return *this;
+ }
+ 
+ inline Color::~Color()
+ {
+@@ -546,11 +567,15 @@
+ }
+ 
+ inline Color::OutOfLineComponents& Color::asOutOfLine() const
+ {
+     ASSERT_WITH_SECURITY_IMPLICATION(isOutOfLine());
++#if CPU(CHERI_PURECAP)
++    return *m_outOfLineComponents;
++#else
+     return decodedOutOfLineComponents(m_colorAndFlags);
++#endif
+ }
+ 
+ inline SRGBA<uint8_t> Color::asInline() const
+ {
+     ASSERT(isInline());
+@@ -595,19 +620,22 @@
+ inline uint64_t Color::encodedPackedInlineColor(PackedColor::RGBA color)
+ {
+     return color.value;
+ }
+ 
++#if !CPU(CHERI_PURECAP)
+ inline uint64_t Color::encodedOutOfLineComponents(Ref<OutOfLineComponents>&& outOfLineComponents)
+ {
+ #if CPU(ADDRESS64)
+     return std::bit_cast<uint64_t>(&outOfLineComponents.leakRef());
+ #else
+     return std::bit_cast<uint32_t>(&outOfLineComponents.leakRef());
+ #endif
+ }
+ 
++#endif
++
+ inline OptionSet<Color::FlagsIncludingPrivate> Color::decodedFlags(uint64_t value)
+ {
+     return OptionSet<Color::FlagsIncludingPrivate>::fromRaw(static_cast<uint8_t>(value >> flagsShift));
+ }
+ 
+@@ -624,30 +652,38 @@
+ inline PackedColor::RGBA Color::decodedPackedInlineColor(uint64_t value)
+ {
+     return PackedColor::RGBA { static_cast<uint32_t>(value & colorValueMask) };
+ }
+ 
++#if !CPU(CHERI_PURECAP)
+ inline Color::OutOfLineComponents& Color::decodedOutOfLineComponents(uint64_t value)
+ {
+ #if CPU(ADDRESS64)
+     return *std::bit_cast<OutOfLineComponents*>(value & colorValueMask);
+ #else
+     return *std::bit_cast<OutOfLineComponents*>(static_cast<uint32_t>(value & colorValueMask));
+ #endif
+ }
+ 
++#endif
++
+ inline void Color::setColor(SRGBA<uint8_t> color, OptionSet<FlagsIncludingPrivate> flags)
+ {
+     flags.add({ FlagsIncludingPrivate::Valid });
+     m_colorAndFlags = encodedInlineColor(color) | encodedColorSpace(ColorSpaceName::SRGB) | encodedFlags(flags);
+     ASSERT(isInline());
+ }
+ 
+ inline void Color::setOutOfLineComponents(Ref<OutOfLineComponents>&& color, ColorSpaceName colorSpace, OptionSet<FlagsIncludingPrivate> flags)
+ {
+     flags.add({ FlagsIncludingPrivate::Valid, FlagsIncludingPrivate::OutOfLine });
++#if CPU(CHERI_PURECAP)
++    m_outOfLineComponents = &color.leakRef();
++    m_colorAndFlags = encodedColorSpace(colorSpace) | encodedFlags(flags);
++#else
+     m_colorAndFlags = encodedOutOfLineComponents(WTF::move(color)) | encodedColorSpace(colorSpace) | encodedFlags(flags);
++#endif
+     ASSERT(isOutOfLine());
+ }
+ 
+ } // namespace WebCore
+ 

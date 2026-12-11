@@ -15,6 +15,12 @@ the port progresses through rendering, navigation, and resource loading.
 CMake target with the purecap guards enabled. Its compiler diagnostics and
 build result are recorded in `build/runtime/newlib-purecap/webkit-cmake/`.
 
+With the WebCore dependencies staged in the purecap sysroot, run
+`make build-webcore-spiceos WEBKIT_SOURCE=build/webkit-jsc-pinned` to configure
+WebCore, generate the JavaScriptCore C-loop headers, and cross-build the
+WebCore archive. The build log and report are written under
+`build/runtime/newlib-purecap/webkit-webcore/`.
+
 ### Resume checks (2026-11-29)
 
 - `python3 tools/test_webkit_offset_table.py` passes three host tests,

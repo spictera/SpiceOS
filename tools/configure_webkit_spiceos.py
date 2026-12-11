@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Attempt real JSCOnly CMake configuration/build with an isolated SPICEOS toolchain."""
+"""Configure and build JavaScriptCore or WebCore with an isolated SPICEOS toolchain."""
 import argparse
 import hashlib
 import json
@@ -46,7 +46,7 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
     staged_source = destination / 'Source'
     staged_source.mkdir(exist_ok=True)
     source_cmake = staged_source / 'CMakeLists.txt'
-    webcore_cmake_inputs = []
+    webcore_inputs = []
     if configure_webcore and source_cmake.exists() and not source_cmake.is_symlink():
         raise RuntimeError('WebCore requires an output directory separate from the PAL build')
     if build_pal or configure_webcore:
@@ -59,6 +59,28 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
             if archive.wait():
                 raise RuntimeError(f'Could not stage pinned {tree}')
         if configure_webcore:
+            patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-purecap-color-and-name.patch'
+            subprocess.run(['patch', '--batch', '--forward', '-p1', '-i', patch],
+                           cwd=destination, check=True)
+            webcore_inputs.extend((patch, webcore/'dom/QualifiedName.h',
+                                         webcore/'platform/graphics/Color.h'))
+            port_dir = ROOT/'apps/browser/webkit/port'
+            platform = webcore/'PlatformJSCOnly.cmake'
+            shutil.copyfile(port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform)
+            resources = webcore/'platform/network/spiceos'
+            resources.mkdir(exist_ok=True)
+            for entry in sorted((port_dir/'resources').iterdir()):
+                target = resources/entry.name
+                shutil.copyfile(entry, target)
+                webcore_inputs.extend((entry, target))
+            webcore_inputs.extend((port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform))
+            coders = webcore/'platform/WebCorePersistentCoders.cpp'
+            original = coders.read_text()
+            anchor = '#elif PLATFORM(WIN)\n\nvoid Coder<WebCore::CertificateInfo>::encodeForPersistence'
+            if original.count(anchor) != 1:
+                raise RuntimeError('Pinned certificate persistence selection changed')
+            coders.write_text(original.replace(anchor, anchor.replace('PLATFORM(WIN)', 'PLATFORM(WIN) || OS(SPICEOS)')))
+            webcore_inputs.append(coders)
             webcore_cmake = webcore / 'CMakeLists.txt'
             original = webcore_cmake.read_text()
             anchor = 'else ()\n    list(APPEND WebCore_LIBRARIES OpenGL::GLES)'
@@ -67,7 +89,7 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
             webcore_cmake.write_text(original.replace(anchor,
                 'elseif (NOT CMAKE_SYSTEM_NAME STREQUAL "SPICEOS" OR ENABLE_WEBGL)\n'
                 '    list(APPEND WebCore_LIBRARIES OpenGL::GLES)'))
-            webcore_cmake_inputs.append(webcore_cmake)
+            webcore_inputs.append(webcore_cmake)
     for entry in (source / 'Source').iterdir():
         target = staged_source / entry.name
         if entry.name == 'cmake':
@@ -149,7 +171,7 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
             'set(PAL_LIBRARY_TYPE STATIC)\nadd_subdirectory(WebCore/PAL/pal)\n\n' + anchor))
     elif not source_cmake.is_symlink():
         raise RuntimeError('JSCOnly requires an output directory separate from the PAL build')
-    return [common, platform, options, macros, source_cmake, *webcore_cmake_inputs, *adapter_files, *bmalloc_overlay]
+    return [common, platform, options, macros, source_cmake, *webcore_inputs, *adapter_files, *bmalloc_overlay]
 
 
 def main():
@@ -163,11 +185,16 @@ def main():
                         help='Build the JavaScriptCore archive and companion objects after WTF')
     parser.add_argument('--build-pal', action='store_true',
                         help='Build WebCore platform abstraction in an isolated tree')
-    parser.add_argument('--configure-webcore', action='store_true',
-                      help='Check dependencies and configure the WebCore target in an isolated tree')
+    webcore_mode = parser.add_mutually_exclusive_group()
+    webcore_mode.add_argument('--configure-webcore', action='store_true',
+                              help='Check dependencies and configure the WebCore target in an isolated tree')
+    webcore_mode.add_argument('--build-webcore', action='store_true',
+                              help='Configure and build WebCore and its dependencies in an isolated tree')
     args=parser.parse_args()
-    if args.configure_webcore and (args.build_pal or args.build_jsc):
-        parser.error('--configure-webcore cannot be combined with --build-pal or --build-jsc')
+    configure_webcore = args.configure_webcore or args.build_webcore
+    if configure_webcore and (args.build_pal or args.build_jsc):
+        parser.error('WebCore configuration or build cannot be combined with --build-pal or --build-jsc')
+    generate_llint = args.build_jsc or args.build_webcore
     local_ruby=ROOT/'build/host-tools/bin/ruby'
     if args.ruby is None and local_ruby.is_file():args.ruby=local_ruby
     local_gperf = ROOT/'build/host-tools/bin/gperf'
@@ -183,7 +210,7 @@ def main():
         if digest(Path(path))!=h:parser.error(f'overlay input changed: {path}; run make webkit-runtime')
     revision=subprocess.check_output(['git','-C',source,'rev-parse','HEAD'],text=True).strip()
     if revision!=REVISION:parser.error('WebKit revision differs from the recorded baseline')
-    default_output = 'webkit-webcore' if args.configure_webcore else 'webkit-pal' if args.build_pal else 'webkit-cmake'
+    default_output = 'webkit-webcore' if configure_webcore else 'webkit-pal' if args.build_pal else 'webkit-cmake'
     out=args.output.resolve() if args.output else candidate/default_output
     staged=out/'source'
     mismatch=mismatched_source_link(source, staged)
@@ -193,7 +220,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     (out/'configure-in-progress').touch()
     overlay=candidate/'webkit-runtime/overlay'
-    cmake_overlay=stage_cmake_source(source,staged,overlay,args.build_pal,args.configure_webcore)
+    cmake_overlay=stage_cmake_source(source,staged,overlay,args.build_pal,configure_webcore)
     sdk=Path(cxx['command'][0]).parent
     sysroot=candidate/'sysroot'
     resource=Path(subprocess.check_output([sdk/'clang','-print-resource-dir'],text=True).strip())
@@ -320,7 +347,7 @@ def main():
                '-DCMAKE_C_FLAGS='+shlex.join([*cflags, *webkit_feature_flags]),
                '-DCMAKE_CXX_FLAGS='+shlex.join(cxxflags)]
     if args.ruby:configure.append(f'-DRuby_EXECUTABLE={args.ruby.resolve()}')
-    if args.configure_webcore:
+    if configure_webcore:
         configure.extend(('-DENABLE_XSLT=OFF', '-DUSE_LCMS=OFF', '-DUSE_WOFF2=OFF'))
         if local_gperf.is_file():
             configure.append(f'-DGPERF_EXECUTABLE={local_gperf}')
@@ -340,7 +367,7 @@ def main():
     checks['compile_flags'] = {'passed': bool(commands) and not missing, 'commands': len(commands),
                                'missing': missing,
                                'scope': 'Target compile commands, not interpreter runtime'}
-    if args.build_jsc and checks['webkit_configure']['passed'] and checks['compile_flags']['passed']:
+    if generate_llint and checks['webkit_configure']['passed'] and checks['compile_flags']['passed']:
         # These targets do not depend on the final offsets extractor or LLInt
         # assembly. Build them first even if stale headers already exist.
         checks['offset_prerequisites'] = run([
@@ -351,7 +378,7 @@ def main():
             '--parallel', str(args.jobs)], out/'offset-prerequisites.log', env=env)
     offsets_header = build/'JavaScriptCore/DerivedSources/LLIntDesiredOffsets.h'
     entries_header = build/'JavaScriptCore/DerivedSources/PurecapOffsetTableEntries.h'
-    if args.build_jsc and checks.get('offset_prerequisites', {}).get('passed', False):
+    if generate_llint and checks.get('offset_prerequisites', {}).get('passed', False):
         replay, configuration_index, entry_count = replay_table(offsets_header.read_text())
         entries_header.write_text(replay)
         checks['offset_table'] = {'passed': True, 'configuration_index': configuration_index,
@@ -370,35 +397,43 @@ def main():
                 'cmake', '--build', build, '--target',
                 'JavaScriptCore/DerivedSources/LLIntAssembly.h',
                 '--parallel', str(args.jobs)], out/'llint-generation.log', env=env)
-    checks['wtf_build']={'attempted':False,'reason':'WebKit configuration did not complete'}
-    if not args.configure_webcore and checks['webkit_configure']['passed'] and checks.get('fold_replay', {'passed': True})['passed']:
+    checks['wtf_build'] = {
+        'attempted': False,
+        'reason': ('WTF is a dependency of WebCore' if args.build_webcore else
+                   'WebCore configuration only' if configure_webcore else
+                   'WebKit configuration or offset replay did not complete'),
+    }
+    if not configure_webcore and checks['webkit_configure']['passed'] and checks.get('fold_replay', {'passed': True})['passed']:
         checks['wtf_build']=run(['cmake','--build',build,'--target','WTF','--parallel',str(args.jobs)],out/'wtf-build.log',env=env)
         checks['wtf_build']['attempted']=True
     bootstrap_ok=checks['bootstrap']['passed'] and checks['bootstrap'].get('build',{}).get('passed',False)
     threads_ok=checks['spiceos_threads']['passed'] and checks['spiceos_threads'].get('build',{}).get('passed',False)
     icu_ok=checks['icu']['passed'] and checks['icu'].get('build',{}).get('passed',False)
     passed=bootstrap_ok and threads_ok and icu_ok and checks['webkit_configure']['passed']
-    if args.configure_webcore:
+    if configure_webcore:
         webcore_commands = [entry for entry in commands if 'CMakeFiles/WebCore.dir/' in entry.get('output', entry['command'])]
         checks['webcore_compile_commands'] = {'passed': bool(webcore_commands), 'commands': len(webcore_commands)}
         passed = passed and checks['compile_flags']['passed'] and bool(webcore_commands)
     else:
         passed = passed and checks['wtf_build'].get('passed', False)
-    if args.build_jsc:
-        checks['javascriptcore_build'] = {
-            'attempted': False, 'reason': 'SPICEOS configuration or dependency build failed',
-        }
+    if generate_llint:
         passed = (passed and checks.get('compile_flags', {}).get('passed', False)
                   and checks.get('offset_prerequisites', {}).get('passed', False)
                   and checks.get('fold_replay', {}).get('passed', False)
                   and checks.get('llint_generation', {}).get('passed', False))
+        check_name, targets, log_name = (
+            ('webcore_build', ['WebCore'], 'webcore-build.log') if args.build_webcore else
+            ('javascriptcore_build', ['JavaScriptCore', 'JavaScriptCoreJIT'], 'javascriptcore-build.log')
+        )
+        checks[check_name] = {
+            'attempted': False, 'reason': 'SPICEOS configuration or dependency build failed',
+        }
         if passed:
-            checks['javascriptcore_build'] = run(
-                ['cmake', '--build', build, '--target', 'JavaScriptCore', 'JavaScriptCoreJIT',
-                 '--parallel', str(args.jobs)],
-                out/'javascriptcore-build.log', env=env)
-            checks['javascriptcore_build']['attempted'] = True
-        passed = passed and checks['javascriptcore_build'].get('passed', False)
+            checks[check_name] = run(
+                ['cmake', '--build', build, '--target', *targets, '--parallel', str(args.jobs)],
+                out/log_name, env=env)
+            checks[check_name]['attempted'] = True
+        passed = passed and checks[check_name].get('passed', False)
     if args.build_pal:
         checks['pal_build'] = {'attempted': False, 'reason': 'SPICEOS dependency build failed'}
         if passed:
@@ -414,7 +449,7 @@ def main():
         source/'Source/WTF/wtf/PlatformJSCOnly.cmake')}
     inputs[str(source/'Source/cmake/WebKitCommon.cmake')]=digest(source/'Source/cmake/WebKitCommon.cmake')
     if args.ruby:inputs[str(args.ruby.resolve())]=digest(args.ruby.resolve())
-    if args.configure_webcore and local_gperf.is_file():
+    if configure_webcore and local_gperf.is_file():
         inputs[str(local_gperf.resolve())] = digest(local_gperf)
     ruby_manifest=ROOT/'build/host-tools/ruby-packages/manifest.json'
     if args.ruby==local_ruby and ruby_manifest.exists():inputs[str(ruby_manifest)]=digest(ruby_manifest)
@@ -424,7 +459,8 @@ def main():
             'selected_jsc_only_platform':'Upstream non-Windows JSCOnly selects POSIX memory/threading sources; SPICEOS adaptation remains.',
             'ruby_override':str(args.ruby) if args.ruby else None,
             'ready_for_javascriptcore':checks.get('javascriptcore_build', {}).get('passed', False),
-            'scope':('SPICEOS WebCore CMake configuration and target compile commands.' if args.configure_webcore
+            'scope':('SPICEOS WebCore cross-build. No application link or runtime checks.' if args.build_webcore
+                     else 'SPICEOS WebCore CMake configuration and target compile commands.' if configure_webcore
                      else 'SPICEOS JSCOnly cross-build. No application link or runtime checks.')}
     (out/'report.json').write_text(json.dumps(report,indent=2)+'\n')
     # build_webkit_runtime.py must not restage the overlay from a snapshot this

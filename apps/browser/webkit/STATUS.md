@@ -8,7 +8,7 @@
 │ 4. JSC Purecap Type System & Memory Model              │  90% Done│
 │ 5. JavaScriptCore (JSC) Engine Compilation             │ Builds   │
 │ 6. JSC Native Target Execution & GC Validation         │ Smoke OK │
-│ 7. WebCore Software Rendering & Layout                 │ PAL builds│
+│ 7. WebCore Software Rendering & Layout                 │ Porting  │
 │ 8. Browser Window & Input Integration into Workbench   │ Pending  │
 └────────────────────────────────────────────────────────┴──────────┘
 ```
@@ -112,10 +112,70 @@ A loaded CHERI QEMU probe committed a row, rejected a second connection while
 the first held an exclusive transaction, and checked the row after reopening
 the database. The serial log for the staged archive is in
 `build/webcore-sqlite-staged-qemu`.
-The WebCore configuration uses software graphics and disables XSLT, Little CMS,
-and WOFF2 for the initial local HTML/CSS profile.
+The initial local HTML/CSS profile targets software graphics and disables
+XSLT, Little CMS, and WOFF2.
 
 WebCore CMake configuration and generation passed. The report records 207
 compile commands for the main WebCore target. The CSS property and value
 keyword generators also ran successfully. WebCore compilation, linking, and
 rendering remain pending.
+
+### WebCore cross-build entry point (2026-12-11)
+
+`make build-webcore-spiceos WEBKIT_SOURCE=build/webkit-jsc-pinned` now
+configures WebCore and runs JavaScriptCore's C-loop generation in the same
+build tree before compiling the WebCore target. The first run regenerated
+`LLIntAssembly.h` from 1,147 purecap offset entries and entered the WebCore
+target's dependency build.
+
+The staged WebCore patch keeps the out-of-line `Color` pointer in its own
+capability slot and uses WTF's pointer hash for `QualifiedName`. Both headers
+passed a CHERI C++ syntax check, including a check for capability alignment
+in `Color`. The WebCore prefix compile advanced to `WebCore/ResourceError.h`.
+The JSCOnly configuration has no WebCore networking platform to supply that
+header. The first local rendering build needs a WebCore platform configuration
+that supplies the resource types.
+
+### Local resource types (2026-12-11)
+
+The staged SpiceOS WebCore platform now exports request, response, error,
+authentication challenge, and certificate metadata types for local and
+synthetic responses. The request and response adapters cross-compiled to
+RISC-V objects. WebCore loaded the platform CMake file and exported the
+headers through its normal build targets. The four upstream resource and
+authentication base implementations and the persistent coders passed
+standalone CHERI syntax checks.
+
+The purecap WebCore prefix check advanced to graphics. It requires a backend
+that defines `FontPlatformSerializedData`, `PlatformPathPtr`, and
+`PlatformImagePtr`. No graphics backend is selected in this profile yet.
+Network transport and the Workbench rendering test remain pending.
+
+### FreeType for software text rendering (2026-12-11)
+
+`make build-webcore-freetype` cross-builds bundled FreeType 2.14.3 after
+newlib and zlib are staged. It installs the static archive, headers, and
+dependency metadata in the purecap sysroot. The build uses target zlib and
+FreeType's standard C runtime backend.
+
+A loaded CHERI QEMU application linked the staged archive, opened the bundled
+DejaVu Sans font from memory, and rasterized a 24-pixel glyph with nonzero
+grayscale coverage. A second probe wrote the same font to SpiceFS, reopened
+it with `FT_New_Face`, rasterized the glyph, and removed the fixture. The
+probes completed both application exit paths. Evidence is in
+`build/webcore-freetype-bounded-qemu/serial.log` and
+`build/webcore-freetype-file-qemu/serial.log`.
+
+Bundled HarfBuzz 15.1.0 also built with FreeType enabled and the standalone
+subset, raster, vector, and GPU libraries disabled. A loaded CHERI QEMU
+application shaped `office` with the FreeType-backed font, verified a
+ligature and positive glyph advances, and completed both application exit
+paths. The tested archive and headers are staged in the same sysroot.
+Static pkg-config resolution found HarfBuzz, FreeType, and zlib there.
+Evidence is in `build/webcore-harfbuzz-qemu/serial.log`. The CMake build
+and logs are under `build/runtime/newlib-purecap/webcore-harfbuzz-probe`
+and `build/runtime/newlib-purecap/webcore-harfbuzz-*.log`, respectively.
+
+The font rasterizer and text shaper are available for the port. WebCore still
+needs a graphics backend for paths, images, and painting before it can
+render a local page in Workbench.
