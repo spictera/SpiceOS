@@ -1,8 +1,10 @@
+#include <wtf/CompactVariant.h>
 #include <wtf/MathExtras.h>
 #include <wtf/OSAllocator.h>
 #include <wtf/PageBlock.h>
 #include <wtf/PlatformRegisters.h>
 #include <wtf/UnalignedAccess.h>
+#include <wtf/UniqueRef.h>
 #include <wtf/SpiceOSAtomicRef.h>
 #include <wtf/SpiceOSMetaAllocatorCapabilities.h>
 #include <wtf/SpiceOSWeakRefState.h>
@@ -29,6 +31,43 @@ static_assert(roundDownToMultipleOf<8>(SIZE_MAX) == SIZE_MAX - 7);
 #define CHECK(c) do{if(!(c)){std::fprintf(stderr,"newlib check failed: WTF %s\n",#c);return 0;}}while(0)
 static void Marker(){}
 static bool Same(const void *a,const void *b){return __builtin_cheri_equal_exact(a,b);}
+
+static int TestCompactVariant(void* capability)
+{
+    using Raw = WTF::CompactVariant<unsigned, void*>;
+    auto pointer = [](const Raw& variant) {
+        return variant.switchOn([](unsigned) -> void* { return nullptr; }, [](void* value) { return value; });
+    };
+    Raw original(capability);
+    Raw copy(original);
+    Raw assigned(0U);
+    assigned = copy;
+    CHECK(copy == original && Same(pointer(assigned), capability));
+    Raw moved(WTF::move(assigned));
+    CHECK(assigned.valueless_by_move() && Same(pointer(moved), capability));
+    assigned.emplace<0>(42U);
+    moved.swap(assigned);
+    CHECK(moved.holdsAlternative<0>() && Same(pointer(assigned), capability));
+
+    struct Owned {
+        unsigned& destructions;
+        ~Owned() { ++destructions; }
+    };
+    unsigned destructions = 0;
+    using Owner = WTF::CompactVariant<unsigned, WTF::UniqueRef<Owned>>;
+    auto owner = WTF::makeUniqueRefWithoutFastMallocCheck<Owned>(destructions);
+    auto* address = owner.ptr();
+    Owner source(WTF::move(owner));
+    Owner destination(0U);
+    destination = WTF::move(source);
+    CHECK(source.valueless_by_move() && destructions == 0);
+    CHECK(Same(destination.switchOn([](unsigned) -> Owned* { return nullptr; },
+        [](const WTF::UniqueRef<Owned>& value) { return value.ptr(); }), address));
+    destination.emplace<unsigned>(1U);
+    CHECK(destructions == 1);
+    std::puts("newlib WTF CompactVariant preserves capability storage and ownership");
+    return 1;
+}
 
 static int TestStackSnapshot(void* data, void* readOnly)
 {
@@ -355,6 +394,7 @@ extern "C" int NewlibWtfSelfTest()
     CHECK(TestOSAllocator());
     CHECK(TestStackBounds());
     CHECK(TestStackSnapshot(bounded, readonly));
+    CHECK(TestCompactVariant(readonly));
     CHECK(TestNativeRootCandidates(bounded, readonly));
     CHECK(TestHeapBlockLookup());
     CHECK(TestEntropy(readonly));
