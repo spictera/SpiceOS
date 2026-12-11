@@ -798,7 +798,7 @@ build/tests/newlib-memmove.o: $(NEWLIB_MACHINE)/memmove.c libc/string.c
 build/browser/freetype/jump.o: libc/riscv/setjmp.S
 
 .PHONY: newlib-exec-allocator test-newlib-allocator-host
-NEWLIB_ADAPTER_SOURCES = $(wildcard libc/newlib/exec_*.c libc/newlib/exec_*.h) devices/platform.rtc/rtc.h devices/virtio.entropy/entropy.h
+NEWLIB_ADAPTER_SOURCES = $(wildcard libc/newlib/exec_*.c libc/newlib/exec_*.h) devices/platform.rtc/rtc.h devices/virtio.entropy/entropy.h libraries/dos_library.h filesystem/spice_fs.h
 $(NEWLIB_EXEC_ARCHIVE): $(NEWLIB_ADAPTER_SOURCES) libc/newlib/exec_locks.c libc/newlib/exec_locks.h libc/newlib/exec_locks_backend.c tools/build_newlib_exec_allocator.py tools/probe_newlib_runtime.py libc/newlib/exec_alloc.c libc/newlib/exec_alloc_backend.c libc/newlib/exec_alloc.h libc/newlib/exec_context.c libc/newlib/exec_context.h exec/register_snapshot.h $(EXEC_H) proto/exec.h $(NEWLIB_PURECAP)/build/libc.a
 	python3 tools/build_newlib_exec_allocator.py --sdk "$(CHERI)/.." --candidate $(NEWLIB_PURECAP)
 newlib-exec-allocator: $(NEWLIB_EXEC_ARCHIVE)
