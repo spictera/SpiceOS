@@ -1,0 +1,36 @@
+--- a/Source/WebCore/css/query/GenericMediaQueryTypes.h
++++ b/Source/WebCore/css/query/GenericMediaQueryTypes.h
+@@ -113,9 +113,16 @@
+
+     const FeatureSchema* schema { nullptr };
+ };
+-
++#if CPU(CHERI_PURECAP)
++/* Every pointer doubles to 16 bytes on purecap, so Box<Value>, AtomString and
++ * the schema pointer inflate the struct beyond the conventional budget. The
++ * fields themselves are unchanged; only the platform word size differs. */
++static_assert(sizeof(Feature) <= 192, "MQ::Feature should stay small");
++#else
+ static_assert(sizeof(Feature) <= 96, "MQ::Feature should stay small");
++#endif
++
+ struct GeneralEnclosed {
+     String name;
+     String text;
+ };
+--- a/Source/WebCore/style/RuleFeature.h
++++ b/Source/WebCore/style/RuleFeature.h
+@@ -147,9 +147,16 @@
+     Selectors m_selectors;
+ };
+-
++#if CPU(CHERI_PURECAP)
++/* Capability pointers widen the CompactVariant selector slot and the member
++ * references; the allocation-count argument still holds at the purecap size. */
++static_assert(sizeof(RuleFeature) <= 56, "RuleFeature is a frequently allocated object. Keep it small.");
++#else
+ static_assert(sizeof(RuleFeature) <= 24, "RuleFeature is a frequently allocated object. Keep it small.");
++#endif
+ #pragma pack(pop)
+ using PseudoClassInvalidationKey = std::tuple<unsigned, uint8_t, AtomString>;
+
