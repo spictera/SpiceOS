@@ -6,6 +6,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <limits.h>
+#include <stdlib.h>
 #include <string.h>
 #include <exec/execbase.h>
 #include <proto/exec.h>
@@ -126,7 +127,8 @@ int _open_r(struct _reent *r,const char *path,int flags,int mode)
 
 	if(PathValid(r,path)) return -1;
 
-	int supported = O_ACCMODE|O_CREAT|O_TRUNC|O_APPEND|O_EXCL;
+	/* SpiceFS has no symlinks, and loaded images start with their own descriptors. */
+	int supported = O_ACCMODE|O_CREAT|O_TRUNC|O_APPEND|O_EXCL|O_NOFOLLOW|O_CLOEXEC;
 
 	if(flags&~supported) return Fail(r,ENOTSUP);
 
@@ -370,14 +372,140 @@ int dup(int fd)
 	return Fail(r,EMFILE);
 }
 
+int ftruncate(int fd,off_t length)
+{
+	struct _reent *r = __getreent();
+	struct Descriptors *t = Table(r);
+	if(!Valid(r,t,fd)) return -1;
+	if(length < 0 || !t->files[fd] || !(t->flags[fd] & DOS_OPEN_WRITE)) return Fail(r,EINVAL);
+	DOSLibrary_t *dos = OpenLibrary(DOS_LIBRARY_NAME,DOS_FILE_SYNC_LIBRARY_VERSION);
+	if(!dos) return Fail(r,ENOSYS);
+	int result = dos->ResizeFile(t->files[fd],length);
+	CloseLibrary(&dos->library);
+	return result ? Fail(r,Error(result)) : 0;
+}
+
+int fsync(int fd)
+{
+	struct _reent *r = __getreent();
+	struct Descriptors *t = Table(r);
+	if(!Valid(r,t,fd)) return -1;
+	if(!t->files[fd]) return Fail(r,EINVAL);
+	DOSLibrary_t *dos = OpenLibrary(DOS_LIBRARY_NAME,DOS_FILE_SYNC_LIBRARY_VERSION);
+	if(!dos) return Fail(r,ENOSYS);
+	int result = dos->SyncFile(t->files[fd]);
+	CloseLibrary(&dos->library);
+	return result ? Fail(r,Error(result)) : 0;
+}
+
 int isatty(int fd)
 {
 	return _isatty_r(__getreent(),fd);
 }
 
+int access(const char *path,int mode)
+{
+	struct _reent *r = __getreent();
+	if(mode & ~(R_OK | W_OK | X_OK)) return Fail(r,EINVAL);
+	if(PathValid(r,path)) return -1;
+	uint8_t permissions = 0;
+	if(mode & R_OK) permissions |= SPICE_FS_PERM_READ;
+	if(mode & W_OK) permissions |= SPICE_FS_PERM_UPDATE;
+	if(mode & X_OK) permissions |= SPICE_FS_PERM_EXECUTE;
+	DOSLibrary_t *dos = OpenLibrary(DOS_LIBRARY_NAME,DOS_ACCESS_LIBRARY_VERSION);
+	if(!dos) return Fail(r,ENOSYS);
+	int result = dos->CheckAccess(path,permissions);
+	CloseLibrary(&dos->library);
+	return result ? Fail(r,Error(result)) : 0;
+}
+
 int unlink(const char *path)
 {
 	return _unlink_r(__getreent(),path);
+}
+
+enum DirectoryOperation { DIRECTORY_CREATE, DIRECTORY_REMOVE, DIRECTORY_CHANGE };
+
+static int DirectoryOperation(struct _reent *r,const char *path,enum DirectoryOperation operation)
+{
+	if(PathValid(r,path)) return -1;
+	DOSLibrary_t *dos = OpenLibrary(DOS_LIBRARY_NAME,DOS_LIBRARY_VERSION);
+	if(!dos) return Fail(r,ENOSYS);
+	int result;
+	switch(operation)
+	{
+		case DIRECTORY_CREATE: result = dos->CreateDir(path); break;
+		case DIRECTORY_REMOVE: result = dos->DeleteDir(path); break;
+		case DIRECTORY_CHANGE: result = dos->ChangeDir(path); break;
+	}
+	CloseLibrary(&dos->library);
+	if(operation == DIRECTORY_REMOVE && result == DOS_EEXIST) return Fail(r,ENOTEMPTY);
+	return result ? Fail(r,Error(result)) : 0;
+}
+
+int _mkdir_r(struct _reent *r,const char *path,int mode)
+{
+	/* New directories receive the native SpiceFS ownership and ACL policy. */
+	(void)mode;
+	return DirectoryOperation(r,path,DIRECTORY_CREATE);
+}
+
+int mkdir(const char *path,mode_t mode)
+{
+	return _mkdir_r(__getreent(),path,mode);
+}
+
+int rmdir(const char *path)
+{
+	return DirectoryOperation(__getreent(),path,DIRECTORY_REMOVE);
+}
+
+int chdir(const char *path)
+{
+	return DirectoryOperation(__getreent(),path,DIRECTORY_CHANGE);
+}
+
+char *getcwd(char *buffer,size_t size)
+{
+	struct _reent *r = __getreent();
+	if(buffer && !size)
+	{
+		Fail(r,EINVAL);
+		return NULL;
+	}
+	DOSLibrary_t *dos = OpenLibrary(DOS_LIBRARY_NAME,DOS_LIBRARY_VERSION);
+	if(!dos)
+	{
+		Fail(r,ENOSYS);
+		return NULL;
+	}
+	char relative[SPICE_FS_MAX_PATH + 1];
+	int length = dos->GetCurrentDir(relative,sizeof(relative));
+	CloseLibrary(&dos->library);
+	if(length < 0)
+	{
+		Fail(r,Error(length));
+		return NULL;
+	}
+	size_t required = (size_t)length + 2;
+	if(size && size < required)
+	{
+		Fail(r,ERANGE);
+		return NULL;
+	}
+	if(!buffer)
+	{
+		buffer = malloc(size ? size : required);
+		if(!buffer) return NULL;
+	}
+	else if(!BufferValid(buffer,required,__CHERI_CAP_PERMISSION_PERMIT_STORE__))
+	{
+		Fail(r,EFAULT);
+		return NULL;
+	}
+	buffer[0] = '/';
+	memcpy(buffer + 1,relative,(size_t)length + 1);
+	return buffer;
 }
 
 int _fcntl_r(struct _reent *r,int fd,int command,int argument)
