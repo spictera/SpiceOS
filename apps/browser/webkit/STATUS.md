@@ -179,3 +179,27 @@ and `build/runtime/newlib-purecap/webcore-harfbuzz-*.log`, respectively.
 The font rasterizer and text shaper are available for the port. WebCore still
 needs a graphics backend for paths, images, and painting before it can
 render a local page in Workbench.
+
+### Cairo and Pixman for software graphics (2026-12-11)
+
+Cairo 1.18.4 and Pixman 0.46.4 build as static purecap archives and are
+staged alongside FreeType in the SpiceOS sysroot. Pixman uses the Exec
+pthread adapter for its per-thread cache. Cairo uses its C11 typed pointer
+atomics and the Exec pthread adapter. The Cairo patch limits the legacy
+integer-width assertion to atomic backends that still require it.
+
+`tools/build_webcore_cairo.py` reproduces the build from the pinned
+`cairo_1.18.4.orig.tar.xz` and `pixman_0.46.4.orig.tar.gz` source archives
+and verifies their hashes before extraction.
+
+A loaded CHERI QEMU program linked Cairo, Pixman, and FreeType. It filled
+a path on an ARGB image surface, painted text from the bundled font, and
+checked the resulting pixels. Both application exit paths completed.
+The probe passed again with the archives installed by the staging script.
+Static pkg-config resolution also found the staged dependencies. Evidence
+is in `build/webcore-cairo-staged-qemu/serial.log`.
+
+The CPU drawing libraries are staged. WebCore's Cairo/FreeType source
+selection still needs the Fontconfig and HarfBuzz ICU dependencies declared
+by its upstream FreeType platform file. A Workbench page has yet to render
+through WebCore.
