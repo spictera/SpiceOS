@@ -1,0 +1,145 @@
+--- a/Source/WTF/wtf/CompactVariant.h
++++ b/Source/WTF/wtf/CompactVariant.h
+@@ -28,6 +28,133 @@
+ 
+ namespace WTF {
+ 
++#if CPU(CHERI_PURECAP)
++
++// Keep the discriminator separate so a stored pointer retains its capability.
++template<CompactVariantAlternative... Ts> class CompactVariant {
++    static_assert(sizeof...(Ts) < 255);
++    using StdVariant = Variant<Ts...>;
++    using Index = uint8_t;
++    struct MovedFrom {
++        bool operator==(const MovedFrom&) const = default;
++    };
++    using Storage = Variant<Ts..., MovedFrom>;
++
++public:
++    template<typename U> constexpr CompactVariant(U&& value)
++        requires
++            std::constructible_from<StdVariant, U>
++         && (!std::same_as<std::remove_cvref_t<U>, CompactVariant>)
++         && (!IsStdInPlaceTypeV<std::remove_cvref_t<U>>)
++         && (!IsStdInPlaceIndexV<std::remove_cvref_t<U>>)
++        : m_data(InPlaceType<typename VariantBestMatch<StdVariant, U>::type>, std::forward<U>(value))
++    {
++    }
++
++    template<typename T, typename... Args> explicit constexpr CompactVariant(InPlaceTypeT<T>, Args&&... args)
++        : m_data(InPlaceType<T>, std::forward<Args>(args)...)
++    {
++    }
++
++    template<size_t I, typename... Args> explicit constexpr CompactVariant(InPlaceIndexT<I>, Args&&... args)
++        : m_data(InPlaceType<VariantAlternativeT<I, StdVariant>>, std::forward<Args>(args)...)
++    {
++    }
++
++    CompactVariant(const CompactVariant&) = default;
++
++    CompactVariant& operator=(const CompactVariant& other)
++    {
++        if (this != &other)
++            assignStorage(other.m_data);
++        return *this;
++    }
++
++    CompactVariant(CompactVariant&& other)
++        : m_data(WTF::move(other.m_data))
++    {
++        other.m_data.template emplace<MovedFrom>();
++    }
++
++    CompactVariant& operator=(CompactVariant&& other)
++    {
++        if (this != &other) {
++            assignStorage(WTF::move(other.m_data));
++            other.m_data.template emplace<MovedFrom>();
++        }
++        return *this;
++    }
++
++    template<typename U> CompactVariant& operator=(U&& value)
++        requires
++            std::constructible_from<StdVariant, U>
++         && (!std::same_as<std::remove_cvref_t<U>, CompactVariant>)
++         && (!IsStdInPlaceTypeV<std::remove_cvref_t<U>>)
++         && (!IsStdInPlaceIndexV<std::remove_cvref_t<U>>)
++    {
++        emplace<typename VariantBestMatch<StdVariant, U>::type>(std::forward<U>(value));
++        return *this;
++    }
++
++    void swap(CompactVariant& other)
++    {
++        if (this == &other)
++            return;
++        auto temporary = WTF::move(*this);
++        *this = WTF::move(other);
++        other = WTF::move(temporary);
++    }
++
++    template<typename T, typename... Args> void emplace(Args&&... args)
++    {
++        m_data.template emplace<T>(std::forward<Args>(args)...);
++    }
++
++    template<size_t I, typename... Args> void emplace(Args&&... args)
++    {
++        emplace<VariantAlternativeT<I, StdVariant>>(std::forward<Args>(args)...);
++    }
++
++    constexpr Index index() const
++    {
++        return valueless_by_move() ? std::numeric_limits<Index>::max() : static_cast<Index>(m_data.index());
++    }
++
++    constexpr bool valueless_by_move() const { return m_data.index() == sizeof...(Ts); }
++
++    template<typename T> constexpr bool holdsAlternative() const
++    {
++        return mpark::holds_alternative<T>(m_data);
++    }
++
++    template<size_t I> constexpr bool holdsAlternative() const
++    {
++        return index() == I;
++    }
++
++    template<typename... F> decltype(auto) switchOn(NOESCAPE F&&... f) const
++    {
++        auto visitor = makeVisitor(std::forward<F>(f)...);
++        return typeForIndex<StdVariant>(index(), [&]<typename T>() -> decltype(auto) {
++            return visitor(mpark::get<T>(m_data));
++        });
++    }
++
++    bool operator==(const CompactVariant& other) const { return m_data == other.m_data; }
++
++private:
++    template<typename V> void assignStorage(V&& storage)
++    {
++        WTF::visit([&](auto&& value) {
++            m_data.template emplace<std::remove_cvref_t<decltype(value)>>(std::forward<decltype(value)>(value));
++        }, std::forward<V>(storage));
++    }
++
++    Storage m_data;
++};
++
++#else
++
+ // A `CompactVariant` acts like a `Variant` with the following differences:
+ // - All alternatives must be pointers, smart pointers, have size of 48 bits or fewer, or be specialized for `CompactVariantTraits`.
+ // - Can only contain 254 or fewer alternatives.
+@@ -177,6 +304,8 @@
+     Storage m_data;
+ };
+ 
++#endif // CPU(CHERI_PURECAP)
++
+ // Utility for making a CompactVariant directly from a parameter pack of types.
+ template<typename... Ts> using CompactVariantWrapper = CompactVariant<Ts...>;
+ 
