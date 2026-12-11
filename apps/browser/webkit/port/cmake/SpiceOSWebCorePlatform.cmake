@@ -14,3 +14,8 @@ list(APPEND WebCore_SOURCES
     platform/network/spiceos/ResourceRequest.cpp
     platform/network/spiceos/ResourceResponse.cpp
 )
+
+if (USE_CAIRO)
+    include(platform/Cairo.cmake)
+    include(platform/FreeType.cmake)
+endif ()

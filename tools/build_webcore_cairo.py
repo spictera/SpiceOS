@@ -91,9 +91,12 @@ libdir = 'lib'
         cairo = unpack(args.cairo_archive, staging, CAIRO)
         patch = ROOT / 'apps/browser/webkit/patches/cairo-1.18.4-typed-pointer-atomics.patch'
         checked(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-d', cairo, '-i', patch], 'cairo-patch')
+        cairo_options = ['-Dfreetype=enabled']
+        if (target / 'lib/pkgconfig/fontconfig.pc').is_file():
+            cairo_options.append('-Dfontconfig=enabled')
         for source, options in (
             (pixman, ['-Dtests=disabled', '-Ddemos=disabled']),
-            (cairo, ['-Dfreetype=enabled']),
+            (cairo, cairo_options),
         ):
             build = staging / f'{source.name}-build'
             checked(['meson', 'setup', build, source, '--cross-file', cross,

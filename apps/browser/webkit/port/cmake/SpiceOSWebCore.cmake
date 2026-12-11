@@ -60,3 +60,43 @@ if (spiceos_webcore_blockers)
     list(JOIN spiceos_webcore_blockers ", " spiceos_webcore_blockers)
     message(FATAL_ERROR "SpiceOS WebCore dependencies: ${spiceos_webcore_blockers}")
 endif ()
+
+find_package(Cairo QUIET)
+find_package(Fontconfig QUIET)
+find_package(Freetype QUIET)
+find_package(HarfBuzz QUIET COMPONENTS ICU)
+find_package(ICU QUIET COMPONENTS uc data)
+find_library(SPICEOS_PIXMAN_LIBRARY NAMES pixman-1)
+if (TARGET Cairo::Cairo AND TARGET Fontconfig::Fontconfig AND TARGET Freetype::Freetype
+    AND TARGET HarfBuzz::HarfBuzz AND TARGET HarfBuzz::ICU AND TARGET ICU::uc AND TARGET ICU::data
+    AND SPICEOS_PIXMAN_LIBRARY)
+    set_property(TARGET Cairo::Cairo APPEND PROPERTY INTERFACE_LINK_LIBRARIES
+        "${SPICEOS_PIXMAN_LIBRARY}" Fontconfig::Fontconfig Freetype::Freetype ZLIB::ZLIB)
+    set_property(TARGET Fontconfig::Fontconfig APPEND PROPERTY INTERFACE_LINK_LIBRARIES
+        Freetype::Freetype LibXml2::LibXml2 ZLIB::ZLIB)
+    set_property(TARGET HarfBuzz::HarfBuzz APPEND PROPERTY INTERFACE_LINK_LIBRARIES
+        Freetype::Freetype ZLIB::ZLIB)
+    set_property(TARGET HarfBuzz::ICU APPEND PROPERTY INTERFACE_LINK_LIBRARIES
+        HarfBuzz::HarfBuzz ICU::uc ICU::data)
+    spiceos_check_webcore_library(Cairo::Cairo SPICEOS_WEBCORE_CAIRO_FONTCONFIG_LINK [=[
+        #include <cairo-ft.h>
+        int main(void) {
+            FcPattern *pattern = FcPatternCreate();
+            if (!pattern)
+                return 1;
+            cairo_font_face_t *face = cairo_ft_font_face_create_for_pattern(pattern);
+            cairo_font_face_destroy(face);
+            FcPatternDestroy(pattern);
+            return 0;
+        }
+    ]=])
+    if (SPICEOS_WEBCORE_CAIRO_FONTCONFIG_LINK)
+        SET_AND_EXPOSE_TO_BUILD(USE_CAIRO ON)
+        SET_AND_EXPOSE_TO_BUILD(USE_FREETYPE ON)
+        SET_AND_EXPOSE_TO_BUILD(USE_HARFBUZZ ON)
+    else ()
+        message(STATUS "SpiceOS WebCore Cairo Fontconfig interface failed to link")
+    endif ()
+else ()
+    message(STATUS "SpiceOS WebCore Cairo frontend requires target Cairo, Pixman, Fontconfig, FreeType, HarfBuzz and HarfBuzz ICU")
+endif ()

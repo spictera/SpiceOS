@@ -1,0 +1,15 @@
+--- a/src/cutout.py
++++ b/src/cutout.py
+@@ -12,8 +12,11 @@
+ 
+     input_lines = Path(args.input).read_text(encoding='utf-8').splitlines()
+     with Path(args.output).open('w', encoding='utf-8') as out:
+-        write = True
++        # A forced compiler include can emit C before the gperf prologue.
++        write = False
+         for l in input_lines:
++            if l == '%{':
++                write = True
+             if l.startswith('CUT_OUT_BEGIN'):
+                 write = False
+ 

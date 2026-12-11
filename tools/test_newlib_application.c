@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -107,6 +108,16 @@ static int Main(int argc,char **argv)
     CHECK(getcwd(out,1)==NULL&&errno==ERANGE);
     char *cwd=getcwd(NULL,0);CHECK(cwd&&!strcmp(cwd,"/runtime-dir"));free(cwd);
     fd=open("child",O_WRONLY|O_CREAT|O_EXCL,0600);CHECK(fd>=3&&close(fd)==0);
+    CHECK(opendir("child")==NULL&&errno==ENOTDIR);
+    CHECK(opendir("missing")==NULL&&errno==ENOENT);
+    DIR *directory=opendir(".");
+    CHECK(directory);
+    struct dirent *entry=readdir(directory);
+    CHECK(entry&&entry->d_type==DT_REG&&!strcmp(entry->d_name,"child"));
+    errno=0;
+    CHECK(readdir(directory)==NULL&&errno==0);
+    CHECK(closedir(directory)==0);
+    puts("newlib directory stream enumerated a SpiceFS file");
     CHECK(chdir("child")==-1&&errno==ENOTDIR);
     CHECK(rmdir("child")==-1&&errno==ENOTDIR);
     CHECK(rmdir("/runtime-dir")==-1&&errno==ENOTEMPTY);

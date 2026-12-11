@@ -1,0 +1,136 @@
+--- a/src/fcserialize.c
++++ b/src/fcserialize.c
+@@ -92,17 +92,21 @@
+     return x ? x : 1; /* 0 reserved to mark empty, x starts out 0 */
+ }
+ 
+-#elif ((SIZEOF_VOID_P) * (CHAR_BIT)) == 64
++#elif ((SIZEOF_VOID_P) * (CHAR_BIT)) == 64 || defined(__CHERI_PURE_CAPABILITY__)
+ 
+ /*
+  * Based on splittable64/splitmix64 from Mix13
+  * https://zimbry.blogspot.com/2011/09/better-bit-mixing-improving-on.html
+  * https://prng.di.unimi.it/splitmix64.c
+  */
+-static uintptr_t
++static uint64_t
+ FcSerializeHashPtr (const void *object)
+ {
+-    uintptr_t x = (uintptr_t)object;
++#ifdef __CHERI_PURE_CAPABILITY__
++    uint64_t x = __builtin_cheri_address_get (object);
++#else
++    uint64_t x = (uintptr_t)object;
++#endif
+     x ^= x >> 30;
+     x *= 0xbf58476d1ce4e5b9U;
+     x ^= x >> 27;
+--- a/src/fcstat.c
++++ b/src/fcstat.c
+@@ -291,7 +291,11 @@
+ 	    f[len] = FC_DIR_SEPARATOR;
+ 	    memcpy (&f[len + 1], files[n]->d_name, dlen);
+ 	    f[len + 1 + dlen] = 0;
++#  if HAVE_LSTAT
+ 	    if (lstat (f, &statb) < 0) {
++#  else
++	    if (stat (f, &statb) < 0) {
++#  endif
+ 		ret = -1;
+ 		free (f);
+ 		goto bail;
+--- a/src/fccache.c
++++ b/src/fccache.c
+@@ -67,6 +67,9 @@
+ FcDirCacheDeleteUUID (const FcChar8 *dir,
+                       FcConfig      *config)
+ {
++#ifdef __SPICEOS__
++    return FcFalse;
++#else
+     FcBool ret = FcTrue;
+ #ifndef _WIN32
+     const FcChar8 *sysroot;
+@@ -109,6 +112,7 @@
+ #endif
+ 
+     return ret;
++#endif
+ }
+ 
+ #define CACHEBASE_LEN (1 + 36 + 1 + sizeof (FC_ARCHITECTURE) + sizeof (FC_CACHE_SUFFIX))
+@@ -1346,6 +1350,10 @@
+ FcBool
+ FcDirCacheWrite (FcCache *cache, FcConfig *config)
+ {
++#ifdef __SPICEOS__
++    /* Keep scanned fonts in memory until the port has persistent caches. */
++    return FcFalse;
++#else
+     FcChar8       *dir = FcCacheDir (cache);
+     FcChar8        cache_base[CACHEBASE_LEN];
+     FcChar8       *cache_hashed;
+@@ -1504,6 +1512,7 @@
+ bail1:
+     FcStrFree (cache_hashed);
+     return FcFalse;
++#endif
+ }
+ 
+ FcBool
+--- a/src/fcstr.c
++++ b/src/fcstr.c
+@@ -1052,6 +1052,10 @@
+ FcChar8 *
+ FcStrRealPath (const FcChar8 *path)
+ {
++#ifdef __SPICEOS__
++    /* SpiceFS has no symbolic links. Canonicalize within the native tree. */
++    return path ? FcStrCanonFilename (path) : NULL;
++#else
+     char  resolved_name[FC_PATH_MAX + 1];
+     char *resolved_ret;
+ 
+@@ -1070,6 +1074,7 @@
+     if (resolved_ret)
+ 	path = (FcChar8 *)resolved_ret;
+     return FcStrCopyFilename (path);
++#endif
+ }
+ 
+ static FcChar8 *
+--- a/src/fccompat.c
++++ b/src/fccompat.c
+@@ -175,7 +175,12 @@
+ {
+     int32_t result;
+ 
+-#if HAVE_RANDOM_R
++#if defined(__SPICEOS__)
++    uint32_t bits;
++    if (getentropy (&bits, sizeof (bits)) == 0)
++	return (int32_t)(bits & INT32_MAX);
++    result = rand ();
++#elif HAVE_RANDOM_R
+     static struct random_data fcrandbuf;
+     static char               statebuf[256];
+     static FcBool             initialized = FcFalse;
+@@ -252,12 +257,18 @@
+     parent = FcStrDirname (dir);
+     if (!parent)
+ 	return FcFalse;
++#ifdef __SPICEOS__
++    /* DOS directory creation applies the native ownership and ACL policy. */
++    ret = (access ((char *)parent, F_OK) == 0 || FcMakeDirectory (parent))
++        && mkdir ((char *)dir, 0755) == 0;
++#else
+     if (access ((char *)parent, F_OK) == 0)
+ 	ret = mkdir ((char *)dir, 0755) == 0 && chmod ((char *)dir, 0755) == 0;
+     else if (access ((char *)parent, F_OK) == -1)
+ 	ret = FcMakeDirectory (parent) && (mkdir ((char *)dir, 0755) == 0) && chmod ((char *)dir, 0755) == 0;
+     else
+ 	ret = FcFalse;
++#endif
+     FcStrFree (parent);
+     return ret;
+ }

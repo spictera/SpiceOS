@@ -203,3 +203,34 @@ The CPU drawing libraries are staged. WebCore's Cairo/FreeType source
 selection still needs the Fontconfig and HarfBuzz ICU dependencies declared
 by its upstream FreeType platform file. A Workbench page has yet to render
 through WebCore.
+
+### Font discovery and HarfBuzz ICU (2026-12-11)
+
+Newlib now exposes task-owned directory streams backed by `dos.library`.
+The CHERI QEMU application test opened a SpiceFS directory, checked the
+entry type and name, reached end of stream, and closed the handle. It also
+checked errors for a missing path and a regular file. Evidence is in
+`build/webcore-dirent-qemu/serial.log`.
+
+Fontconfig 2.17.1 built with FreeType and the staged libxml2 parser. Its
+SpiceOS profile scans fonts into memory and skips persistent cache writes.
+The loaded probe installed DejaVu Sans into a SpiceFS directory, discovered
+it through that directory, and matched it by family name. Evidence is in
+`build/webcore-fontconfig-qemu/serial.log`.
+
+The staged HarfBuzz ICU bridge links against ICU 78.3. A loaded probe verified
+Arabic script classification and shaped a FreeType-backed ligature. Evidence
+is in `build/webcore-hb-icu-qemu/serial.log`.
+
+Cairo staging now enables its Fontconfig API when the target Fontconfig
+package is installed. A loaded CHERI QEMU probe matched a SpiceFS font,
+created the Cairo face from that pattern, and checked the painted pixels.
+Evidence is in `build/webcore-cairo-fontconfig-qemu/serial.log`.
+
+WebCore CMake selects Cairo, FreeType, and HarfBuzz when their target
+libraries are staged and Cairo's Fontconfig API links. The WebCore prefix
+and `FontPlatformDataFreeType.cpp` passed CHERI C++ syntax checks with
+those backends enabled.
+`HTMLDocumentParser.cpp` reached a WTF `CompactVariant` assertion when a
+CSS style value contained a capability-bearing `UniqueRef` in 64-bit
+storage. The full archive and Workbench rendering test remain pending.
