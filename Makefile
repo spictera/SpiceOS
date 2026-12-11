@@ -924,6 +924,14 @@ build-webcore-pal-spiceos: $(NEWLIB_WTF)/report.json
 configure-webcore-spiceos: $(NEWLIB_WTF)/report.json
 	python3 tools/configure_webkit_spiceos.py --candidate $(NEWLIB_PURECAP) --webkit "$(WEBKIT_SOURCE)" --output "$(WEBKIT_WEBCORE_OUTPUT)" --jobs "$(WEBKIT_JOBS)" --configure-webcore
 
+.PHONY: build-webcore-spiceos
+build-webcore-spiceos: $(NEWLIB_WTF)/report.json
+	python3 tools/configure_webkit_spiceos.py --candidate $(NEWLIB_PURECAP) --webkit "$(WEBKIT_SOURCE)" --output "$(WEBKIT_WEBCORE_OUTPUT)" --jobs "$(WEBKIT_JOBS)" --build-webcore
+
+.PHONY: build-webcore-freetype
+build-webcore-freetype:
+	python3 tools/build_webcore_freetype.py --sdk "$(CHERI)/.." --candidate "$(NEWLIB_PURECAP)" --jobs "$(WEBKIT_JOBS)"
+
 JSC_SMOKE_OUTPUT = $(WEBKIT_CMAKE_OUTPUT)/smoke
 .PHONY: build-javascriptcore-smoke test-javascriptcore-spiceos
 build-javascriptcore-smoke: build-javascriptcore-spiceos build/tests/newlib-application-header.o
