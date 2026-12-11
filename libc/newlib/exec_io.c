@@ -1,5 +1,6 @@
 /* Task/image-owned DOS descriptors; upstream stdio calls the reentrant hooks. */
 #include "exec_io.h"
+#include <dirent.h>
 #include <reent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -16,8 +17,15 @@
 
 enum ConsoleStream { CONSOLE_NONE, CONSOLE_INPUT, CONSOLE_OUTPUT, CONSOLE_ERROR };
 
+struct SpiceOSDirectory {
+	DIR *next;
+	DOSDirectory_t *native;
+	struct dirent entry;
+};
+
 struct Descriptors { 
 	DOSLibrary_t *dos; 
+	DIR *directories;
 	DOSFile_t *files[FD_COUNT]; 
 	uint32_t flags[FD_COUNT]; 
 	enum ConsoleStream console[FD_COUNT];
@@ -117,6 +125,13 @@ void SpiceOSNewlibIOCleanup(void *value)
 			t->files[i] = NULL;
 		}
 
+	while(t->directories)
+	{
+		DIR *directory = t->directories;
+		t->directories = directory->next;
+		t->dos->CloseDir(directory->native);
+		FreeVec(directory);
+	}
 	if(t->dos) CloseLibrary(&t->dos->library);
 	FreeVec(t);
 }
@@ -463,6 +478,78 @@ int rmdir(const char *path)
 int chdir(const char *path)
 {
 	return DirectoryOperation(__getreent(),path,DIRECTORY_CHANGE);
+}
+
+DIR *opendir(const char *path)
+{
+	struct _reent *r = __getreent();
+	if(PathValid(r,path)) return NULL;
+	struct Descriptors *t = Table(r);
+	if(!t) return NULL;
+	if(!t->dos) t->dos = OpenLibrary(DOS_LIBRARY_NAME,DOS_FLAGS_LIBRARY_VERSION);
+	if(!t->dos)
+	{
+		Fail(r,ENOSYS);
+		return NULL;
+	}
+	DIR *directory = AllocVec(sizeof(*directory),MEMF_CLEAR);
+	if(!directory)
+	{
+		Fail(r,ENOMEM);
+		return NULL;
+	}
+	directory->native = t->dos->OpenDir(path);
+	if(!directory->native)
+	{
+		FreeVec(directory);
+		struct stat status;
+		if(!_stat_r(r,path,&status))
+			Fail(r,S_ISDIR(status.st_mode) ? EIO : ENOTDIR);
+		return NULL;
+	}
+	directory->next = t->directories;
+	t->directories = directory;
+	return directory;
+}
+
+static DIR **DirectorySlot(struct Descriptors *t,DIR *directory)
+{
+	DIR **slot = &t->directories;
+	while(*slot && !__builtin_cheri_equal_exact(*slot,directory))
+		slot = &(*slot)->next;
+	return *slot ? slot : NULL;
+}
+
+struct dirent *readdir(DIR *directory)
+{
+	struct _reent *r = __getreent();
+	struct Descriptors *t = *SpiceOSNewlibResourceSlot();
+	if(!t || !DirectorySlot(t,directory))
+	{
+		Fail(r,EBADF);
+		return NULL;
+	}
+	SpiceFSFileInfo_t entry;
+	int result = t->dos->ReadDir(directory->native,&entry);
+	if(result < 0) Fail(r,Error(result));
+	if(result <= 0) return NULL;
+	_Static_assert(sizeof(entry.name) == sizeof(directory->entry.d_name),"directory name capacity");
+	memcpy(directory->entry.d_name,entry.name,sizeof(entry.name));
+	directory->entry.d_type = entry.is_directory ? DT_DIR : DT_REG;
+	return &directory->entry;
+}
+
+int closedir(DIR *directory)
+{
+	struct _reent *r = __getreent();
+	struct Descriptors *t = *SpiceOSNewlibResourceSlot();
+	DIR **slot = t ? DirectorySlot(t,directory) : NULL;
+	if(!slot) return Fail(r,EBADF);
+	int result = t->dos->CloseDir(directory->native);
+	if(result) return Fail(r,Error(result));
+	*slot = directory->next;
+	FreeVec(directory);
+	return 0;
 }
 
 char *getcwd(char *buffer,size_t size)
