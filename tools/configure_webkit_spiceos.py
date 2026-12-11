@@ -46,6 +46,7 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
     staged_source = destination / 'Source'
     staged_source.mkdir(exist_ok=True)
     source_cmake = staged_source / 'CMakeLists.txt'
+    webcore_cmake_inputs = []
     if configure_webcore and source_cmake.exists() and not source_cmake.is_symlink():
         raise RuntimeError('WebCore requires an output directory separate from the PAL build')
     if build_pal or configure_webcore:
@@ -57,6 +58,16 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
             subprocess.run(['tar', '-xf', '-', '-C', destination], stdin=archive.stdout, check=True)
             if archive.wait():
                 raise RuntimeError(f'Could not stage pinned {tree}')
+        if configure_webcore:
+            webcore_cmake = webcore / 'CMakeLists.txt'
+            original = webcore_cmake.read_text()
+            anchor = 'else ()\n    list(APPEND WebCore_LIBRARIES OpenGL::GLES)'
+            if original.count(anchor) != 1:
+                raise RuntimeError('Pinned WebCore OpenGL link selection changed')
+            webcore_cmake.write_text(original.replace(anchor,
+                'elseif (NOT CMAKE_SYSTEM_NAME STREQUAL "SPICEOS" OR ENABLE_WEBGL)\n'
+                '    list(APPEND WebCore_LIBRARIES OpenGL::GLES)'))
+            webcore_cmake_inputs.append(webcore_cmake)
     for entry in (source / 'Source').iterdir():
         target = staged_source / entry.name
         if entry.name == 'cmake':
@@ -138,7 +149,7 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
             'set(PAL_LIBRARY_TYPE STATIC)\nadd_subdirectory(WebCore/PAL/pal)\n\n' + anchor))
     elif not source_cmake.is_symlink():
         raise RuntimeError('JSCOnly requires an output directory separate from the PAL build')
-    return [common, platform, options, macros, source_cmake, *adapter_files, *bmalloc_overlay]
+    return [common, platform, options, macros, source_cmake, *webcore_cmake_inputs, *adapter_files, *bmalloc_overlay]
 
 
 def main():
@@ -310,7 +321,7 @@ def main():
                '-DCMAKE_CXX_FLAGS='+shlex.join(cxxflags)]
     if args.ruby:configure.append(f'-DRuby_EXECUTABLE={args.ruby.resolve()}')
     if args.configure_webcore:
-        configure.append('-DENABLE_XSLT=OFF')
+        configure.extend(('-DENABLE_XSLT=OFF', '-DUSE_LCMS=OFF', '-DUSE_WOFF2=OFF'))
         if local_gperf.is_file():
             configure.append(f'-DGPERF_EXECUTABLE={local_gperf}')
     # Replay the generated offlineasm offset table with the magic numbers that

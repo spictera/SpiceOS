@@ -1,0 +1,114 @@
+--- a/src/os_unix.c
++++ b/src/os_unix.c
+@@ -90,7 +90,18 @@
+ #include <sys/types.h>   /* amalgamator: keep */
+ #include <sys/stat.h>    /* amalgamator: keep */
+ #include <fcntl.h>
++#if defined(__SPICEOS__)
++#undef HAVE_LSTAT
++#undef HAVE_READLINK
++#undef HAVE_FCHMOD
++#undef HAVE_FCHOWN
++#endif
++#if defined(__SPICEOS__) && !defined(SQLITE_DEFAULT_UNIX_VFS)
++#define SQLITE_DEFAULT_UNIX_VFS "unix-dotfile"
++#endif
++#if !defined(__SPICEOS__)
+ #include <sys/ioctl.h>
++#endif
+ #include <unistd.h>      /* amalgamator: keep */
+ #include <time.h>
+ #include <sys/time.h>    /* amalgamator: keep */
+@@ -211,7 +222,7 @@
+ #   define F_SETLKW 7
+ #  endif
+ # endif
+-#else /* !SQLITE_WASI */
++#elif !defined(__SPICEOS__)
+ # ifndef HAVE_FCHMOD
+ #  define HAVE_FCHMOD
+ # endif
+@@ -740,6 +751,7 @@
+     if( osOpen("/dev/null", O_RDONLY, m)<0 ) break;
+   }
+   if( fd>=0 ){
++#if defined(HAVE_FCHMOD)
+     if( m!=0 ){
+       struct stat statbuf;
+       if( osFstat(fd, &statbuf)==0
+@@ -749,6 +761,7 @@
+         osFchmod(fd, m);
+       }
+     }
++#endif
+ #if defined(FD_CLOEXEC) && (!defined(O_CLOEXEC) || O_CLOEXEC==0)
+     osFcntl(fd, F_SETFD, osFcntl(fd, F_GETFD, 0) | FD_CLOEXEC);
+ #endif
+@@ -2342,7 +2355,7 @@
+     /* Always update the timestamp on the old file */
+ #ifdef HAVE_UTIME
+     utime(zLockFile, NULL);
+-#else
++#elif !defined(__SPICEOS__)
+     utimes(zLockFile, NULL);
+ #endif
+     return SQLITE_OK;
+--- a/src/sqliteInt.h
++++ b/src/sqliteInt.h
+@@ -1025,6 +1025,11 @@
+ ** pointers in size, and so it is a no-op on systems where the pointer
+ ** size is 8.
+ */
++#if defined(__CHERI_PURE_CAPABILITY__)
++# define ROUND8(x)   (((x)+15)&~15)
++# define ROUND8P(x)  ROUND8(x)
++# define ROUNDDOWN8(x) ((x)&~15)
++#else
+ #define ROUND8(x)     (((x)+7)&~7)
+ #if SQLITE_PTRSIZE==8
+ # define ROUND8P(x)   (x)
+@@ -1036,6 +1041,7 @@
+ ** Round down to the nearest multiple of 8
+ */
+ #define ROUNDDOWN8(x) ((x)&~7)
++#endif
+ 
+ /*
+ ** Assert that the pointer X is aligned to an 8-byte boundary.  This
+@@ -1046,7 +1052,9 @@
+ ** underlying malloc() implementation might return us 4-byte aligned
+ ** pointers.  In that case, only verify 4-byte alignment.
+ */
+-#ifdef SQLITE_4_BYTE_ALIGNED_MALLOC
++#if defined(__CHERI_PURE_CAPABILITY__)
++# define EIGHT_BYTE_ALIGNMENT(X)   ((__builtin_cheri_address_get(X)&15)==0)
++#elif defined(SQLITE_4_BYTE_ALIGNED_MALLOC)
+ # define EIGHT_BYTE_ALIGNMENT(X)   ((((uptr)(X) - (uptr)0)&3)==0)
+ #else
+ # define EIGHT_BYTE_ALIGNMENT(X)   ((((uptr)(X) - (uptr)0)&7)==0)
+--- a/src/vdbe.c
++++ b/src/vdbe.c
+@@ -267,11 +267,9 @@
+   */
+   Mem *pMem = iCur>0 ? &p->aMem[p->nMem-iCur] : p->aMem;
+ 
+-  int nByte;
++  int cursorOffset = ROUND8(ROUND8P(sizeof(VdbeCursor)) + 2*sizeof(u32)*nField);
++  int nByte = cursorOffset + (eCurType==CURTYPE_BTREE?sqlite3BtreeCursorSize():0);
+   VdbeCursor *pCx = 0;
+-  nByte =
+-      ROUND8P(sizeof(VdbeCursor)) + 2*sizeof(u32)*nField +
+-      (eCurType==CURTYPE_BTREE?sqlite3BtreeCursorSize():0);
+ 
+   assert( iCur>=0 && iCur<p->nCursor );
+   if( p->apCsr[iCur] ){ /*OPTIMIZATION-IF-FALSE*/
+@@ -304,8 +302,7 @@
+   pCx->nField = nField;
+   pCx->aOffset = &pCx->aType[nField];
+   if( eCurType==CURTYPE_BTREE ){
+-    pCx->uc.pCursor = (BtCursor*)
+-        &pMem->z[ROUND8P(sizeof(VdbeCursor))+2*sizeof(u32)*nField];
++    pCx->uc.pCursor = (BtCursor*)&pMem->z[cursorOffset];
+     sqlite3BtreeCursorZero(pCx->uc.pCursor);
+   }
+   return pCx;

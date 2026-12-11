@@ -73,3 +73,49 @@ The compiler runtime now supplies the three long-double conversion helpers
 used by SQLite. Its Unix VFS still fails to link against the available
 filesystem APIs, including `fsync`, `ftruncate`, and `getcwd`. WebCore
 layout and rendering remain pending.
+
+### SpiceFS resize and synchronization (2026-12-10)
+
+Newlib `ftruncate` and `fsync` now dispatch through version 7 of `dos.library`.
+SpiceFS commits shrinks through the file catalog, zero-fills growth through
+the range writer, and synchronizes through the block device flush operation.
+The loaded CHERI QEMU test covered shrink, growth across a sector boundary,
+zero-filled reads, a preserved seek position, and synchronization on a
+read-only descriptor. Its serial log is in `build/webcore-file-sync-qemu`.
+
+The SQLite link probe now resolves both calls. The remaining unresolved
+symbols are `utimes`, `access`, `getcwd`, `fchmod`, `mkdir`, `rmdir`, `fchown`,
+and `geteuid`. The probe log is in
+`build/runtime/webcore-sources/runtime-link-probes.log`.
+
+### SpiceFS directory operations (2026-12-10)
+
+Newlib now exposes `mkdir`, `rmdir`, `chdir`, and `getcwd` through
+`dos.library`. Directory creation uses the native SpiceFS ownership and ACL
+policy. The loaded CHERI QEMU test covered relative file creation after
+`chdir`, absolute paths from `getcwd`, short buffers, and failures when
+removing a nonempty directory or treating a regular file as a directory.
+Its serial output is in `build/webcore-directory-qemu/serial.log`.
+
+The SQLite link probe now resolves the directory calls. It still reports
+`utimes`, `access`, `fchmod`, `fchown`, and `geteuid` as unresolved.
+
+### SQLite for the WebCore sysroot (2026-12-11)
+
+The SpiceOS SQLite 3.46.1 profile uses rollback journals and directory locks.
+It probes access through SpiceFS without requesting consent, retains native
+directory ownership and ACLs, and keeps SQLite's capability-bearing objects
+16-byte aligned. Build and stage the archive from a pristine SQLite source tree
+with `python3 tools/build_webcore_sqlite.py --source <sqlite-source>`.
+
+A loaded CHERI QEMU probe committed a row, rejected a second connection while
+the first held an exclusive transaction, and checked the row after reopening
+the database. The serial log for the staged archive is in
+`build/webcore-sqlite-staged-qemu`.
+The WebCore configuration uses software graphics and disables XSLT, Little CMS,
+and WOFF2 for the initial local HTML/CSS profile.
+
+WebCore CMake configuration and generation passed. The report records 207
+compile commands for the main WebCore target. The CSS property and value
+keyword generators also ran successfully. WebCore compilation, linking, and
+rendering remain pending.
