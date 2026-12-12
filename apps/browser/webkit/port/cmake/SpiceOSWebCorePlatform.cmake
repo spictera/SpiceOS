@@ -11,8 +11,15 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
 )
 
 list(APPEND WebCore_SOURCES
+    platform/network/spiceos/DNSResolveQueueSpiceOS.cpp
     platform/network/spiceos/ResourceRequest.cpp
     platform/network/spiceos/ResourceResponse.cpp
+    platform/network/spiceos/SpiceOSDNS.c
+)
+
+set_source_files_properties(platform/network/spiceos/SpiceOSDNS.c PROPERTIES
+    INCLUDE_DIRECTORIES "${SPICEOS_PROJECT_ROOT}"
+    SKIP_PRECOMPILE_HEADERS ON
 )
 
 if (USE_CAIRO)

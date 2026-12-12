@@ -307,3 +307,17 @@ The focused unified build reached `DNSResolveQueue.cpp`, which still
 needs a SpiceOS platform implementation. The existing networking service
 exposes `NET_OP_RESOLVE` for IPv4 hostname lookups. The focused build log
 is `build/webcore-ip-address-objects.log`.
+
+### DNS resolver queue (2026-12-12)
+
+WebCore's SpiceOS DNS queue now sends IPv4 hostname requests through
+`network.library` on a worker queue and delivers results on the main
+thread. IPv4 and IPv6 literals are handled locally. Cancellation completes
+the callback immediately and discards any later reply. The service protocol
+currently returns only IPv4 addresses for hostname lookups.
+
+CMake built the C bridge, the C++ backend, and the unified object containing
+`DNSResolveQueue.cpp`. A relocatable RISC-V CHERI link resolved the backend's
+C bridge symbol. The full WebCore build resumed with output in
+`build/webcore-full-dns-queue.log`. Live DNS behavior and the final WebCore
+archive remain unverified.

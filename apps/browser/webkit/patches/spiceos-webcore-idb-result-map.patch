@@ -1,0 +1,46 @@
+--- a/Source/WebCore/Modules/indexeddb/IDBTransaction.h
++++ b/Source/WebCore/Modules/indexeddb/IDBTransaction.h
+@@ -42,6 +42,7 @@
+ #include <wtf/Deque.h>
+ #include <wtf/HashMap.h>
+ #include <wtf/Lock.h>
++#include <wtf/UniqueRef.h>
+ namespace WebCore {
+ class DOMException;
+ class DOMStringList;
+@@ -258,7 +259,12 @@
+     Deque<Ref<IDBClient::TransactionOperation>> m_transactionOperationsInProgressQueue;
+     Deque<Ref<IDBClient::TransactionOperation>> m_abortQueue;
+-    HashMap<Ref<IDBClient::TransactionOperation>, IDBResultData> m_transactionOperationResultMap;
++#if CPU(CHERI_PURECAP)
++    /* IDBResultData grows past WTF's 150-byte HashTable rehash budget when its
++     * pointers become capabilities; keep the map entry within one capability. */
++    HashMap<Ref<IDBClient::TransactionOperation>, UniqueRef<IDBResultData>> m_transactionOperationResultMap;
++#else
++    HashMap<Ref<IDBClient::TransactionOperation>, IDBResultData> m_transactionOperationResultMap;
++#endif
+     HashMap<IDBResourceIdentifier, Ref<IDBClient::TransactionOperation>> m_transactionOperationMap;
+--- a/Source/WebCore/Modules/indexeddb/IDBTransaction.cpp
++++ b/Source/WebCore/Modules/indexeddb/IDBTransaction.cpp
+@@ -400,7 +400,11 @@
+     if (!m_transactionOperationMap.contains(operation.identifier()))
+         return;
++#if CPU(CHERI_PURECAP)
++    m_transactionOperationResultMap.set(operation, makeUniqueRef<IDBResultData>(data));
++#else
+     m_transactionOperationResultMap.set(operation, IDBResultData(data));
++#endif
+     if (!m_currentlyCompletingRequest)
+         handleOperationsCompletedOnServer();
+ }
+@@ -417,7 +421,11 @@
+         RefPtr currentOperation = m_transactionOperationsInProgressQueue.first().ptr();
+         if (!m_transactionOperationResultMap.contains(currentOperation.get()))
+             return;
++#if CPU(CHERI_PURECAP)
++        currentOperation->doComplete(m_transactionOperationResultMap.take(currentOperation.get())->get());
++#else
+         currentOperation->doComplete(m_transactionOperationResultMap.take(currentOperation.get()));
++#endif
+     }
+ }
