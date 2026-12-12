@@ -95,6 +95,11 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
             subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', dns_queue_patch],
                            cwd=destination, check=True)
             webcore_inputs.extend((dns_queue_patch, webcore/'platform/network/DNSResolveQueue.cpp'))
+            idb_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-idb-result-map.patch'
+            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', idb_patch],
+                           cwd=destination, check=True)
+            webcore_inputs.extend((idb_patch, webcore/'Modules/indexeddb/IDBTransaction.h',
+                                   webcore/'Modules/indexeddb/IDBTransaction.cpp'))
             port_dir = ROOT/'apps/browser/webkit/port'
             platform = webcore/'PlatformJSCOnly.cmake'
             shutil.copyfile(port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform)
