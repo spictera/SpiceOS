@@ -91,6 +91,10 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
                            cwd=destination, check=True)
             webcore_inputs.extend((address_patch, webcore/'platform/network/DNS.h',
                                    webcore/'platform/network/DNS.cpp'))
+            dns_queue_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-dns-queue.patch'
+            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', dns_queue_patch],
+                           cwd=destination, check=True)
+            webcore_inputs.extend((dns_queue_patch, webcore/'platform/network/DNSResolveQueue.cpp'))
             port_dir = ROOT/'apps/browser/webkit/port'
             platform = webcore/'PlatformJSCOnly.cmake'
             shutil.copyfile(port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform)
@@ -375,7 +379,8 @@ def main():
                '-DCMAKE_CXX_FLAGS='+shlex.join(cxxflags)]
     if args.ruby:configure.append(f'-DRuby_EXECUTABLE={args.ruby.resolve()}')
     if configure_webcore:
-        configure.extend(('-DENABLE_XSLT=OFF', '-DUSE_LCMS=OFF', '-DUSE_WOFF2=OFF'))
+        configure.extend(('-DENABLE_XSLT=OFF', '-DUSE_LCMS=OFF', '-DUSE_WOFF2=OFF',
+                          f'-DSPICEOS_PROJECT_ROOT:PATH={ROOT}'))
         if local_gperf.is_file():
             configure.append(f'-DGPERF_EXECUTABLE={local_gperf}')
     # Replay the generated offlineasm offset table with the magic numbers that
