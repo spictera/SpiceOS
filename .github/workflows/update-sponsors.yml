@@ -1,0 +1,58 @@
+name: Update SPONSORS.md
+
+on:
+  schedule:
+    - cron: '0 6 * * *' # Runs daily at 06:00 UTC
+  workflow_dispatch:      # Lets you trigger it manually anytime
+
+permissions:
+  contents: write
+
+jobs:
+  update-sponsors:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch sponsors and update SPONSORS.md
+        env:
+          GH_TOKEN: ${{ secrets.SPONSORS_TOKEN }}
+        run: |
+          SPONSORS=$(gh api graphql -f query='
+            query {
+              viewer {
+                sponsorshipsAsMaintainer(first: 100, includePrivate: false) {
+                  nodes {
+                    sponsorEntity {
+                      ... on User { login name avatarUrl url }
+                      ... on Organization { login name avatarUrl url }
+                    }
+                    tier { monthlyPriceInDollars }
+                  }
+                }
+              }
+            }' --jq '.data.viewer.sponsorshipsAsMaintainer.nodes[] | "- [@\(.sponsorEntity.login)](\(.sponsorEntity.url)) (\(.sponsorEntity.name // .sponsorEntity.login))"' )
+
+          if [ -z "$SPONSORS" ]; then
+            SPONSORS="_No public sponsors yet — [be the first to support SpiceOS](https://github.com)!_"
+          fi
+
+          python3 -c "
+          import re
+          with open('SPONSORS.md', 'r') as f:
+              content = f.read()
+          new_block = '<!-- sponsors -->\n' + '''$SPONSORS''' + '\n<!-- sponsors -->'
+          updated = re.sub(r'<!-- sponsors -->.*?<!-- sponsors -->', new_block, content, flags=re.DOTALL)
+          with open('SPONSORS.md', 'w') as f:
+              f.write(updated)
+          "
+
+      - name: Commit and push if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
+          git add SPONSORS.md
+          git diff --staged --quiet || git commit -m "chore: update SPONSORS.md"
+          git push
+
