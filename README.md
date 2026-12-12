@@ -1,3 +1,6 @@
+<p align="center">
+  <img src="assets/spiceos-logo.jpg" alt="SpiceOS Logo" width="220" />
+</p>
 # History
 The Soul in the Silicon: The Story of SpiceOS
 
