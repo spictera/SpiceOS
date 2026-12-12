@@ -235,7 +235,7 @@ static void* CheckWorkerStackBounds(void* argument)
 
 static int TestStackBounds()
 {
-    CHECK(CheckStackBounds(64 * 1024));
+    CHECK(CheckStackBounds(256 * 1024));
     size_t workerStackSize = 96 * 1024;
     pthread_attr_t attributes;
     CHECK(!pthread_attr_init(&attributes));

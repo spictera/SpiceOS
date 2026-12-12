@@ -65,9 +65,10 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
             # Capability pointers double the plain pointer members, so the
             # upstream allocation-size budgets no longer hold on purecap.
             budget_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-purecap-size-budgets.patch'
-            subprocess.run(['patch', '--batch', '--forward', '-p1', '-i', budget_patch],
+            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', budget_patch],
                            cwd=destination, check=True)
-            webcore_inputs.append(budget_patch)
+            webcore_inputs.extend((budget_patch, webcore/'css/query/GenericMediaQueryTypes.h',
+                                   webcore/'style/RuleFeature.h'))
             webcore_inputs.extend((patch, webcore/'dom/QualifiedName.h',
                                          webcore/'platform/graphics/Color.h'))
             port_dir = ROOT/'apps/browser/webkit/port'

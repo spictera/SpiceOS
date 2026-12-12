@@ -234,3 +234,22 @@ those backends enabled.
 `HTMLDocumentParser.cpp` reached a WTF `CompactVariant` assertion when a
 CSS style value contained a capability-bearing `UniqueRef` in 64-bit
 storage. The full archive and Workbench rendering test remain pending.
+
+### Purecap variant storage and style layout (2026-12-12)
+
+WTF's purecap `CompactVariant` uses typed variant storage with a separate
+discriminator. A targeted cross-compile produced a CHERI RISC-V object for
+`HTMLDocumentParser.cpp` with that representation.
+
+The WebCore size-budget patch applies cleanly to the pinned source.
+Purecap `RuleAndSelector` and `RuleFeature` use natural capability alignment.
+The media-query and selector size guards account for the expanded layout.
+`RuleFeature.cpp` passed a focused CHERI C++ syntax check.
+
+The WebKit runtime test now expects the loaded test task's 256 KiB stack.
+The loaded QEMU application passed capability copy, move, swap, and
+owned-value destruction checks for `CompactVariant` and completed both
+exit paths. Evidence is in `build/webcore-compact-variant-loaded-qemu/serial.log`.
+The broader runner still waits for kernel-stress markers absent from the
+test kernel's serial output. Linking the full WebCore archive and rendering
+a Workbench page remain pending.
