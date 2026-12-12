@@ -1,0 +1,54 @@
+--- a/Source/WebCore/accessibility/AXCoreObject.h
++++ b/Source/WebCore/accessibility/AXCoreObject.h
+@@ -81,7 +81,7 @@
+
+ typedef WebCore::AccessibilityObjectAtspi AccessibilityObjectWrapper;
+
+-#elif PLATFORM(PLAYSTATION) || PLATFORM(HAIKU)
++#elif PLATFORM(PLAYSTATION) || PLATFORM(HAIKU) || OS(SPICEOS)
+ class AccessibilityObjectWrapper : public RefCounted<AccessibilityObjectWrapper> { };
+ #else
+ class AccessibilityObjectWrapper;
+@@ -1535,7 +1535,7 @@
+     RetainPtr<WebAccessibilityObjectWrapper> m_wrapper;
+ #elif PLATFORM(WIN)
+     COMPtr<AccessibilityObjectWrapper> m_wrapper;
+-#elif PLATFORM(PLAYSTATION) || PLATFORM(HAIKU)
++#elif PLATFORM(PLAYSTATION) || PLATFORM(HAIKU) || OS(SPICEOS)
+     RefPtr<AccessibilityObjectWrapper> m_wrapper;
+ #elif USE(ATSPI)
+     RefPtr<AccessibilityObjectAtspi> m_wrapper;
+--- a/Source/WebCore/platform/graphics/MeshGradient.h
++++ b/Source/WebCore/platform/graphics/MeshGradient.h
+@@ -90,12 +90,14 @@
+
+     WEBCORE_EXPORT Vector<Triangle> triangles(float scale) const;
+
++#if PLATFORM(COCOA)
+     // The 16 control values of each patch, as the terms of a weighted mean in the interpolation color space. Rows run along u.
+     class ColorControlValues;
+     ColorControlValues colorControlValues() const LIFETIME_BOUND;
+
+     // The same for the points missing their alpha. Empty when no point is missing its alpha.
+     ColorControlValues colorControlValuesMissingAlpha() const LIFETIME_BOUND;
++#endif
+
+     RefPtr<NativeImage> renderedImage(const IntSize& pixelSize, float scale, const ColorSpace&) const;
+     void setRenderedImage(const IntSize& pixelSize, float scale, Ref<NativeImage>&&) const;
+@@ -191,6 +193,8 @@
+     mutable WeakHashSet<RenderingResourceObserver> m_observers;
+ };
+
++// The Metal renderer consumes the flattened view of the color control points.
++#if PLATFORM(COCOA)
+ class MeshGradient::ColorControlValues : public std::ranges::view_interface<ColorControlValues> {
+ public:
+     explicit ColorControlValues(const Vector<ColorPatch>& patches LIFETIME_BOUND)
+@@ -217,6 +221,7 @@
+ {
+     return ColorControlValues { m_colorPatchesMissingAlpha };
+ }
++#endif
+
+ WEBCORE_EXPORT TextStream& operator<<(TextStream&, const MeshGradient::Point&);
+ WEBCORE_EXPORT TextStream& operator<<(TextStream&, const MeshGradient&);

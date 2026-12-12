@@ -1,0 +1,146 @@
+--- a/Source/WebCore/dom/Document.cpp
++++ b/Source/WebCore/dom/Document.cpp
+@@ -3775,7 +3775,14 @@
+     // Bypass this policy when the world is known, and it not the normal world.
+     JSC::VM& vm = commonVM();
+     auto* callFrame = vm.topCallFrame;
++#if CPU(CHERI_PURECAP)
++    // Only a JavaScript callee can establish the current wrapper world.
++    if (!callFrame || !callFrame->callee().isObject())
++        return false;
++    return !currentWorld(*callFrame->lexicalGlobalObject(vm)).isNormal();
++#else
+     return callFrame && callFrame != JSC::CallFrame::noCaller() && !currentWorld(*callFrame->lexicalGlobalObject(vm)).isNormal();
++#endif
+ }
+
+ void Document::platformSuspendOrStopActiveDOMObjects()
+--- a/Source/WebCore/workers/service/server/SWServer.h
++++ b/Source/WebCore/workers/service/server/SWServer.h
+@@ -378,12 +378,14 @@
+
+     HashMap<RegistrableDomain, HashSet<ScriptExecutionContextIdentifier>> m_clientsByRegistrableDomain;
+     struct Clients {
++        WTF_MAKE_TZONE_ALLOCATED_INLINE(Clients);
++    public:
+         Vector<ScriptExecutionContextIdentifier> identifiers;
+         std::unique_ptr<Timer> terminateServiceWorkersTimer;
+         String userAgent;
+     };
+
+-    HashMap<ClientOrigin, Clients> m_clientIdentifiersPerOrigin;
++    HashMap<ClientOrigin, UniqueRef<Clients>> m_clientIdentifiersPerOrigin;
+     HashMap<ScriptExecutionContextIdentifier, WeakRef<SWServerRegistration>> m_serviceWorkerPageIdentifierToRegistrationMap;
+     HashMap<ScriptExecutionContextIdentifier, UniqueRef<ServiceWorkerClientData>> m_clientsById;
+     HashMap<ScriptExecutionContextIdentifier, Vector<ServiceWorkerClientPendingMessage>> m_clientsToBeCreatedById;
+--- a/Source/WebCore/workers/service/server/SWServer.cpp
++++ b/Source/WebCore/workers/service/server/SWServer.cpp
+@@ -132,7 +132,7 @@
+     if (iterator == m_clientIdentifiersPerOrigin.end())
+         return std::nullopt;
+
+-    if (!iterator->value.identifiers.contains(clientIdentifier))
++    if (!iterator->value->identifiers.contains(clientIdentifier))
+         return std::nullopt;
+
+     auto clientIterator = m_clientsById.find(clientIdentifier);
+@@ -149,7 +149,7 @@
+     if (iterator == m_clientIdentifiersPerOrigin.end())
+         return { };
+
+-    for (auto clientIdentifier : iterator->value.identifiers) {
++    for (auto clientIdentifier : iterator->value->identifiers) {
+         auto clientIterator = m_clientsById.find(clientIdentifier);
+         if (clientIterator == m_clientsById.end()) {
+             ASSERT_NOT_REACHED();
+@@ -166,7 +166,7 @@
+     auto iterator = m_clientIdentifiersPerOrigin.find(clientOrigin);
+     if (iterator == m_clientIdentifiersPerOrigin.end())
+         return String();
+-    return iterator->value.userAgent;
++    return iterator->value->userAgent;
+ }
+
+ SWServerWorker* SWServer::activeWorkerFromRegistrationID(ServiceWorkerRegistrationIdentifier identifier)
+@@ -1020,14 +1020,14 @@
+ {
+     auto iterator = m_clientIdentifiersPerOrigin.find(origin);
+     if (iterator != m_clientIdentifiersPerOrigin.end())
+-        forEachClientForOriginImpl(iterator->value.identifiers, m_clientsById, apply);
++        forEachClientForOriginImpl(iterator->value->identifiers, m_clientsById, apply);
+ }
+
+ void SWServer::forEachClientForOrigin(const ClientOrigin& origin, NOESCAPE const Function<void(ServiceWorkerClientData&)>& apply)
+ {
+     auto iterator = m_clientIdentifiersPerOrigin.find(origin);
+     if (iterator != m_clientIdentifiersPerOrigin.end())
+-        forEachClientForOriginImpl(iterator->value.identifiers, m_clientsById, apply);
++        forEachClientForOriginImpl(iterator->value->identifiers, m_clientsById, apply);
+ }
+
+ std::optional<ExceptionData> SWServer::claim(SWServerWorker& worker)
+@@ -1511,8 +1511,8 @@
+         m_clientsToBeCreatedById.add(clientIdentifier, Vector<ServiceWorkerClientPendingMessage> { });
+
+     auto& clientIdentifiersForOrigin = m_clientIdentifiersPerOrigin.ensure(clientOrigin, [] {
+-        return Clients { };
+-    }).iterator->value;
++        return makeUniqueRef<Clients>();
++    }).iterator->value.get();
+
+     ASSERT(!clientIdentifiersForOrigin.identifiers.contains(clientIdentifier));
+     clientIdentifiersForOrigin.identifiers.append(clientIdentifier);
+@@ -1557,7 +1557,7 @@
+         clientOrigin,
+         clientDataIterator->value,
+         controllingRegistratioIterator->value,
+-        clientsPerOriginIterator->value.userAgent
++        clientsPerOriginIterator->value->userAgent
+     };
+ }
+
+@@ -1606,12 +1606,12 @@
+     auto iterator = m_clientIdentifiersPerOrigin.find(clientOrigin);
+     ASSERT(iterator != m_clientIdentifiersPerOrigin.end());
+     if (iterator != m_clientIdentifiersPerOrigin.end()) {
+-        auto& clientIdentifiers = iterator->value.identifiers;
++        auto& clientIdentifiers = iterator->value->identifiers;
+         clientIdentifiers.removeFirst(clientIdentifier);
+
+         if (clientIdentifiers.isEmpty() && shouldUpdateRegistrations == ShouldUpdateRegistrations::Yes) {
+-            ASSERT(!iterator->value.terminateServiceWorkersTimer);
+-            iterator->value.terminateServiceWorkersTimer = makeUnique<Timer>([clientOrigin, clientRegistrableDomain, weakThis = WeakPtr { *this }] {
++            ASSERT(!iterator->value->terminateServiceWorkersTimer);
++            iterator->value->terminateServiceWorkersTimer = makeUnique<Timer>([clientOrigin, clientRegistrableDomain, weakThis = WeakPtr { *this }] {
+                 RefPtr protectedThis = weakThis.get();
+                 if (!protectedThis)
+                     return;
+@@ -1628,7 +1628,7 @@
+                     auto iterator = protectedThis->m_clientIdentifiersPerOrigin.find(clientOrigin);
+                     ASSERT(iterator != protectedThis->m_clientIdentifiersPerOrigin.end());
+                     if (iterator != protectedThis->m_clientIdentifiersPerOrigin.end())
+-                        iterator->value.terminateServiceWorkersTimer->startOneShot(protectedThis->m_isProcessTerminationDelayEnabled ? defaultTerminationDelay : defaultFunctionalEventDuration);
++                        iterator->value->terminateServiceWorkersTimer->startOneShot(protectedThis->m_isProcessTerminationDelayEnabled ? defaultTerminationDelay : defaultFunctionalEventDuration);
+                     return;
+                 }
+
+@@ -1639,7 +1639,7 @@
+                 if (connection.shouldTerminateWhenPossible())
+                     shouldContextConnectionBeTerminatedWhenPossible = true;
+             });
+-            iterator->value.terminateServiceWorkersTimer->startOneShot(m_isProcessTerminationDelayEnabled && !MemoryPressureHandler::singleton().isUnderMemoryPressure() && !shouldContextConnectionBeTerminatedWhenPossible && !didUnregister ? defaultTerminationDelay : 0_s);
++            iterator->value->terminateServiceWorkersTimer->startOneShot(m_isProcessTerminationDelayEnabled && !MemoryPressureHandler::singleton().isUnderMemoryPressure() && !shouldContextConnectionBeTerminatedWhenPossible && !didUnregister ? defaultTerminationDelay : 0_s);
+         }
+     }
+
+@@ -1714,8 +1714,8 @@
+     // Accelerating the delayed termination of unused service workers due to memory pressure.
+     if (m_isProcessTerminationDelayEnabled) {
+         for (auto& clients : m_clientIdentifiersPerOrigin.values()) {
+-            if (clients.terminateServiceWorkersTimer)
+-                clients.terminateServiceWorkersTimer->startOneShot(0_s);
++            if (clients->terminateServiceWorkersTimer)
++                clients->terminateServiceWorkersTimer->startOneShot(0_s);
+         }
+     }
+ }

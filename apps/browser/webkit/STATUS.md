@@ -253,3 +253,23 @@ exit paths. Evidence is in `build/webcore-compact-variant-loaded-qemu/serial.log
 The broader runner still waits for kernel-stress markers absent from the
 test kernel's serial output. Linking the full WebCore archive and rendering
 a Workbench page remain pending.
+
+### DOM platform headers (2026-12-12)
+
+The full WebCore target configured with Cairo, FreeType, and HarfBuzz and
+regenerated JavaScriptCore's C-loop assembly. Focused CHERI syntax checks
+passed for `StyleComputedStyle.cpp` and `GraphicsContextCairo.cpp`.
+
+The SpiceOS header patch selects the ref-counted accessibility wrapper
+storage and limits the mesh-gradient control-value view to its Cocoa
+consumer. Cairo's CPU renderer continues to use the mesh patches directly.
+
+The purecap document policy check requires a JavaScript callee before
+consulting its wrapper world. Service worker client groups now use
+`UniqueRef` storage, so rehashing moves a reference instead of the full
+client group. This brings each entry within WTF's existing size limit.
+
+Focused CHERI syntax checks passed for `Document.cpp` and `SWServer.cpp`.
+The original full build was interrupted to stage the fixes. The updated
+full build was started with logs in `build/webcore-full-dom-platform.log`
+and `build/runtime/newlib-purecap/webkit-webcore/webcore-build.log`.
