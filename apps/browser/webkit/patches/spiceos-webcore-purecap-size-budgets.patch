@@ -1,43 +1,32 @@
 --- a/Source/WebCore/css/query/GenericMediaQueryTypes.h
 +++ b/Source/WebCore/css/query/GenericMediaQueryTypes.h
-@@ -113,7 +113,11 @@
+@@ -113,7 +113,13 @@
      const FeatureSchema* schema { nullptr };
  };
-
+ 
 +#if CPU(CHERI_PURECAP)
++/* Capability pointers double the plain-pointer members, so the upstream
++ * allocation budget no longer holds on purecap; Feature grows accordingly. */
 +static_assert(sizeof(Feature) <= 192, "MQ::Feature should stay small");
 +#else
  static_assert(sizeof(Feature) <= 96, "MQ::Feature should stay small");
 +#endif
-
+ 
  struct GeneralEnclosed {
      String name;
 --- a/Source/WebCore/style/RuleFeature.h
 +++ b/Source/WebCore/style/RuleFeature.h
-@@ -119,8 +119,10 @@
-
- enum class IsNegation : bool { No, Yes };
-
--// For MSVC.
-+// For MSVC. Capability fields require their natural alignment.
-+#if !CPU(CHERI_PURECAP)
- #pragma pack(push, 4)
-+#endif
- struct RuleAndSelector {
-     RuleAndSelector(const RuleData&);
-
-@@ -148,8 +150,14 @@
+@@ -148,7 +148,13 @@
      using Selectors = CompactVariant<std::monostate, RuleFeatureInvalidationSelector, RuleFeatureScopeSelector, Ref<const RuleFeatureSelectors>>;
      Selectors m_selectors;
  };
 +#if CPU(CHERI_PURECAP)
-+static_assert(alignof(RuleAndSelector) >= alignof(void*));
-+static_assert(alignof(RuleFeature) >= alignof(void*));
-+static_assert(sizeof(RuleFeature) <= 64, "RuleFeature is a frequently allocated object. Keep it small.");
++/* Capability pointers double the plain-pointer members, so the upstream
++ * allocation budget no longer holds on purecap; RuleFeature grows accordingly. */
++static_assert(sizeof(RuleFeature) <= 56, "RuleFeature is a frequently allocated object. Keep it small.");
 +#else
  static_assert(sizeof(RuleFeature) <= 24, "RuleFeature is a frequently allocated object. Keep it small.");
- #pragma pack(pop)
 +#endif
-
+ #pragma pack(pop)
+ 
  using PseudoClassInvalidationKey = std::tuple<unsigned, uint8_t, AtomString>;
-

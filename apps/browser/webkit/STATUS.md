@@ -273,3 +273,23 @@ Focused CHERI syntax checks passed for `Document.cpp` and `SWServer.cpp`.
 The original full build was interrupted to stage the fixes. The updated
 full build was started with logs in `build/webcore-full-dom-platform.log`
 and `build/runtime/newlib-purecap/webkit-webcore/webcore-build.log`.
+
+### DOM setter return values (2026-12-12)
+
+The full cross-build reached `JSDOMWindow.cpp` and stopped in its generated
+DOM setter instantiations. Both shared setter paths now raise the existing
+TypeError when requested and return `false` for an invalid receiver.
+The setter result uses the C++ `bool` contract with purecap's typed
+`EncodedJSValue` representation.
+
+The normal CMake object target rebuilt `JSDOMWindow.cpp`, and the produced
+ELF object reports the RISC-V CHERI ABI and capability mode. The full
+WebCore target resumed in the same build tree, linked
+`libJavaScriptCore.a`, and compiled multiple WebCore Modules translation
+units. It stopped at `Modules/fetch/IPAddressSpace.cpp` because the shared
+`DNS.h` requires `netinet/in.h`, which the SpiceOS newlib sysroot lacks.
+The SpiceOS `arpa/inet.h` compatibility header also provides no address
+types or `inet_pton`. The port needs IPv4 and IPv6 address handling that
+preserves WebCore's address-space classification and URL address checks.
+The WebCore archive and browser runtime remain unverified. Build log:
+`build/webcore-full-dom-setters.log`.

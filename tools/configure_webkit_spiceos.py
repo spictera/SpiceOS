@@ -82,6 +82,10 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
             webcore_inputs.extend((dom_patch, webcore/'dom/Document.cpp',
                                    webcore/'workers/service/server/SWServer.h',
                                    webcore/'workers/service/server/SWServer.cpp'))
+            setters_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-dom-setters.patch'
+            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', setters_patch],
+                           cwd=destination, check=True)
+            webcore_inputs.extend((setters_patch, webcore/'bindings/js/JSDOMAttribute.h'))
             port_dir = ROOT/'apps/browser/webkit/port'
             platform = webcore/'PlatformJSCOnly.cmake'
             shutil.copyfile(port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform)

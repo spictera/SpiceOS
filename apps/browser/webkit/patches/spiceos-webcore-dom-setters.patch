@@ -1,0 +1,26 @@
+--- a/Source/WebCore/bindings/js/JSDOMAttribute.h
++++ b/Source/WebCore/bindings/js/JSDOMAttribute.h
+@@ -47,9 +47,8 @@
+         auto* thisObject = castThisValue<JSClass>(lexicalGlobalObject, JSC::JSValue::decode(thisValue));
+         if (!thisObject) [[unlikely]] {
+             if constexpr (shouldThrow == CastedThisErrorBehavior::Throw)
+-                return JSC::throwVMDOMAttributeSetterTypeError(&lexicalGlobalObject, throwScope, JSClass::info(), attributeName);
+-            else
+-                return false;
++                JSC::throwDOMAttributeSetterTypeError(&lexicalGlobalObject, throwScope, JSClass::info(), attributeName);
++            return false;
+         }
+
+         RELEASE_AND_RETURN(throwScope, (setter(lexicalGlobalObject, *thisObject, JSC::JSValue::decode(encodedValue))));
+@@ -64,9 +63,8 @@
+         auto* thisObject = castThisValue<JSClass>(lexicalGlobalObject, JSC::JSValue::decode(thisValue));
+         if (!thisObject) [[unlikely]] {
+             if constexpr (shouldThrow == CastedThisErrorBehavior::Throw)
+-                return JSC::throwVMDOMAttributeSetterTypeError(&lexicalGlobalObject, throwScope, JSClass::info(), attributeName);
+-            else
+-                return false;
++                JSC::throwDOMAttributeSetterTypeError(&lexicalGlobalObject, throwScope, JSClass::info(), attributeName);
++            return false;
+         }
+
+         RELEASE_AND_RETURN(throwScope, (setter(lexicalGlobalObject, *thisObject, JSC::JSValue::decode(encodedValue), attributeName)));
