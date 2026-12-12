@@ -293,3 +293,17 @@ types or `inet_pton`. The port needs IPv4 and IPv6 address handling that
 preserves WebCore's address-space classification and URL address checks.
 The WebCore archive and browser runtime remain unverified. Build log:
 `build/webcore-full-dom-setters.log`.
+
+### IP address literals (2026-12-12)
+
+WebCore now uses fixed-size network-order address buffers on SpiceOS to
+parse IPv4 and IPv6 literals without the POSIX socket headers. A host
+comparison against `inet_pton` matched on 150,000 generated inputs and
+additional edge cases, including compressed and IPv4-mapped IPv6.
+`DNS.cpp` also compiled separately to a RISC-V CHERI capability-mode
+object using the WebCore target's compiler flags.
+
+The focused unified build reached `DNSResolveQueue.cpp`, which still
+needs a SpiceOS platform implementation. The existing networking service
+exposes `NET_OP_RESOLVE` for IPv4 hostname lookups. The focused build log
+is `build/webcore-ip-address-objects.log`.

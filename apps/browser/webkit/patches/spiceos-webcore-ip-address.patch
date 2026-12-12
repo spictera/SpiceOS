@@ -1,0 +1,231 @@
+--- a/Source/WebCore/platform/network/DNS.h
++++ b/Source/WebCore/platform/network/DNS.h
+@@ -30,7 +30,9 @@
+ #include <wtf/HashTraits.h>
+ #include <wtf/StdLibExtras.h>
+ 
+-#if OS(WINDOWS)
++#if OS(SPICEOS)
++#include <array>
++#elif OS(WINDOWS)
+ #include <winsock2.h>
+ #include <ws2tcpip.h>
+ #else
+@@ -41,12 +43,20 @@
+ 
+ class IPAddress {
+ public:
+-    explicit IPAddress(const struct in_addr& address)
++#if OS(SPICEOS)
++    struct IPv4Address { std::array<uint8_t, 4> bytes; };
++    struct IPv6Address { std::array<uint8_t, 16> bytes; };
++#else
++    using IPv4Address = struct in_addr;
++    using IPv6Address = struct in6_addr;
++#endif
++
++    explicit IPAddress(const IPv4Address& address)
+         : m_address(address)
+     {
+     }
+ 
+-    explicit IPAddress(const struct in6_addr& address)
++    explicit IPAddress(const IPv6Address& address)
+         : m_address(address)
+     {
+     }
+@@ -62,13 +72,13 @@
+     WEBCORE_EXPORT unsigned matchingNetMaskLength(const IPAddress& other) const;
+     WEBCORE_EXPORT static std::optional<IPAddress> fromString(const String&);
+ 
+-    bool isIPv4() const { return std::holds_alternative<struct in_addr>(m_address); }
+-    bool isIPv6() const { return std::holds_alternative<struct in6_addr>(m_address); }
++    bool isIPv4() const { return std::holds_alternative<IPv4Address>(m_address); }
++    bool isIPv6() const { return std::holds_alternative<IPv6Address>(m_address); }
+     bool containsOnlyZeros() const;
+     WEBCORE_EXPORT bool isLoopback() const;
+ 
+-    const struct in_addr& ipv4Address() const { return std::get<struct in_addr>(m_address); }
+-    const struct in6_addr& ipv6Address() const { return std::get<struct in6_addr>(m_address); }
++    const IPv4Address& ipv4Address() const { return std::get<IPv4Address>(m_address); }
++    const IPv6Address& ipv6Address() const { return std::get<IPv6Address>(m_address); }
+ 
+     friend std::partial_ordering operator<=>(const IPAddress& a, const IPAddress& b)
+     {
+@@ -84,7 +94,7 @@
+     friend bool operator==(const IPAddress& a, const IPAddress& b) { return is_eq(a <=> b); }
+ 
+ private:
+-    Variant<WTF::HashTableEmptyValueType, struct in_addr, struct in6_addr> m_address;
++    Variant<WTF::HashTableEmptyValueType, IPv4Address, IPv6Address> m_address;
+ };
+ 
+ enum class DNSError { Unknown, CannotResolve, Cancelled };
+--- a/Source/WebCore/platform/network/DNS.cpp
++++ b/Source/WebCore/platform/network/DNS.cpp
+@@ -38,7 +38,10 @@
+ #include <wtf/cocoa/RuntimeApplicationChecksCocoa.h>
+ #endif
+ 
+-#if OS(UNIX) || OS(QNX)
++#if OS(SPICEOS)
++#include <charconv>
++#include <string_view>
++#elif OS(UNIX) || OS(QNX)
+ #include <arpa/inet.h>
+ #include <sys/socket.h>
+ #endif
+@@ -93,10 +96,14 @@
+     return WTF::visit(WTF::makeVisitor([] (const WTF::HashTableEmptyValueType&) {
+         ASSERT_NOT_REACHED();
+         return false;
+-    }, [] (const in_addr& address) {
++    }, [] (const IPv4Address& address) {
++#if OS(SPICEOS)
++        return address.bytes == IPv4Address { }.bytes;
++#else
+         return !address.s_addr;
+-    }, [] (const in6_addr& address) {
+-        for (uint8_t byte : address.s6_addr) {
++#endif
++    }, [] (const IPv6Address& address) {
++        for (uint8_t byte : asByteSpan(address)) {
+             if (byte)
+                 return false;
+         }
+@@ -107,20 +114,117 @@
+ bool IPAddress::isLoopback() const
+ {
+     return WTF::switchOn(m_address,
+-        [] (const struct in_addr& address) {
++        [] (const IPv4Address& address) {
++#if OS(SPICEOS)
++        return address.bytes == IPv4Address { { 127, 0, 0, 1 } }.bytes;
++#else
+         return address.s_addr == htonl(INADDR_LOOPBACK);
+-    }, [] (const struct in6_addr& address) {
++#endif
++    }, [] (const IPv6Address& address) {
+         constexpr auto in6addrLoopback = "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\1"_span;
+-        return equalSpans(asByteSpan(address.s6_addr), in6addrLoopback);
++        return equalSpans(asByteSpan(address), in6addrLoopback);
+     }, [] (const WTF::HashTableEmptyValueType&) {
+         ASSERT_NOT_REACHED();
+         return false;
+     });
+ }
+ 
++#if OS(SPICEOS)
++static std::optional<IPAddress::IPv4Address> parseSpiceOSIPv4(std::string_view input)
++{
++    IPAddress::IPv4Address address { };
++    for (size_t i = 0; i < address.bytes.size(); ++i) {
++        auto separator = input.find('.');
++        if ((separator == std::string_view::npos) != (i == address.bytes.size() - 1))
++            return std::nullopt;
++
++        auto part = input.substr(0, separator);
++        if (part.empty() || part.size() > 3 || (part.size() > 1 && part.front() == '0'))
++            return std::nullopt;
++        unsigned value = 0;
++        auto end = part.data() + part.size();
++        auto result = std::from_chars(part.data(), end, value);
++        if (result.ec != std::errc() || result.ptr != end || value > 255)
++            return std::nullopt;
++        address.bytes[i] = value;
++        if (separator != std::string_view::npos)
++            input.remove_prefix(separator + 1);
++    }
++    return address;
++}
++
++static std::optional<IPAddress::IPv6Address> parseSpiceOSIPv6(std::string_view input)
++{
++    IPAddress::IPv6Address address { };
++    auto& bytes = address.bytes;
++    size_t written = 0;
++    std::optional<size_t> compressed;
++    if (input.starts_with("::")) {
++        compressed = 0;
++        input.remove_prefix(2);
++    }
++
++    while (!input.empty()) {
++        auto separator = input.find(':');
++        auto part = input.substr(0, separator);
++        if (part.find('.') != std::string_view::npos) {
++            if (separator != std::string_view::npos || written > bytes.size() - 4)
++                return std::nullopt;
++            auto ipv4 = parseSpiceOSIPv4(part);
++            if (!ipv4)
++                return std::nullopt;
++            for (auto byte : ipv4->bytes)
++                bytes[written++] = byte;
++            break;
++        }
++
++        if (part.empty() || part.size() > 4 || written == bytes.size())
++            return std::nullopt;
++        unsigned value = 0;
++        auto end = part.data() + part.size();
++        auto result = std::from_chars(part.data(), end, value, 16);
++        if (result.ec != std::errc() || result.ptr != end)
++            return std::nullopt;
++        bytes[written++] = value >> 8;
++        bytes[written++] = value & 0xFF;
++
++        if (separator == std::string_view::npos)
++            break;
++        input.remove_prefix(separator + 1);
++        if (input.starts_with(':')) {
++            if (compressed)
++                return std::nullopt;
++            compressed = written;
++            input.remove_prefix(1);
++        } else if (input.empty())
++            return std::nullopt;
++    }
++
++    if (!compressed)
++        return written == bytes.size() ? std::optional { address } : std::nullopt;
++    if (written == bytes.size())
++        return std::nullopt;
++    auto suffixLength = written - *compressed;
++    std::move_backward(bytes.begin() + *compressed, bytes.begin() + written, bytes.end());
++    std::fill(bytes.begin() + *compressed, bytes.end() - suffixLength, 0);
++    return address;
++}
++#endif
++
+ std::optional<IPAddress> IPAddress::fromString(const String& string)
+ {
+-#if OS(UNIX)
++#if OS(SPICEOS)
++    auto utf8 = string.utf8();
++    if (utf8.isEmpty())
++        return std::nullopt;
++    auto length = utf8.length();
++    std::string_view input { utf8.legacyCStringPointer(), length };
++    if (input.find(':') != std::string_view::npos) {
++        if (auto address = parseSpiceOSIPv6(input))
++            return IPAddress { *address };
++    } else if (auto address = parseSpiceOSIPv4(input))
++        return IPAddress { *address };
++#elif OS(UNIX)
+     struct in6_addr addressV6;
+     if (inet_pton(AF_INET6, string.utf8().legacyCStringPointer(), &addressV6))
+         return IPAddress { addressV6 };
+@@ -153,11 +257,11 @@
+     std::span<const uint8_t> otherAddressData;
+     size_t addressLengthInBytes = 0;
+     if (isIPv4() && other.isIPv4()) {
+-        addressLengthInBytes = sizeof(struct in_addr);
++        addressLengthInBytes = sizeof(IPv4Address);
+         addressData = asByteSpan(ipv4Address());
+         otherAddressData = asByteSpan(other.ipv4Address());
+     } else if (isIPv6() && other.isIPv6()) {
+-        addressLengthInBytes = sizeof(struct in6_addr);
++        addressLengthInBytes = sizeof(IPv6Address);
+         addressData = asByteSpan(ipv6Address());
+         otherAddressData = asByteSpan(other.ipv6Address());
+     } else
