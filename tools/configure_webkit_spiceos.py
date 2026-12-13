@@ -105,6 +105,21 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
                            cwd=destination, check=True)
             webcore_inputs.extend((idb_server_patch, webcore/'Modules/indexeddb/server/IDBServer.h',
                                    webcore/'Modules/indexeddb/server/IDBServer.cpp'))
+            weblocks_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-weblocks-map.patch'
+            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', weblocks_patch],
+                           cwd=destination, check=True)
+            webcore_inputs.extend((weblocks_patch, webcore/'Modules/web-locks/WebLockRegistry.h',
+                                   webcore/'Modules/web-locks/WebLockRegistry.cpp'))
+            byte_order_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-byte-order.patch'
+            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', byte_order_patch],
+                           cwd=destination, check=True)
+            webcore_inputs.extend((byte_order_patch, webcore/'Modules/push-api/PushMessageCrypto.cpp',
+                                   webcore/'platform/graphics/WOFFFileFormat.cpp'))
+            web_locks_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-weblocks-map.patch'
+            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', web_locks_patch],
+                           cwd=destination, check=True)
+            webcore_inputs.extend((web_locks_patch, webcore/'Modules/web-locks/WebLockRegistry.h',
+                                   webcore/'Modules/web-locks/WebLockRegistry.cpp'))
             port_dir = ROOT/'apps/browser/webkit/port'
             platform = webcore/'PlatformJSCOnly.cmake'
             shutil.copyfile(port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform)

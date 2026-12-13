@@ -350,3 +350,18 @@ Both unified objects compiled for CHERI. Host checks covered padding
 boundaries and compared the WOFF conversions with the socket functions.
 The full build resumed in `build/webcore-full-byte-order.log`. The WebCore
 archive and browser runtime remain unverified.
+
+### Web Locks registry (2026-12-13)
+
+The build tree had picked up an older IndexedDB server header. The active
+source and generated header now match the corrected map, and its CHERI
+object is current.
+
+The Web Locks registry now owns its session and origin keys indirectly
+to fit the purecap hash entry budget. The map retains its weak registry
+references and compares both parts of each key. Client cleanup still
+copies the keys before invoking callbacks that may modify the map.
+
+The unified object containing `WebLockRegistry.cpp` passed the CHERI build.
+The full build resumed in `build/webcore-full-web-locks.log`. Web Locks
+runtime behavior and the final WebCore archive remain unverified.

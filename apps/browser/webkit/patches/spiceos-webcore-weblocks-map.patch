@@ -1,36 +1,81 @@
 --- a/Source/WebCore/Modules/web-locks/WebLockRegistry.h
 +++ b/Source/WebCore/Modules/web-locks/WebLockRegistry.h
-@@ -77,7 +77,13 @@
+@@ -33,6 +33,7 @@
+ #include <wtf/Deque.h>
+ #include <wtf/HashMap.h>
+ #include <wtf/RefCounted.h>
++#include <wtf/UniqueRef.h>
+ #include <wtf/WeakPtr.h>
+ #include <wtf/text/WTFString.h>
+
+@@ -77,7 +78,21 @@
      Ref<PerOriginRegistry> ensureRegistryForOrigin(PAL::SessionID, const ClientOrigin&);
      RefPtr<PerOriginRegistry> existingRegistryForOrigin(PAL::SessionID, const ClientOrigin&) const;
- 
-+#if CPU(CHERI_PURECAP)
-+    /* A pair key plus a capability WeakPtr exceeds WTF's 150-byte HashTable
-+     * rehash budget on purecap; keep the bucket at one capability. */
-+    HashMap<std::pair<PAL::SessionID, ClientOrigin>, RefPtr<PerOriginRegistry>> m_perOriginRegistries;
-+#else
-     HashMap<std::pair<PAL::SessionID, ClientOrigin>, WeakPtr<PerOriginRegistry>> m_perOriginRegistries;
-+#endif
+
+-    HashMap<std::pair<PAL::SessionID, ClientOrigin>, WeakPtr<PerOriginRegistry>> m_perOriginRegistries;
++    // A session and origin pair exceeds the purecap entry budget when stored inline.
++    using RegistryKey = std::pair<PAL::SessionID, ClientOrigin>;
++    using StoredRegistryKey = UniqueRef<RegistryKey>;
++    struct RegistryKeyHash {
++        static constexpr bool safeToCompareToEmptyOrDeleted = false;
++        static unsigned hash(const RegistryKey& key) { return DefaultHash<RegistryKey>::hash(key); }
++        static unsigned hash(const StoredRegistryKey& key) { return hash(key.get()); }
++        static bool equal(const StoredRegistryKey& a, const RegistryKey& b) { return DefaultHash<RegistryKey>::equal(a.get(), b); }
++        static bool equal(const StoredRegistryKey& a, const StoredRegistryKey& b) { return equal(a, b.get()); }
++        static void translate(StoredRegistryKey* location, const RegistryKey& key, unsigned)
++        {
++            std::construct_at(location, makeUniqueRefFromNonNullUniquePtr(std::make_unique<RegistryKey>(key)));
++        }
++    };
++    HashMap<StoredRegistryKey, WeakPtr<PerOriginRegistry>, RegistryKeyHash> m_perOriginRegistries;
  };
- 
+
  } // namespace WebCore
 --- a/Source/WebCore/Modules/web-locks/WebLockRegistry.cpp
 +++ b/Source/WebCore/Modules/web-locks/WebLockRegistry.cpp
-@@ -100,7 +100,7 @@
- 
+@@ -99,7 +99,7 @@
+
  auto LocalWebLockRegistry::ensureRegistryForOrigin(PAL::SessionID sessionID, const ClientOrigin& clientOrigin) -> Ref<PerOriginRegistry>
  {
 -    if (RefPtr existingRegistry = m_perOriginRegistries.get({ sessionID, clientOrigin }))
-+    if (auto* existingRegistry = m_perOriginRegistries.get({ sessionID, clientOrigin }).get())
++    if (RefPtr existingRegistry = m_perOriginRegistries.get<RegistryKeyHash>(RegistryKey { sessionID, clientOrigin }))
          return *existingRegistry;
- 
+
      return PerOriginRegistry::create(*this, sessionID, clientOrigin);
-@@ -108,7 +108,7 @@
- 
+@@ -107,7 +107,7 @@
+
  auto LocalWebLockRegistry::existingRegistryForOrigin(PAL::SessionID sessionID, const ClientOrigin& clientOrigin) const -> RefPtr<PerOriginRegistry>
  {
 -    return m_perOriginRegistries.get({ sessionID, clientOrigin });
-+    return m_perOriginRegistries.get({ sessionID, clientOrigin }).get();
++    return m_perOriginRegistries.get<RegistryKeyHash>(RegistryKey { sessionID, clientOrigin });
  }
- 
+
  Ref<LocalWebLockRegistry::PerOriginRegistry> LocalWebLockRegistry::PerOriginRegistry::create(LocalWebLockRegistry& globalRegistry, PAL::SessionID sessionID, const ClientOrigin& clientOrigin)
+@@ -120,13 +120,13 @@
+     , m_sessionID(sessionID)
+     , m_clientOrigin(clientOrigin)
+ {
+-    globalRegistry.m_perOriginRegistries.add({ sessionID, clientOrigin }, WeakPtr { * this });
++    globalRegistry.m_perOriginRegistries.add<RegistryKeyHash>(RegistryKey { sessionID, clientOrigin }, WeakPtr { * this });
+ }
+
+ LocalWebLockRegistry::PerOriginRegistry::~PerOriginRegistry()
+ {
+     if (m_globalRegistry)
+-        m_globalRegistry->m_perOriginRegistries.remove({ m_sessionID, m_clientOrigin });
++        m_globalRegistry->m_perOriginRegistries.remove<RegistryKeyHash>(RegistryKey { m_sessionID, m_clientOrigin });
+ }
+
+ void LocalWebLockRegistry::requestLock(PAL::SessionID sessionID, const ClientOrigin& clientOrigin, WebLockIdentifier lockIdentifier, ScriptExecutionContextIdentifier clientID, const String& name, WebLockMode mode, bool steal, bool ifAvailable, Function<void(bool)>&& grantedHandler, Function<void()>&& lockStolenHandler)
+@@ -307,7 +307,10 @@
+
+ void LocalWebLockRegistry::clientsAreGoingAway(ProcessIdentifier processIdentifier)
+ {
+-    Vector<std::pair<PAL::SessionID, ClientOrigin>> clientOrigins = copyToVector(m_perOriginRegistries.keys());
++    Vector<RegistryKey> clientOrigins;
++    clientOrigins.reserveInitialCapacity(m_perOriginRegistries.size());
++    for (const auto& entry : m_perOriginRegistries)
++        clientOrigins.append(entry.key.get());
+     for (auto& [sessionID, clientOrigin] : clientOrigins) {
+         if (auto registry = existingRegistryForOrigin(sessionID, clientOrigin))
+             registry->clientsAreGoingAway([processIdentifier](auto& lockInfo) { return lockInfo.clientID.processIdentifier() == processIdentifier; });
