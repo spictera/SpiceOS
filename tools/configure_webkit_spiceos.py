@@ -157,6 +157,19 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
                                cwd=staging, check=True)
                 webcore_inputs.extend((hevc_patch, webcore/'platform/graphics/HEVCUtilities.h',
                                        webcore/'platform/graphics/HEVCUtilities.cpp'))
+                managed_dom_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-managed-dom-stack.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', managed_dom_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((managed_dom_patch, webcore/'dom/Node.cpp',
+                                       webcore/'dom/ScriptExecutionContext.cpp', webcore/'page/Quirks.cpp'))
+                dom_maps_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-dom-map-layout.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', dom_maps_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((dom_maps_patch, webcore/'editing/TextManipulationController.h',
+                                       webcore/'editing/TextManipulationController.cpp',
+                                       webcore/'loader/CrossOriginPreflightResultCache.h',
+                                       webcore/'loader/CrossOriginPreflightResultCache.cpp',
+                                       webcore/'page/LocalDOMWindow.h', webcore/'page/LocalDOMWindow.cpp'))
                 port_dir = ROOT/'apps/browser/webkit/port'
                 platform = webcore/'PlatformJSCOnly.cmake'
                 shutil.copyfile(port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform)

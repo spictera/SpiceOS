@@ -589,3 +589,33 @@ in the build's `lib` directory. The evidence report
 
 Linking a browser application against these archives and running it under
 CHERI QEMU remain unverified.
+
+### DOM companion compile fixes (2026-12-13)
+
+The first complete DOM and rendering compile pass reached all 180 build
+steps and reported six failed objects. The SpiceOS patches now use
+JavaScriptCore's managed stack walker for source URL lookup and the canvas
+quirk. The Node layout check models the capability-sized rare-data tuple.
+
+The text manipulation and keyboard timing tables store large values
+indirectly. The CORS preflight cache stores its session, origin, and URL
+key indirectly and still hashes and compares all three fields by value.
+The patches applied to the pinned source. The CORS preflight cache passed
+a focused CHERI syntax check, and the DOM and rendering precompiled header
+rebuilt successfully. Heavy host swapping prompted a retry of the six
+affected objects at one compiler job in `build/webcore-six-dom-objects.log`.
+Earlier compiler jobs survived interruption and were stopped to free
+memory for the serial retry. `ScriptExecutionContext.cpp` also passed a
+focused CHERI syntax check. The object retry and full companion build
+remain pending.
+
+### PAL digest runtime and DOM retry (2026-12-13)
+
+A loaded CHERI QEMU application linked the PAL and OpenSSL archives,
+hashed `abc` in two chunks through `PAL::Crypto::CryptoDigest`, and matched
+the expected SHA-256 digest. The loaded-application harness passed. Evidence
+is in `build/runtime/newlib-purecap/webcore-pal-digest-smoke/qemu/result.json`.
+
+`Quirks.cpp` passed a focused CHERI syntax check. The serial DOM retry
+compiled its precompiled header and is building the six affected unified
+objects. The full companion build and page rendering remain unverified.

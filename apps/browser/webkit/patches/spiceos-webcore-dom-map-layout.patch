@@ -1,0 +1,154 @@
+--- a/Source/WebCore/editing/TextManipulationController.h
++++ b/Source/WebCore/editing/TextManipulationController.h
+@@ -122,5 +122,5 @@
+
+     Vector<ExclusionRule> m_exclusionRules;
+-    HashMap<TextManipulationItemIdentifier, ManipulationItemData> m_items;
++    HashMap<TextManipulationItemIdentifier, std::unique_ptr<ManipulationItemData>> m_items;
+ };
+
+--- a/Source/WebCore/editing/TextManipulationController.cpp
++++ b/Source/WebCore/editing/TextManipulationController.cpp
+@@ -696,5 +696,5 @@
+         itemData.mainFrameBoundingRect
+     });
+-    m_items.add(newID, WTF::move(itemData));
++    m_items.add(newID, std::make_unique<ManipulationItemData>(WTF::move(itemData)));
+
+     if (m_pendingItemsForCallback.size() >= itemCallbackBatchingSize)
+@@ -739,9 +739,8 @@
+         }
+
+-        ManipulationItemData itemData;
+-        std::exchange(itemData, itemDataIterator->value);
++        auto itemData = WTF::move(itemDataIterator->value);
+         m_items.remove(itemDataIterator);
+
+-        if (auto failureOrNullopt = replace(itemData, itemToComplete.tokens, containersWithoutVisualOverflowBeforeReplacement)) {
++        if (auto failureOrNullopt = replace(*itemData, itemToComplete.tokens, containersWithoutVisualOverflowBeforeReplacement)) {
+             failures.append(ManipulationFailure { *frameID, itemID, i, *failureOrNullopt });
+             continue;
+--- a/Source/WebCore/loader/CrossOriginPreflightResultCache.h
++++ b/Source/WebCore/loader/CrossOriginPreflightResultCache.h
+@@ -77,5 +77,18 @@
+     CrossOriginPreflightResultCache();
+
+-    HashMap<std::tuple<PAL::SessionID, ClientOrigin, URL>, std::unique_ptr<CrossOriginPreflightResultCacheItem>> m_preflightHashMap;
++    using CacheKey = std::tuple<PAL::SessionID, ClientOrigin, URL>;
++    using StoredCacheKey = UniqueRef<CacheKey>;
++    struct CacheKeyHash {
++        static constexpr bool safeToCompareToEmptyOrDeleted = false;
++        static unsigned hash(const CacheKey& key) { return DefaultHash<CacheKey>::hash(key); }
++        static unsigned hash(const StoredCacheKey& key) { return hash(key.get()); }
++        static bool equal(const StoredCacheKey& a, const CacheKey& b) { return DefaultHash<CacheKey>::equal(a.get(), b); }
++        static bool equal(const StoredCacheKey& a, const StoredCacheKey& b) { return equal(a, b.get()); }
++        static void translate(StoredCacheKey* location, const CacheKey& key, unsigned)
++        {
++            std::construct_at(location, makeUniqueRefFromNonNullUniquePtr(std::make_unique<CacheKey>(key)));
++        }
++    };
++    HashMap<StoredCacheKey, std::unique_ptr<CrossOriginPreflightResultCacheItem>, CacheKeyHash> m_preflightHashMap;
+ };
+
+--- a/Source/WebCore/loader/CrossOriginPreflightResultCache.cpp
++++ b/Source/WebCore/loader/CrossOriginPreflightResultCache.cpp
+@@ -124,5 +124,8 @@
+ {
+     ASSERT_WITH_SECURITY_IMPLICATION(isMainThread());
+-    m_preflightHashMap.set(std::make_tuple(sessionID, origin, url), WTF::move(preflightResult));
++    auto entry = m_preflightHashMap.ensure<CacheKeyHash>(CacheKey { sessionID, origin, url }, [] {
++        return std::unique_ptr<CrossOriginPreflightResultCacheItem> { };
++    });
++    entry.iterator->value = WTF::move(preflightResult);
+ }
+
+@@ -130,5 +133,5 @@
+ {
+     ASSERT_WITH_SECURITY_IMPLICATION(isMainThread());
+-    auto it = m_preflightHashMap.find(std::make_tuple(sessionID, origin, url));
++    auto it = m_preflightHashMap.find<CacheKeyHash>(CacheKey { sessionID, origin, url });
+     if (it == m_preflightHashMap.end())
+         return false;
+--- a/Source/WebCore/page/LocalDOMWindow.h
++++ b/Source/WebCore/page/LocalDOMWindow.h
+@@ -496,5 +496,5 @@
+         std::optional<PerformanceEventTimingCandidate> keyPress { std::nullopt };
+     };
+-    HashMap<int64_t, PendingKeyDownState> m_pendingKeyDowns;
++    HashMap<int64_t, std::unique_ptr<PendingKeyDownState>> m_pendingKeyDowns;
+
+     EventTimingInteractionID m_userInteractionValue;
+--- a/Source/WebCore/page/LocalDOMWindow.cpp
++++ b/Source/WebCore/page/LocalDOMWindow.cpp
+@@ -2730,10 +2730,10 @@
+             return { };
+
+-        auto interactionID = it->value.keyDown.interactionID.isUnassigned() ? generateInteractionID() : it->value.keyDown.interactionID;
+-        it->value.keyDown.interactionID = interactionID;
+-        queueEventTimingCandidateForDispatch(it->value.keyDown);
+-        if (it->value.keyPress) {
+-            it->value.keyPress->interactionID = interactionID;
+-            queueEventTimingCandidateForDispatch(*it->value.keyPress);
++        auto interactionID = it->value->keyDown.interactionID.isUnassigned() ? generateInteractionID() : it->value->keyDown.interactionID;
++        it->value->keyDown.interactionID = interactionID;
++        queueEventTimingCandidateForDispatch(it->value->keyDown);
++        if (it->value->keyPress) {
++            it->value->keyPress->interactionID = interactionID;
++            queueEventTimingCandidateForDispatch(*it->value->keyPress);
+         }
+         m_pendingKeyDowns.remove(it);
+@@ -2743,7 +2743,7 @@
+     case EventType::compositionstart: {
+         for (auto& pendingEntry : m_pendingKeyDowns) {
+-            queueEventTimingCandidateForDispatch(pendingEntry.value.keyDown);
+-            if (pendingEntry.value.keyPress)
+-                queueEventTimingCandidateForDispatch(*pendingEntry.value.keyPress);
++            queueEventTimingCandidateForDispatch(pendingEntry.value->keyDown);
++            if (pendingEntry.value->keyPress)
++                queueEventTimingCandidateForDispatch(*pendingEntry.value->keyPress);
+         }
+         m_pendingKeyDowns.clear();
+@@ -2924,14 +2924,14 @@
+         auto it = m_pendingKeyDowns.find(keyCode);
+         if (it != m_pendingKeyDowns.end()) {
+-            it->value.keyDown.interactionID = generateInteractionIDWithoutIncreasingInteractionCount();
+-            queueEventTimingCandidateForDispatch(it->value.keyDown);
+-            if (it->value.keyPress) {
+-                it->value.keyPress->interactionID = it->value.keyDown.interactionID;
+-                queueEventTimingCandidateForDispatch(*it->value.keyPress);
++            it->value->keyDown.interactionID = generateInteractionIDWithoutIncreasingInteractionCount();
++            queueEventTimingCandidateForDispatch(it->value->keyDown);
++            if (it->value->keyPress) {
++                it->value->keyPress->interactionID = it->value->keyDown.interactionID;
++                queueEventTimingCandidateForDispatch(*it->value->keyPress);
+             }
+-            it->value = { .keyDown = entry };
++            *it->value = { .keyDown = entry };
+             return;
+         }
+-        m_pendingKeyDowns.set(keyCode, PendingKeyDownState { .keyDown = entry });
++        m_pendingKeyDowns.set(keyCode, std::make_unique<PendingKeyDownState>(PendingKeyDownState { .keyDown = entry }));
+         return;
+     }
+@@ -2948,5 +2948,5 @@
+             return;
+         }
+-        it->value.keyPress = entry;
++        it->value->keyPress = entry;
+         return;
+     }
+@@ -2964,9 +2964,9 @@
+
+     for (auto& keydownEntry : m_pendingKeyDowns) {
+-        if (!keydownEntry.value.keyDown.duration)
+-            keydownEntry.value.keyDown.duration = std::max(renderingTime - keydownEntry.value.keyDown.startTime, Seconds::fromMilliseconds(1));
+-
+-        if (keydownEntry.value.keyPress && !keydownEntry.value.keyPress->duration)
+-            keydownEntry.value.keyPress->duration = std::max(renderingTime - keydownEntry.value.keyPress->startTime, Seconds::fromMilliseconds(1));
++        if (!keydownEntry.value->keyDown.duration)
++            keydownEntry.value->keyDown.duration = std::max(renderingTime - keydownEntry.value->keyDown.startTime, Seconds::fromMilliseconds(1));
++
++        if (keydownEntry.value->keyPress && !keydownEntry.value->keyPress->duration)
++            keydownEntry.value->keyPress->duration = std::max(renderingTime - keydownEntry.value->keyPress->startTime, Seconds::fromMilliseconds(1));
+     }
+

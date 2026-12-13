@@ -1,0 +1,94 @@
+--- a/Source/WebCore/dom/Node.cpp
++++ b/Source/WebCore/dom/Node.cpp
+@@ -135,5 +135,9 @@
+     void* next;
+     void* renderer;
++#if CPU(CHERI_PURECAP)
++    CompactUniquePtrTuple<NodeRareData, uint16_t> rareDataWithBitfields;
++#else
+     uint8_t rareDataWithBitfields[8];
++#endif
+ };
+
+--- a/Source/WebCore/dom/ScriptExecutionContext.cpp
++++ b/Source/WebCore/dom/ScriptExecutionContext.cpp
+@@ -93,4 +93,6 @@
+ #include <JavaScriptCore/ScriptCallStack.h>
+ #include <JavaScriptCore/SourceTaintedness.h>
++#include <JavaScriptCore/CodeBlock.h>
++#include <JavaScriptCore/ScriptExecutable.h>
+ #include <JavaScriptCore/StackVisitor.h>
+ #include <JavaScriptCore/StrongInlines.h>
+@@ -374,9 +376,5 @@
+
+     URL sourceURL;
+-    JSC::StackVisitor::visit(topCallFrame, vm, [&sourceURL, position](auto& visitor) {
+-        if (visitor->isNativeFrame())
+-            return IterationStatus::Continue;
+-
+-        auto urlString = visitor->sourceURL();
++    auto visitSourceURL = [&sourceURL, position](String urlString) {
+         if (urlString.isEmpty())
+             return IterationStatus::Continue;
+@@ -388,5 +386,18 @@
+         sourceURL = WTF::move(newSourceURL);
+         return position == CallStackPosition::BottomMost ? IterationStatus::Continue : IterationStatus::Done;
++    };
++#if CPU(CHERI_PURECAP)
++    auto result = JSC::StackVisitor::visitFrom(topCallFrame, [&](const JSC::CallFrame& frame, size_t) {
++        auto* block = frame.isNativeCalleeFrame() ? nullptr : frame.codeBlock();
++        return !block || !block->ownerExecutable()
++            || visitSourceURL(block->ownerExecutable()->sourceURL()) == IterationStatus::Continue;
+     });
++    if (result != JSC::PurecapWalkResult::Complete && result != JSC::PurecapWalkResult::Stopped)
++        return { };
++#else
++    JSC::StackVisitor::visit(topCallFrame, vm, [&](auto& visitor) {
++        return visitor->isNativeFrame() ? IterationStatus::Continue : visitSourceURL(visitor->sourceURL());
++    });
++#endif
+     return sourceURL;
+ }
+--- a/Source/WebCore/page/Quirks.cpp
++++ b/Source/WebCore/page/Quirks.cpp
+@@ -96,4 +96,5 @@
+ #include "UserScriptTypes.h"
+ #include <JavaScriptCore/CodeBlock.h>
++#include <JavaScriptCore/ImplementationVisibility.h>
+ #include <JavaScriptCore/IdentifierInlines.h>
+ #include <JavaScriptCore/JSLock.h>
+@@ -787,14 +788,10 @@
+
+     bool sourceMatchesExpectedLength = false;
+-    JSC::StackVisitor::visit(callFrame, vm.get(), [&](auto& visitor) {
+-        if (visitor->isImplementationVisibilityPrivate())
+-            return IterationStatus::Continue;
+-
+-        auto* codeBlock = visitor->codeBlock();
++    auto visitCodeBlock = [&](JSC::CodeBlock* codeBlock) {
+         if (!codeBlock)
+             return IterationStatus::Continue;
+
+         auto* scriptExecutable = codeBlock->ownerExecutable();
+-        if (!scriptExecutable)
++        if (!scriptExecutable || scriptExecutable->implementationVisibility() != JSC::ImplementationVisibility::Public)
+             return IterationStatus::Continue;
+
+@@ -806,5 +803,17 @@
+         sourceMatchesExpectedLength = sourceCodeLength == 212053 || sourceCodeLength == 219192;
+         return IterationStatus::Done;
++    };
++#if CPU(CHERI_PURECAP)
++    auto result = JSC::StackVisitor::visitFrom(callFrame, [&](const JSC::CallFrame& frame, size_t) {
++        auto* block = frame.isNativeCalleeFrame() ? nullptr : frame.codeBlock();
++        return visitCodeBlock(block) == IterationStatus::Continue;
+     });
++    if (result != JSC::PurecapWalkResult::Complete && result != JSC::PurecapWalkResult::Stopped)
++        return { };
++#else
++    JSC::StackVisitor::visit(callFrame, vm.get(), [&](auto& visitor) {
++        return visitor->isImplementationVisibilityPrivate() ? IterationStatus::Continue : visitCodeBlock(visitor->codeBlock());
++    });
++#endif
+
+     if (!sourceMatchesExpectedLength)
