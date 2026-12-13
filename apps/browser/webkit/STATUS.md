@@ -544,3 +544,27 @@ companion targets alongside the static archive.
 The DOM and rendering target started compiling its precompiled header.
 Its active log is `build/webcore-dom-rendering.log`. Completion of the
 companion targets and full-page rendering are still pending.
+
+### Cairo PNG output smoke (2026-12-13)
+
+A loaded CHERI QEMU application painted a red Cairo surface, wrapped it in
+a WebCore `NativeImage`, and encoded it through WebCore's PNG output path.
+The probe decoded the PNG and verified its dimensions and RGBA pixel. The
+loaded-application harness passed. Evidence is in
+`build/runtime/newlib-purecap/webcore-cairo-image-smoke/qemu/result.json`.
+
+The DOM and rendering companion build passed its precompiled header and
+reached the unified DOM sources. Its log is `build/webcore-dom-rendering.log`.
+Page layout and rendering through the browser remain unverified.
+
+### WebCore image decoder runtime probe (2026-12-13)
+
+A loaded CHERI QEMU application linked the WebCore and JavaScriptCore
+archives and decoded PNG, JPEG, and WebP files through
+`WebCore::NativeImage`. It verified the dimensions and sampled a pixel
+from each resulting Cairo surface. The loaded-application harness passed.
+
+Evidence is in
+`build/runtime/newlib-purecap/webcore-image-decoder-smoke/qemu/result.json`.
+The DOM companion build is still compiling unified DOM sources in
+`build/webcore-dom-rendering.log`. Full-page rendering remains unverified.
