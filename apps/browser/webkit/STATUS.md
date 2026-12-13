@@ -533,3 +533,14 @@ rendering remain unverified.
 Evidence is in
 `build/runtime/newlib-purecap/webcore-archive-smoke/qemu/result.json`
 and `probe.map`. The archive build log is `build/webcore-full-cairo-png.log`.
+
+### WebCore companion build (2026-12-13)
+
+Ninja dry runs succeeded for `WebCoreDOMAndRendering`, `WebCoreStyle`,
+`WebCoreJSBindings`, and `WebCoreInspector`. The previous planning crash
+did not recur. The normal `--build-webcore` command now includes these
+companion targets alongside the static archive.
+
+The DOM and rendering target started compiling its precompiled header.
+Its active log is `build/webcore-dom-rendering.log`. Completion of the
+companion targets and full-page rendering are still pending.

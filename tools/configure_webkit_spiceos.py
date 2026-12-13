@@ -524,7 +524,8 @@ def main():
                   and checks.get('fold_replay', {}).get('passed', False)
                   and checks.get('llint_generation', {}).get('passed', False))
         check_name, targets, log_name = (
-            ('webcore_build', ['WebCore'], 'webcore-build.log') if args.build_webcore else
+            ('webcore_build', ['WebCore', 'WebCoreDOMAndRendering', 'WebCoreStyle',
+                               'WebCoreJSBindings', 'WebCoreInspector'], 'webcore-build.log') if args.build_webcore else
             ('javascriptcore_build', ['JavaScriptCore', 'JavaScriptCoreJIT'], 'javascriptcore-build.log')
         )
         checks[check_name] = {
