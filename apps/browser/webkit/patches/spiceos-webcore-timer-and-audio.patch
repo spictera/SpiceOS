@@ -1,0 +1,48 @@
+--- a/Source/WebCore/platform/Timer.cpp
++++ b/Source/WebCore/platform/Timer.cpp
+@@ -262,7 +262,7 @@
+     WeakPtr<TimerAlignment> timerAlignment;
+     double times[2];
+     void* pointers[2];
+-#if CPU(ADDRESS32)
++#if CPU(ADDRESS32) || CPU(CHERI_PURECAP)
+     uint8_t bitfields;
+ #endif
+ #if ASSERT_ENABLED || ENABLE(SECURITY_ASSERTIONS)
+@@ -272,9 +272,16 @@
+
+ static_assert(sizeof(Timer) == sizeof(SameSizeAsTimer), "Timer should stay small");
+
++#if CPU(CHERI_PURECAP)
++struct SameSizeAsDeferrableOneShotTimer {
++    SameSizeAsTimer timer;
++    double delay;
++};
++#else
+ struct SameSizeAsDeferrableOneShotTimer : public SameSizeAsTimer {
+     double delay;
+ };
++#endif
+
+ static_assert(sizeof(DeferrableOneShotTimer) == sizeof(SameSizeAsDeferrableOneShotTimer), "DeferrableOneShotTimer should stay small");
+
+--- a/Source/WebCore/platform/audio/AudioUtilities.cpp
++++ b/Source/WebCore/platform/audio/AudioUtilities.cpp
+@@ -27,6 +27,7 @@
+ #include "BitReader.h"
+ #include <array>
+ #include <random>
++#include <wtf/CryptographicallyRandomNumber.h>
+ #include <wtf/HashFunctions.h>
+ #include <wtf/MathExtras.h>
+ #include <wtf/StdLibExtras.h>
+@@ -82,8 +83,7 @@
+
+ void applyNoise(std::span<float> values, float standardDeviation)
+ {
+-    std::random_device device;
+-    std::mt19937 generator(device());
++    std::mt19937 generator(cryptographicallyRandomNumber<unsigned>());
+     std::normal_distribution<float> distribution(1, standardDeviation);
+
+     constexpr auto maximumTableSize = 2048;

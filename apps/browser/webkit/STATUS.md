@@ -365,3 +365,22 @@ copies the keys before invoking callbacks that may modify the map.
 The unified object containing `WebLockRegistry.cpp` passed the CHERI build.
 The full build resumed in `build/webcore-full-web-locks.log`. Web Locks
 runtime behavior and the final WebCore archive remain unverified.
+
+### Web Crypto and platform compile checks (2026-12-13)
+
+The full build passed the Web Locks registry and reached Web Crypto. The
+SpiceOS sysroot has no WebCore backend for the EC and RSA key types. The
+OpenSSL 3.5.10 source archive matched the published SHA-256 checksum and
+configured for the target. The first compile stopped at the missing
+`syslog.h`. A retry uses OpenSSL's existing `NO_SYSLOG` path, with logs
+under `build/runtime/newlib-purecap/openssl`. The library still needs
+target link and entropy checks before WebCore can use it.
+
+A keep-going build also exposed missing SpiceOS shared-memory support and
+two independent compile failures. The timer layout checks now account for
+the purecap capability tuple. Audio noise generation seeds its existing
+PRNG with WTF's random-number API. Both files compiled as RISC-V CHERI
+objects using WebCore's compiler flags.
+
+The keep-going log is `build/webcore-full-keep-going.log`. The WebCore
+archive and browser runtime remain unverified.

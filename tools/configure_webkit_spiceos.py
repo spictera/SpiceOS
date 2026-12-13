@@ -120,6 +120,11 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
                            cwd=destination, check=True)
             webcore_inputs.extend((web_locks_patch, webcore/'Modules/web-locks/WebLockRegistry.h',
                                    webcore/'Modules/web-locks/WebLockRegistry.cpp'))
+            timer_audio_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-timer-and-audio.patch'
+            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', timer_audio_patch],
+                           cwd=destination, check=True)
+            webcore_inputs.extend((timer_audio_patch, webcore/'platform/Timer.cpp',
+                                   webcore/'platform/audio/AudioUtilities.cpp'))
             port_dir = ROOT/'apps/browser/webkit/port'
             platform = webcore/'PlatformJSCOnly.cmake'
             shutil.copyfile(port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform)
