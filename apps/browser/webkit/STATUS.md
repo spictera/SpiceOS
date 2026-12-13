@@ -438,3 +438,64 @@ and the first Web Crypto unified source. The CMake build continues through
 the configuration-triggered dependency rebuild in
 `build/webcore-codecs-crypto-objects.log`. The WebCore archive and runtime
 remain unverified.
+
+### Codec and crypto runtime probe (2026-12-13)
+
+CMake built the three focused WebCore objects for image decoding, Cairo
+image output, and Web Crypto. The full WebCore build resumed in
+`build/webcore-full-codecs-crypto.log`.
+
+A loaded SpiceOS application in CHERI QEMU decoded PNG, JPEG, and WebP
+fixtures and checked their dimensions or pixel output. In the same run,
+OpenSSL generated random bytes, created a P-256 key, signed a message with
+SHA-256, and verified the signature. The loaded-application harness passed,
+including startup and cleanup. The probe exercised the target libraries
+directly. The final WebCore archive and browser-level integration remain
+unverified.
+
+Evidence is in
+`build/runtime/newlib-purecap/webcore-dependency-runtime/qemu/result.json`
+and its companion `serial.log`.
+
+### Shared memory runtime probe (2026-12-13)
+
+A loaded application in CHERI QEMU exercised WebCore's SpiceOS shared-memory
+backend. The probe checked zero-filled allocation, a read-only view with
+write permission removed, rejection of a writable mapping from a read-only
+handle, and isolation of a private copy. The read-only view remained usable
+after the original writer was released. The loaded-application harness passed.
+
+Evidence is in
+`build/runtime/newlib-purecap/webcore-shared-memory-runtime/qemu/result.json`.
+The full WebCore target is still rebuilding dependencies after the codec and
+OpenSSL configuration changes. Its log is `build/webcore-full-codecs-crypto.log`.
+
+### DNS bridge runtime probe (2026-12-13)
+
+A loaded application in CHERI QEMU checked WebCore's IPv4 and IPv6 literal
+parsing, loopback and unspecified addresses, and IPv4 prefix comparison.
+A WTF worker then resolved a numeric IPv4 address through the SpiceOS
+networking service and verified the reply bytes. The loaded-application
+harness passed. Hostname resolution and the asynchronous WebCore queue
+remain unverified.
+
+Evidence is in
+`build/runtime/newlib-purecap/webcore-dns-runtime/qemu/result.json`.
+The running full build has compiled the new crypto and image codec objects
+and reached WebCore's generated sources.
+
+### Source restaging and precompiled headers (2026-12-13)
+
+A restage briefly exposed pristine `QualifiedName.h` and `Color.h` to the
+running build. Seven objects failed because Clang's precompiled header had
+been built from the patched versions. The keep-going build continued after
+the patched files were restored.
+
+The staging tool now applies WebCore patches in a separate directory and
+publishes the finished files. It keeps identical files in place and updates
+the timestamps of changed files so Ninja can rebuild their dependents.
+Two isolated staging passes verified that an unchanged header retained its
+inode and timestamp and a deliberately changed header was restored.
+The check is in `build/webcore-repeat-stage-check.log`. The current build
+continues in `build/webcore-full-codecs-crypto.log`. The affected objects
+still need a clean retry before the archive can link.

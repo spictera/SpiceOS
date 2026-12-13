@@ -78,6 +78,7 @@ if (spiceos_webcore_blockers)
     message(FATAL_ERROR "SpiceOS WebCore dependencies: ${spiceos_webcore_blockers}")
 endif ()
 
+find_package(OpenSSL QUIET)
 find_package(Cairo QUIET)
 find_package(Fontconfig QUIET)
 find_package(Freetype QUIET)

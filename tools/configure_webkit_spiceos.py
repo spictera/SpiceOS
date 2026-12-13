@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Configure and build JavaScriptCore or WebCore with an isolated SPICEOS toolchain."""
 import argparse
+import filecmp
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ import shlex
 import sys
 import shutil
 import subprocess
+import tempfile
 from probe_newlib_runtime import FLAGS, ROOT, run
 from build_webkit_runtime import REVISION, stage_bmalloc
 from webkit_offset_table import replay_table
@@ -34,6 +36,26 @@ def mismatched_source_link(source, destination):
     return None
 
 
+def publish_source_tree(staged, destination):
+    if not destination.exists():
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        staged.rename(destination)
+        return
+
+    for source in staged.rglob('*'):
+        target = destination / source.relative_to(staged)
+        if source.is_symlink():
+            if not target.is_symlink() or source.readlink() != target.readlink():
+                source.replace(target)
+        elif source.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+        elif target.is_symlink() or not target.is_file() or not filecmp.cmp(source, target, shallow=False):
+            # The archive carries commit timestamps. Changed inputs must be
+            # newer than objects built from the previous staged source.
+            source.touch()
+            source.replace(target)
+
+
 def stage_cmake_source(source, destination, overlay, build_pal=False, configure_webcore=False):
     """Copy CMake configuration, symlink unchanged source without editing upstream."""
     destination.mkdir(exist_ok=True)
@@ -54,116 +76,121 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
         if webcore.is_symlink():
             raise RuntimeError('WebCore staging requires an isolated output directory')
         tree = 'Source/WebCore' if configure_webcore else 'Source/WebCore/PAL'
-        with subprocess.Popen(['git', '-C', source, 'archive', REVISION, tree], stdout=subprocess.PIPE) as archive:
-            subprocess.run(['tar', '-xf', '-', '-C', destination], stdin=archive.stdout, check=True)
-            if archive.wait():
-                raise RuntimeError(f'Could not stage pinned {tree}')
-        if configure_webcore:
-            patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-purecap-color-and-name.patch'
-            subprocess.run(['patch', '--batch', '--forward', '-p1', '-i', patch],
-                           cwd=destination, check=True)
-            # Capability pointers double the plain pointer members, so the
-            # upstream allocation-size budgets no longer hold on purecap.
-            budget_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-purecap-size-budgets.patch'
-            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', budget_patch],
-                           cwd=destination, check=True)
-            webcore_inputs.extend((budget_patch, webcore/'css/query/GenericMediaQueryTypes.h',
-                                   webcore/'style/RuleFeature.h'))
-            webcore_inputs.extend((patch, webcore/'dom/QualifiedName.h',
-                                         webcore/'platform/graphics/Color.h'))
-            platform_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-platform-headers.patch'
-            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', platform_patch],
-                           cwd=destination, check=True)
-            webcore_inputs.extend((platform_patch, webcore/'accessibility/AXCoreObject.h',
-                                   webcore/'platform/graphics/MeshGradient.h'))
-            dom_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-purecap-dom-and-workers.patch'
-            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', dom_patch],
-                           cwd=destination, check=True)
-            webcore_inputs.extend((dom_patch, webcore/'dom/Document.cpp',
-                                   webcore/'workers/service/server/SWServer.h',
-                                   webcore/'workers/service/server/SWServer.cpp'))
-            setters_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-dom-setters.patch'
-            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', setters_patch],
-                           cwd=destination, check=True)
-            webcore_inputs.extend((setters_patch, webcore/'bindings/js/JSDOMAttribute.h'))
-            address_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-ip-address.patch'
-            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', address_patch],
-                           cwd=destination, check=True)
-            webcore_inputs.extend((address_patch, webcore/'platform/network/DNS.h',
-                                   webcore/'platform/network/DNS.cpp'))
-            dns_queue_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-dns-queue.patch'
-            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', dns_queue_patch],
-                           cwd=destination, check=True)
-            webcore_inputs.extend((dns_queue_patch, webcore/'platform/network/DNSResolveQueue.cpp'))
-            idb_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-idb-result-map.patch'
-            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', idb_patch],
-                           cwd=destination, check=True)
-            webcore_inputs.extend((idb_patch, webcore/'Modules/indexeddb/IDBTransaction.h',
-                                   webcore/'Modules/indexeddb/IDBTransaction.cpp'))
-            idb_server_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-idb-server-map.patch'
-            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', idb_server_patch],
-                           cwd=destination, check=True)
-            webcore_inputs.extend((idb_server_patch, webcore/'Modules/indexeddb/server/IDBServer.h',
-                                   webcore/'Modules/indexeddb/server/IDBServer.cpp'))
-            weblocks_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-weblocks-map.patch'
-            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', weblocks_patch],
-                           cwd=destination, check=True)
-            webcore_inputs.extend((weblocks_patch, webcore/'Modules/web-locks/WebLockRegistry.h',
-                                   webcore/'Modules/web-locks/WebLockRegistry.cpp'))
-            byte_order_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-byte-order.patch'
-            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', byte_order_patch],
-                           cwd=destination, check=True)
-            webcore_inputs.extend((byte_order_patch, webcore/'Modules/push-api/PushMessageCrypto.cpp',
-                                   webcore/'platform/graphics/WOFFFileFormat.cpp'))
-            web_locks_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-weblocks-map.patch'
-            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', web_locks_patch],
-                           cwd=destination, check=True)
-            webcore_inputs.extend((web_locks_patch, webcore/'Modules/web-locks/WebLockRegistry.h',
-                                   webcore/'Modules/web-locks/WebLockRegistry.cpp'))
-            timer_audio_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-timer-and-audio.patch'
-            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', timer_audio_patch],
-                           cwd=destination, check=True)
-            webcore_inputs.extend((timer_audio_patch, webcore/'platform/Timer.cpp',
-                                   webcore/'platform/audio/AudioUtilities.cpp'))
-            shared_memory_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-shared-memory.patch'
-            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', shared_memory_patch],
-                           cwd=destination, check=True)
-            webcore_inputs.extend((shared_memory_patch, webcore/'platform/SharedMemory.h',
-                                   webcore/'platform/network/BlobRegistryImpl.cpp'))
-            hevc_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-hevc-sps.patch'
-            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', hevc_patch],
-                           cwd=destination, check=True)
-            webcore_inputs.extend((hevc_patch, webcore/'platform/graphics/HEVCUtilities.h',
-                                   webcore/'platform/graphics/HEVCUtilities.cpp'))
-            port_dir = ROOT/'apps/browser/webkit/port'
-            platform = webcore/'PlatformJSCOnly.cmake'
-            shutil.copyfile(port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform)
-            pal_platform = webcore/'PAL/pal/PlatformJSCOnly.cmake'
-            shutil.copyfile(port_dir/'cmake/SpiceOSPALPlatform.cmake', pal_platform)
-            webcore_inputs.extend((port_dir/'cmake/SpiceOSPALPlatform.cmake', pal_platform))
-            resources = webcore/'platform/network/spiceos'
-            resources.mkdir(exist_ok=True)
-            for entry in sorted((port_dir/'resources').iterdir()):
-                target = resources/entry.name
-                shutil.copyfile(entry, target)
-                webcore_inputs.extend((entry, target))
-            webcore_inputs.extend((port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform))
-            coders = webcore/'platform/WebCorePersistentCoders.cpp'
-            original = coders.read_text()
-            anchor = '#elif PLATFORM(WIN)\n\nvoid Coder<WebCore::CertificateInfo>::encodeForPersistence'
-            if original.count(anchor) != 1:
-                raise RuntimeError('Pinned certificate persistence selection changed')
-            coders.write_text(original.replace(anchor, anchor.replace('PLATFORM(WIN)', 'PLATFORM(WIN) || OS(SPICEOS)')))
-            webcore_inputs.append(coders)
-            webcore_cmake = webcore / 'CMakeLists.txt'
-            original = webcore_cmake.read_text()
-            anchor = 'else ()\n    list(APPEND WebCore_LIBRARIES OpenGL::GLES)'
-            if original.count(anchor) != 1:
-                raise RuntimeError('Pinned WebCore OpenGL link selection changed')
-            webcore_cmake.write_text(original.replace(anchor,
-                'elseif (NOT CMAKE_SYSTEM_NAME STREQUAL "SPICEOS" OR ENABLE_WEBGL)\n'
-                '    list(APPEND WebCore_LIBRARIES OpenGL::GLES)'))
-            webcore_inputs.append(webcore_cmake)
+        # Patch an isolated extraction so the active tree never sees pristine
+        # headers during restaging. Preserve unchanged files and their timestamps.
+        with tempfile.TemporaryDirectory(dir=destination) as temporary:
+            staging = Path(temporary)
+            webcore = staging / 'Source/WebCore'
+            with subprocess.Popen(['git', '-C', source, 'archive', REVISION, tree], stdout=subprocess.PIPE) as archive:
+                subprocess.run(['tar', '-xf', '-', '-C', staging], stdin=archive.stdout, check=True)
+                if archive.wait():
+                    raise RuntimeError(f'Could not stage pinned {tree}')
+            if configure_webcore:
+                patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-purecap-color-and-name.patch'
+                subprocess.run(['patch', '--batch', '--forward', '-p1', '-i', patch],
+                               cwd=staging, check=True)
+                # Capability pointers double the plain pointer members, so the
+                # upstream allocation-size budgets no longer hold on purecap.
+                budget_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-purecap-size-budgets.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', budget_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((budget_patch, webcore/'css/query/GenericMediaQueryTypes.h',
+                                       webcore/'style/RuleFeature.h'))
+                webcore_inputs.extend((patch, webcore/'dom/QualifiedName.h',
+                                             webcore/'platform/graphics/Color.h'))
+                platform_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-platform-headers.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', platform_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((platform_patch, webcore/'accessibility/AXCoreObject.h',
+                                       webcore/'platform/graphics/MeshGradient.h'))
+                dom_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-purecap-dom-and-workers.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', dom_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((dom_patch, webcore/'dom/Document.cpp',
+                                       webcore/'workers/service/server/SWServer.h',
+                                       webcore/'workers/service/server/SWServer.cpp'))
+                setters_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-dom-setters.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', setters_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((setters_patch, webcore/'bindings/js/JSDOMAttribute.h'))
+                address_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-ip-address.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', address_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((address_patch, webcore/'platform/network/DNS.h',
+                                       webcore/'platform/network/DNS.cpp'))
+                dns_queue_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-dns-queue.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', dns_queue_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((dns_queue_patch, webcore/'platform/network/DNSResolveQueue.cpp'))
+                idb_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-idb-result-map.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', idb_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((idb_patch, webcore/'Modules/indexeddb/IDBTransaction.h',
+                                       webcore/'Modules/indexeddb/IDBTransaction.cpp'))
+                idb_server_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-idb-server-map.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', idb_server_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((idb_server_patch, webcore/'Modules/indexeddb/server/IDBServer.h',
+                                       webcore/'Modules/indexeddb/server/IDBServer.cpp'))
+                byte_order_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-byte-order.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', byte_order_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((byte_order_patch, webcore/'Modules/push-api/PushMessageCrypto.cpp',
+                                       webcore/'platform/graphics/WOFFFileFormat.cpp'))
+                web_locks_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-weblocks-map.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', web_locks_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((web_locks_patch, webcore/'Modules/web-locks/WebLockRegistry.h',
+                                       webcore/'Modules/web-locks/WebLockRegistry.cpp'))
+                timer_audio_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-timer-and-audio.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', timer_audio_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((timer_audio_patch, webcore/'platform/Timer.cpp',
+                                       webcore/'platform/audio/AudioUtilities.cpp'))
+                shared_memory_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-shared-memory.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', shared_memory_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((shared_memory_patch, webcore/'platform/SharedMemory.h',
+                                       webcore/'platform/network/BlobRegistryImpl.cpp'))
+                hevc_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-hevc-sps.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', hevc_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((hevc_patch, webcore/'platform/graphics/HEVCUtilities.h',
+                                       webcore/'platform/graphics/HEVCUtilities.cpp'))
+                port_dir = ROOT/'apps/browser/webkit/port'
+                platform = webcore/'PlatformJSCOnly.cmake'
+                shutil.copyfile(port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform)
+                pal_platform = webcore/'PAL/pal/PlatformJSCOnly.cmake'
+                shutil.copyfile(port_dir/'cmake/SpiceOSPALPlatform.cmake', pal_platform)
+                webcore_inputs.extend((port_dir/'cmake/SpiceOSPALPlatform.cmake', pal_platform))
+                resources = webcore/'platform/network/spiceos'
+                resources.mkdir(exist_ok=True)
+                for entry in sorted((port_dir/'resources').iterdir()):
+                    target = resources/entry.name
+                    shutil.copyfile(entry, target)
+                    webcore_inputs.extend((entry, target))
+                webcore_inputs.extend((port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform))
+                coders = webcore/'platform/WebCorePersistentCoders.cpp'
+                original = coders.read_text()
+                anchor = '#elif PLATFORM(WIN)\n\nvoid Coder<WebCore::CertificateInfo>::encodeForPersistence'
+                if original.count(anchor) != 1:
+                    raise RuntimeError('Pinned certificate persistence selection changed')
+                coders.write_text(original.replace(anchor, anchor.replace('PLATFORM(WIN)', 'PLATFORM(WIN) || OS(SPICEOS)')))
+                webcore_inputs.append(coders)
+                webcore_cmake = webcore / 'CMakeLists.txt'
+                original = webcore_cmake.read_text()
+                anchor = 'else ()\n    list(APPEND WebCore_LIBRARIES OpenGL::GLES)'
+                if original.count(anchor) != 1:
+                    raise RuntimeError('Pinned WebCore OpenGL link selection changed')
+                webcore_cmake.write_text(original.replace(anchor,
+                    'elseif (NOT CMAKE_SYSTEM_NAME STREQUAL "SPICEOS" OR ENABLE_WEBGL)\n'
+                    '    list(APPEND WebCore_LIBRARIES OpenGL::GLES)'))
+                webcore_inputs.append(webcore_cmake)
+            publish_source_tree(staging / tree, destination / tree)
+            webcore_inputs = [
+                destination / path.relative_to(staging) if path.is_relative_to(staging) else path
+                for path in webcore_inputs
+            ]
     for entry in (source / 'Source').iterdir():
         target = staged_source / entry.name
         if entry.name == 'cmake':

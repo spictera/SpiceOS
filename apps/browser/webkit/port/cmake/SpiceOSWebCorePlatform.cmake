@@ -26,6 +26,10 @@ set_source_files_properties(platform/network/spiceos/SpiceOSDNS.c PROPERTIES
 include(platform/OpenSSL.cmake)
 list(APPEND WebCore_LIBRARIES OpenSSL::Crypto)
 
+if (USE_OPENSSL)
+    include(platform/OpenSSL.cmake)
+endif ()
+
 if (USE_CAIRO)
     find_package(JPEG REQUIRED)
     find_package(PNG REQUIRED)
