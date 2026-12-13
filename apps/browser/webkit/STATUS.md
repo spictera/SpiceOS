@@ -321,3 +321,32 @@ CMake built the C bridge, the C++ backend, and the unified object containing
 C bridge symbol. The full WebCore build resumed with output in
 `build/webcore-full-dns-queue.log`. Live DNS behavior and the final WebCore
 archive remain unverified.
+
+### IndexedDB hash tables (2026-12-13)
+
+The full build passed the DNS queue and stopped at IndexedDB's transaction
+result map. Its 208-byte entries exceeded WTF's 150-byte limit on purecap.
+The transaction patch stores each result behind a `UniqueRef` and preserves
+completion order.
+
+The server database map also exceeded the limit at 176 bytes because the
+database identifier was stored inline. The revised patch owns the identifier
+through a `UniqueRef` and hashes and compares its contents. A lookup reuses
+the existing database, and a new database is allocated only on insertion.
+
+Both IndexedDB unified objects passed the focused CHERI build. The full
+WebCore build resumed in `build/webcore-full-idb.log`. The WebCore archive
+and IndexedDB runtime behavior remain unverified.
+
+### Network byte order (2026-12-13)
+
+The full build passed IndexedDB and stopped at `PushMessageCrypto.cpp`
+because the SpiceOS SDK lacks `ntohs`. The Push API now reads the two-byte
+padding length directly in network order. WOFF conversion also depended on
+the socket byte-order functions and now uses the C++ endian utilities for
+16-bit and 32-bit font fields.
+
+Both unified objects compiled for CHERI. Host checks covered padding
+boundaries and compared the WOFF conversions with the socket functions.
+The full build resumed in `build/webcore-full-byte-order.log`. The WebCore
+archive and browser runtime remain unverified.

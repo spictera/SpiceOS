@@ -1,0 +1,36 @@
+--- a/Source/WebCore/Modules/web-locks/WebLockRegistry.h
++++ b/Source/WebCore/Modules/web-locks/WebLockRegistry.h
+@@ -77,7 +77,13 @@
+     Ref<PerOriginRegistry> ensureRegistryForOrigin(PAL::SessionID, const ClientOrigin&);
+     RefPtr<PerOriginRegistry> existingRegistryForOrigin(PAL::SessionID, const ClientOrigin&) const;
+ 
++#if CPU(CHERI_PURECAP)
++    /* A pair key plus a capability WeakPtr exceeds WTF's 150-byte HashTable
++     * rehash budget on purecap; keep the bucket at one capability. */
++    HashMap<std::pair<PAL::SessionID, ClientOrigin>, RefPtr<PerOriginRegistry>> m_perOriginRegistries;
++#else
+     HashMap<std::pair<PAL::SessionID, ClientOrigin>, WeakPtr<PerOriginRegistry>> m_perOriginRegistries;
++#endif
+ };
+ 
+ } // namespace WebCore
+--- a/Source/WebCore/Modules/web-locks/WebLockRegistry.cpp
++++ b/Source/WebCore/Modules/web-locks/WebLockRegistry.cpp
+@@ -100,7 +100,7 @@
+ 
+ auto LocalWebLockRegistry::ensureRegistryForOrigin(PAL::SessionID sessionID, const ClientOrigin& clientOrigin) -> Ref<PerOriginRegistry>
+ {
+-    if (RefPtr existingRegistry = m_perOriginRegistries.get({ sessionID, clientOrigin }))
++    if (auto* existingRegistry = m_perOriginRegistries.get({ sessionID, clientOrigin }).get())
+         return *existingRegistry;
+ 
+     return PerOriginRegistry::create(*this, sessionID, clientOrigin);
+@@ -108,7 +108,7 @@
+ 
+ auto LocalWebLockRegistry::existingRegistryForOrigin(PAL::SessionID sessionID, const ClientOrigin& clientOrigin) const -> RefPtr<PerOriginRegistry>
+ {
+-    return m_perOriginRegistries.get({ sessionID, clientOrigin });
++    return m_perOriginRegistries.get({ sessionID, clientOrigin }).get();
+ }
+ 
+ Ref<LocalWebLockRegistry::PerOriginRegistry> LocalWebLockRegistry::PerOriginRegistry::create(LocalWebLockRegistry& globalRegistry, PAL::SessionID sessionID, const ClientOrigin& clientOrigin)

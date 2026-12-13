@@ -1,0 +1,99 @@
+--- a/Source/WebCore/Modules/push-api/PushMessageCrypto.cpp
++++ b/Source/WebCore/Modules/push-api/PushMessageCrypto.cpp
+@@ -28,7 +28,6 @@
+
+ #include "PushCrypto.h"
+ #include <array>
+-#include <wtf/ByteOrder.h>
+ #include <wtf/CryptographicallyRandomNumber.h>
+ #include <wtf/StdLibExtras.h>
+ #include <wtf/text/ASCIILiteral.h>
+@@ -194,12 +193,8 @@
+     if (span.size() < 2)
+         return SIZE_MAX;
+
+-    uint16_t paddingLength;
+-    memcpySpan(asMutableByteSpan(paddingLength), span.first(2));
+-    paddingLength = ntohs(paddingLength);
+-
++    uint16_t paddingLeft = (static_cast<uint16_t>(span[0]) << 8) | span[1];
+     size_t current = 2;
+-    uint16_t paddingLeft = paddingLength;
+     while (current < span.size() && span[current] == 0x0 && paddingLeft) {
+         ++current;
+         --paddingLeft;
+--- a/Source/WebCore/platform/graphics/WOFFFileFormat.cpp
++++ b/Source/WebCore/platform/graphics/WOFFFileFormat.cpp
+@@ -29,7 +29,7 @@
+ #include "SharedBuffer.h"
+
+ #if !HAVE(WOFF_SUPPORT)
+-#include <wtf/ByteOrder.h>
++#include <bit>
+ #include <zlib.h>
+ #if USE(WOFF2)
+ #include <woff2/decode.h>
+@@ -41,6 +41,14 @@
+
+ #if !HAVE(WOFF_SUPPORT)
+
++template<typename T>
++static T woffBigEndian(T value)
++{
++    if constexpr (std::endian::native == std::endian::little)
++        return std::byteswap(value);
++    return value;
++}
++
+ static bool readUInt32(SharedBuffer& buffer, size_t& offset, uint32_t& value)
+ {
+     ASSERT_ARG(offset, offset <= buffer.size());
+@@ -48,7 +56,7 @@
+         return false;
+
+     memcpySpan(asMutableByteSpan(value), buffer.span().subspan(offset, sizeof(value)));
+-    value = ntohl(value);
++    value = woffBigEndian(value);
+     offset += sizeof(value);
+
+     return true;
+@@ -61,7 +69,7 @@
+         return false;
+
+     memcpySpan(asMutableByteSpan(value), buffer.span().subspan(offset, sizeof(value)));
+-    value = ntohs(value);
++    value = woffBigEndian(value);
+     offset += sizeof(value);
+
+     return true;
+@@ -69,13 +77,13 @@
+
+ static bool writeUInt32(Vector<uint8_t>& vector, uint32_t value)
+ {
+-    uint32_t bigEndianValue = htonl(value);
++    uint32_t bigEndianValue = woffBigEndian(value);
+     return vector.tryAppend(asByteSpan(bigEndianValue));
+ }
+
+ static bool writeUInt16(Vector<uint8_t>& vector, uint16_t value)
+ {
+-    uint16_t bigEndianValue = htons(value);
++    uint16_t bigEndianValue = woffBigEndian(value);
+     return vector.tryAppend(asByteSpan(bigEndianValue));
+ }
+
+@@ -258,10 +266,10 @@
+
+         // Write an sfnt table directory entry.
+         auto sfntTableDirectoryEntry = spanReinterpretCast<uint32_t>(sfnt.mutableSubspan(sfntTableDirectoryCursor, 4 * sizeof(uint32_t)));
+-        sfntTableDirectoryEntry[0] = htonl(tableTag);
+-        sfntTableDirectoryEntry[1] = htonl(tableOrigChecksum);
+-        sfntTableDirectoryEntry[2] = htonl(sfnt.size());
+-        sfntTableDirectoryEntry[3] = htonl(tableOrigLength);
++        sfntTableDirectoryEntry[0] = woffBigEndian(tableTag);
++        sfntTableDirectoryEntry[1] = woffBigEndian(tableOrigChecksum);
++        sfntTableDirectoryEntry[2] = woffBigEndian(static_cast<uint32_t>(sfnt.size()));
++        sfntTableDirectoryEntry[3] = woffBigEndian(tableOrigLength);
+         sfntTableDirectoryCursor += 4 * sizeof(uint32_t);
+
+         if (tableCompLength == tableOrigLength) {
