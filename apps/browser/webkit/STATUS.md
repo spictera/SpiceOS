@@ -619,3 +619,21 @@ is in `build/runtime/newlib-purecap/webcore-pal-digest-smoke/qemu/result.json`.
 `Quirks.cpp` passed a focused CHERI syntax check. The serial DOM retry
 compiled its precompiled header and is building the six affected unified
 objects. The full companion build and page rendering remain unverified.
+
+### Companion parser smoke and document link (2026-12-13)
+
+The CHERI QEMU HTML parser smoke passed again using the normal
+`WebCoreDOMAndRendering` objects and the generated entity table in the
+WebCore archive. Evidence is in
+`build/runtime/newlib-purecap/webcore-companion-html-smoke/qemu/result.json`.
+
+A separate probe that creates an `HTMLDocument` and checks its parsed
+element compiled. Linking it with the currently available objects exposed
+unbuilt WebCore companion symbols and JavaScriptCore bytecode and LLInt
+symbols. The normal `--build-webcore` command now also builds the upstream
+`JavaScriptCoreJIT` object target, which supplies those interpreter
+companion objects even with JIT execution disabled.
+
+The serial DOM retry compiled the Node, ScriptExecutionContext, and text
+manipulation objects. The remaining retry, document link, and full-page
+rendering are pending.
