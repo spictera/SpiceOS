@@ -1,0 +1,40 @@
+--- a/Source/WebCore/platform/graphics/HEVCUtilities.h
++++ b/Source/WebCore/platform/graphics/HEVCUtilities.h
+@@ -26,6 +26,7 @@
+ #pragma once
+
+ #include <array>
++#include <memory>
+ #include <optional>
+ #include <span>
+ #include <wtf/Forward.h>
+@@ -210,7 +211,7 @@
+     NODELETE const PpsState* pps(uint16_t ppsId) const;
+     NODELETE const SpsState* sps(uint16_t spsId) const;
+
+-    HashMap<uint32_t, SpsState> m_sps;
++    HashMap<uint32_t, std::unique_ptr<const SpsState>> m_sps;
+     HashMap<uint32_t, PpsState> m_pps;
+     std::optional<int32_t> m_lastSliceQPDelta;
+     std::optional<uint16_t> m_lastSlicePpsId;
+--- a/Source/WebCore/platform/graphics/HEVCUtilities.cpp
++++ b/Source/WebCore/platform/graphics/HEVCUtilities.cpp
+@@ -1613,7 +1613,7 @@
+     case HEVCNaluType::Sps:
+         if (slice.size() >= hevcNaluHeaderSize) {
+             if (auto spsState = parseSps(slice.subspan(hevcNaluHeaderSize)))
+-                m_sps.set(spsState->spsId, WTF::move(*spsState));
++                m_sps.set(spsState->spsId, std::make_unique<const SpsState>(WTF::move(*spsState)));
+         }
+         break;
+     case HEVCNaluType::Pps:
+@@ -1649,8 +1649,7 @@
+
+ const HEVCBitstreamParser::SpsState* HEVCBitstreamParser::sps(uint16_t id) const
+ {
+-    auto it = m_sps.find(id);
+-    return it == m_sps.end() ? nullptr : &it->value;
++    return m_sps.get(id);
+ }
+
+ void HEVCBitstreamParser::parseBitstream(std::span<const uint8_t> bitstream)

@@ -401,3 +401,40 @@ and `build/webcore-full-shared-memory.log`.
 The OpenSSL build progressed past the console UI and stopped at `lstat`.
 It is retrying with `no-posix-io`. Web Crypto and image decoding still
 block the complete WebCore build. Runtime behavior remains unverified.
+
+### Image codecs and OpenSSL staging (2026-12-13)
+
+The keep-going build passed shared-memory consumers and stopped in the
+image and Web Crypto objects. The target sysroot now contains libpng 1.6.59,
+libjpeg-turbo 3.2.1, and libwebp 1.6.0. Their sources matched the pinned
+checksums, and a CHERI executable linked against all three libraries.
+Cairo was rebuilt with PNG output. WebCore now includes its upstream image
+decoders, with AVIF and JPEG XL selected only when their libraries are found.
+
+OpenSSL 3.5.10 built after disabling the Linux AF_ALG engine. The SpiceOS
+patch uses the Exec entropy adapter, newlib's aligned allocator, and
+disables OpenSSL environment overrides where POSIX credential queries are
+unavailable. The target link probe resolved RNG and EC key generation.
+WebCore and PAL now select the upstream OpenSSL implementations.
+
+The staging tools are `tools/build_webcore_image_codecs.py` and
+`tools/build_webcore_openssl.py`. Configuration passed and the focused
+build is in `build/webcore-codecs-crypto-objects.log`. The crypto and image
+runtime checks and final WebCore archive remain unverified.
+
+### HEVC parameter storage (2026-12-13)
+
+The image build reached the HEVC utilities in the same unified source as
+the image decoder. The HEVC sequence parameter map stored 192-byte entries,
+exceeding WTF's 150-byte limit on purecap. It now stores each parsed sequence
+parameter set behind an owning pointer and retains the existing numeric
+lookup key and replacement behavior.
+
+The patch applied cleanly to the pinned source. Focused CHERI syntax checks
+passed for the unified graphics source, the scalable image decoder, PNG,
+JPEG, WebP, OpenSSL RSA keys, and PAL's OpenSSL digest. Earlier focused
+objects also compiled for Cairo image output
+and the first Web Crypto unified source. The CMake build continues through
+the configuration-triggered dependency rebuild in
+`build/webcore-codecs-crypto-objects.log`. The WebCore archive and runtime
+remain unverified.

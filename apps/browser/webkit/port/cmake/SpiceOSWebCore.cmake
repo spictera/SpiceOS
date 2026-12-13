@@ -6,6 +6,8 @@ if (TARGET SQLite::SQLite3 AND NOT TARGET SQLite3::SQLite3)
     add_library(SQLite3::SQLite3 ALIAS SQLite::SQLite3)
 endif ()
 find_package(ZLIB QUIET)
+set(OPENSSL_USE_STATIC_LIBS TRUE)
+find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
 include(CheckCSourceCompiles)
 include(CMakePushCheckState)
 
@@ -43,6 +45,21 @@ spiceos_check_webcore_library(ZLIB::ZLIB SPICEOS_WEBCORE_ZLIB_LINK [=[
         return compress(output, &size, (const unsigned char *)"SpiceOS", 7);
     }
 ]=])
+spiceos_check_webcore_library(OpenSSL::Crypto SPICEOS_WEBCORE_OPENSSL_LINK [=[
+    #include <openssl/evp.h>
+    #include <openssl/rand.h>
+    int main(void) {
+        unsigned char bytes[32];
+        EVP_PKEY *key = EVP_PKEY_Q_keygen(0, 0, "EC", "prime256v1");
+        int success = key && RAND_bytes(bytes, sizeof(bytes)) == 1;
+        EVP_PKEY_free(key);
+        return !success;
+    }
+]=])
+if (NOT SPICEOS_WEBCORE_OPENSSL_LINK)
+    message(FATAL_ERROR "SpiceOS WebCore target OpenSSL failed to link")
+endif ()
+SET_AND_EXPOSE_TO_BUILD(USE_OPENSSL ON)
 
 set(spiceos_webcore_blockers)
 if (NOT GPERF_EXECUTABLE)
@@ -91,6 +108,10 @@ if (TARGET Cairo::Cairo AND TARGET Fontconfig::Fontconfig AND TARGET Freetype::F
         }
     ]=])
     if (SPICEOS_WEBCORE_CAIRO_FONTCONFIG_LINK)
+        find_package(AVIF QUIET)
+        find_package(JPEGXL QUIET)
+        SET_AND_EXPOSE_TO_BUILD(USE_AVIF ${AVIF_FOUND})
+        SET_AND_EXPOSE_TO_BUILD(USE_JPEGXL ${JPEGXL_FOUND})
         SET_AND_EXPOSE_TO_BUILD(USE_CAIRO ON)
         SET_AND_EXPOSE_TO_BUILD(USE_FREETYPE ON)
         SET_AND_EXPOSE_TO_BUILD(USE_HARFBUZZ ON)

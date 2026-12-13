@@ -94,6 +94,8 @@ libdir = 'lib'
         cairo_options = ['-Dfreetype=enabled']
         if (target / 'lib/pkgconfig/fontconfig.pc').is_file():
             cairo_options.append('-Dfontconfig=enabled')
+        if (target / 'lib/pkgconfig/libpng.pc').is_file():
+            cairo_options.append('-Dpng=enabled')
         for source, options in (
             (pixman, ['-Dtests=disabled', '-Ddemos=disabled']),
             (cairo, cairo_options),

@@ -130,9 +130,17 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
                            cwd=destination, check=True)
             webcore_inputs.extend((shared_memory_patch, webcore/'platform/SharedMemory.h',
                                    webcore/'platform/network/BlobRegistryImpl.cpp'))
+            hevc_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-hevc-sps.patch'
+            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', hevc_patch],
+                           cwd=destination, check=True)
+            webcore_inputs.extend((hevc_patch, webcore/'platform/graphics/HEVCUtilities.h',
+                                   webcore/'platform/graphics/HEVCUtilities.cpp'))
             port_dir = ROOT/'apps/browser/webkit/port'
             platform = webcore/'PlatformJSCOnly.cmake'
             shutil.copyfile(port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform)
+            pal_platform = webcore/'PAL/pal/PlatformJSCOnly.cmake'
+            shutil.copyfile(port_dir/'cmake/SpiceOSPALPlatform.cmake', pal_platform)
+            webcore_inputs.extend((port_dir/'cmake/SpiceOSPALPlatform.cmake', pal_platform))
             resources = webcore/'platform/network/spiceos'
             resources.mkdir(exist_ok=True)
             for entry in sorted((port_dir/'resources').iterdir()):
