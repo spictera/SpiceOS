@@ -1,0 +1,108 @@
+--- a/Source/WebCore/Modules/indexeddb/server/IDBServer.h
++++ b/Source/WebCore/Modules/indexeddb/server/IDBServer.h
+@@ -35,6 +35,7 @@
+ #include <pal/SessionID.h>
+ #include <wtf/CrossThreadTaskHandler.h>
+ #include <wtf/HashMap.h>
++#include <wtf/UniqueRef.h>
+ #include <wtf/RefPtr.h>
+ #include <wtf/TZoneMalloc.h>
+
+@@ -116,7 +117,20 @@
+     void removeDatabasesWithOriginsForVersion(const Vector<SecurityOriginData>&, const String&);
+
+     HashMap<IDBConnectionIdentifier, Ref<IDBConnectionToClient>> m_connectionMap;
+-    HashMap<IDBDatabaseIdentifier, std::unique_ptr<UniqueIDBDatabase>> m_uniqueIDBDatabaseMap;
++    // The full identifier makes an inline map entry too large on purecap.
++    using DatabaseMapKey = UniqueRef<IDBDatabaseIdentifier>;
++    struct DatabaseMapHash {
++        static constexpr bool safeToCompareToEmptyOrDeleted = false;
++        static unsigned hash(const IDBDatabaseIdentifier& key) { return DefaultHash<IDBDatabaseIdentifier>::hash(key); }
++        static unsigned hash(const DatabaseMapKey& key) { return hash(key.get()); }
++        static bool equal(const DatabaseMapKey& a, const IDBDatabaseIdentifier& b) { return a.get() == b; }
++        static bool equal(const DatabaseMapKey& a, const DatabaseMapKey& b) { return equal(a, b.get()); }
++        static void translate(DatabaseMapKey* location, const IDBDatabaseIdentifier& key, unsigned)
++        {
++            std::construct_at(location, makeUniqueRefFromNonNullUniquePtr(std::make_unique<IDBDatabaseIdentifier>(key)));
++        }
++    };
++    HashMap<DatabaseMapKey, std::unique_ptr<UniqueIDBDatabase>, DatabaseMapHash> m_uniqueIDBDatabaseMap;
+
+     HashMap<IDBDatabaseConnectionIdentifier, WeakPtr<UniqueIDBDatabaseConnection>> m_databaseConnections;
+     HashMap<IDBResourceIdentifier, WeakPtr<UniqueIDBDatabaseTransaction>> m_transactions;
+--- a/Source/WebCore/Modules/indexeddb/server/IDBServer.cpp
++++ b/Source/WebCore/Modules/indexeddb/server/IDBServer.cpp
+@@ -114,9 +114,9 @@
+ {
+     ASSERT_WITH_SECURITY_IMPLICATION(!isMainThread());
+
+-    auto uniqueIDBDatabase = m_uniqueIDBDatabaseMap.add(identifier, nullptr);
+-    if (uniqueIDBDatabase.isNewEntry)
+-        uniqueIDBDatabase.iterator->value = makeUnique<UniqueIDBDatabase>(*this, identifier);
++    auto uniqueIDBDatabase = m_uniqueIDBDatabaseMap.ensure<DatabaseMapHash>(identifier, [&] {
++        return makeUnique<UniqueIDBDatabase>(*this, identifier);
++    });
+
+     return *uniqueIDBDatabase.iterator->value;
+ }
+@@ -172,7 +172,7 @@
+
+     IDBDatabaseIdentifier databaseIdentifier;
+     {
+-        CheckedPtr database = m_uniqueIDBDatabaseMap.get(requestData.databaseIdentifier());
++        CheckedPtr database = m_uniqueIDBDatabaseMap.get<DatabaseMapHash>(requestData.databaseIdentifier());
+         if (!database)
+             database = &getOrCreateUniqueIDBDatabase(requestData.databaseIdentifier());
+
+@@ -181,7 +181,7 @@
+             return;
+         databaseIdentifier = database->identifier();
+     }
+-    m_uniqueIDBDatabaseMap.remove(databaseIdentifier);
++    m_uniqueIDBDatabaseMap.remove<DatabaseMapHash>(databaseIdentifier);
+ }
+
+ void IDBServer::abortTransaction(const IDBResourceIdentifier& transactionIdentifier)
+@@ -395,7 +395,7 @@
+             return;
+         databaseIdentifier = database->identifier();
+     }
+-    m_uniqueIDBDatabaseMap.remove(databaseIdentifier);
++    m_uniqueIDBDatabaseMap.remove<DatabaseMapHash>(databaseIdentifier);
+ }
+
+ void IDBServer::commitTransaction(const IDBResourceIdentifier& transactionIdentifier, uint64_t handledRequestResultsCount)
+@@ -451,7 +451,7 @@
+             return;
+         databaseIdentifier = database->identifier();
+     }
+-    m_uniqueIDBDatabaseMap.remove(databaseIdentifier);
++    m_uniqueIDBDatabaseMap.remove<DatabaseMapHash>(databaseIdentifier);
+ }
+
+ void IDBServer::abortOpenAndUpgradeNeeded(IDBDatabaseConnectionIdentifier databaseConnectionIdentifier, const std::optional<IDBResourceIdentifier>& transactionIdentifier)
+@@ -493,7 +493,7 @@
+
+     IDBDatabaseIdentifier databaseIdentifier;
+     {
+-        CheckedPtr uniqueIDBDatabase = m_uniqueIDBDatabaseMap.get(requestData.databaseIdentifier());
++        CheckedPtr uniqueIDBDatabase = m_uniqueIDBDatabaseMap.get<DatabaseMapHash>(requestData.databaseIdentifier());
+         if (!uniqueIDBDatabase)
+             return;
+
+@@ -503,7 +503,7 @@
+
+         databaseIdentifier = uniqueIDBDatabase->identifier();
+     }
+-    m_uniqueIDBDatabaseMap.remove(databaseIdentifier);
++    m_uniqueIDBDatabaseMap.remove<DatabaseMapHash>(databaseIdentifier);
+ }
+
+ static void getDatabaseNameAndVersionFromOriginDirectory(const String& directory, HashSet<String>& excludedDatabasePaths, Vector<IDBDatabaseNameAndVersion>& result)
+@@ -615,5 +615,5 @@
+     for (auto& database : openDatabases) {
+         database->immediateClose();
+-        m_uniqueIDBDatabaseMap.remove(database->identifier());
++        m_uniqueIDBDatabaseMap.remove<DatabaseMapHash>(database->identifier());
+     }
+ }

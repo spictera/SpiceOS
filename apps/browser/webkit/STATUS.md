@@ -512,3 +512,24 @@ Cairo built with PNG support now links through `PNG::PNG` in the
 Cairo/Fontconfig probe. The repeated target link check passed, and the
 codec-enabled WebCore retry uses `build/webcore-full-cairo-png.log`.
 The final archive and browser integration remain unverified.
+
+### WebCore archive and HTML parser smoke (2026-12-13)
+
+The codec-enabled CHERI build completed and produced `lib/libWebCore.a`
+with 259 members. The required IndexedDB server patch was restored to
+keep isolated staging reproducible.
+
+A loaded SpiceOS application in CHERI QEMU parsed a signed HTML integer,
+rejected invalid input, and decoded the named entity `amp`. The app linked
+the generated entity table from the WebCore archive and three separately
+compiled parser objects. The loaded-application harness passed.
+
+The upstream static CMake target provides the DOM and rendering objects
+separately. Ninja 1.13.2 segfaulted while planning the selected companion
+objects, so the smoke probe compiled the three parser sources directly with
+WebCore's target flags. The DOM and rendering companion build and full-page
+rendering remain unverified.
+
+Evidence is in
+`build/runtime/newlib-purecap/webcore-archive-smoke/qemu/result.json`
+and `probe.map`. The archive build log is `build/webcore-full-cairo-png.log`.
