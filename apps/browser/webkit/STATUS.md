@@ -568,3 +568,24 @@ Evidence is in
 `build/runtime/newlib-purecap/webcore-image-decoder-smoke/qemu/result.json`.
 The DOM companion build is still compiling unified DOM sources in
 `build/webcore-dom-rendering.log`. Full-page rendering remains unverified.
+### Full WebCore archive built (2026-12-13)
+
+The full WebCore target finished all 591 objects. The IndexedDB result map
+fix held, and a stale `.ninja_deps` file that crashed ninja was removed.
+
+The build then stopped at the crypto key sources: `PlatformRSAKeyContainer`
+and `PlatformECKeyContainer` were undefined because no crypto backend was
+selected for SPICEOS. The OpenSSL 3 sysroot library was already linked and
+checked, but WebCore never received the backend's source list. The platform
+adapter now includes `platform/OpenSSL.cmake` whenever `USE_OPENSSL` is on,
+which adds the OpenSSL crypto key implementations and registers the
+`PlatformRSAKeyContainer` and `PlatformECKeyContainer` types. The staged
+toolchain was refreshed and `USE_OPENSSL` remained on.
+
+After the refresh the whole target built clean: `libWebCore.a`,
+`libJavaScriptCore.a`, `libWTF.a`, `libPAL.a`, and `libbmalloc.a` now exist
+in the build's `lib` directory. The evidence report
+`build/runtime/newlib-purecap/webkit-webcore/report.json` passes.
+
+Linking a browser application against these archives and running it under
+CHERI QEMU remain unverified.
