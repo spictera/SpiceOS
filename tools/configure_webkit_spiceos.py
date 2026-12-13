@@ -125,6 +125,11 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
                            cwd=destination, check=True)
             webcore_inputs.extend((timer_audio_patch, webcore/'platform/Timer.cpp',
                                    webcore/'platform/audio/AudioUtilities.cpp'))
+            shared_memory_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-shared-memory.patch'
+            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', shared_memory_patch],
+                           cwd=destination, check=True)
+            webcore_inputs.extend((shared_memory_patch, webcore/'platform/SharedMemory.h',
+                                   webcore/'platform/network/BlobRegistryImpl.cpp'))
             port_dir = ROOT/'apps/browser/webkit/port'
             platform = webcore/'PlatformJSCOnly.cmake'
             shutil.copyfile(port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform)

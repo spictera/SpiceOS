@@ -384,3 +384,20 @@ objects using WebCore's compiler flags.
 
 The keep-going log is `build/webcore-full-keep-going.log`. The WebCore
 archive and browser runtime remain unverified.
+
+### In-process shared memory (2026-12-13)
+
+WebCore's SpiceOS shared-memory handles now retain their backing allocation
+in process. Read-only views strip CHERI write permissions. A copy-on-write
+request makes a private copy immediately. The backend has no cross-process
+handle transport. Blob data stays in memory on SpiceOS, where WTF cannot
+create writable file mappings.
+
+The shared-memory implementation and the Blob registry unified object
+compiled in CHERI capability mode. The focused SharedBuffer, SharedTimebase, and ShareableBitmap consumer
+objects also compiled, and the keep-going build resumed. Their logs are `build/webcore-shared-memory-consumers.log`
+and `build/webcore-full-shared-memory.log`.
+
+The OpenSSL build progressed past the console UI and stopped at `lstat`.
+It is retrying with `no-posix-io`. Web Crypto and image decoding still
+block the complete WebCore build. Runtime behavior remains unverified.

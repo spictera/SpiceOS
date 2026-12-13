@@ -1,0 +1,74 @@
+--- a/Source/WebCore/platform/SharedMemory.h
++++ b/Source/WebCore/platform/SharedMemory.h
+@@ -30,6 +30,7 @@
+ #include <wtf/ArgumentCoder.h>
+ #include <wtf/Forward.h>
+ #include <wtf/Platform.h>
++#include <wtf/RefPtr.h>
+ #include <wtf/ThreadSafeRefCounted.h>
+
+ #if USE(UNIX_DOMAIN_SOCKETS)
+@@ -53,6 +54,7 @@
+ class FragmentedSharedBuffer;
+ class ProcessIdentity;
+ class SharedBuffer;
++class SharedMemory;
+
+ enum class MemoryLedger : uint8_t { None, Default, Network, Media, Graphics, Neural };
+ enum class SharedMemoryProtection : bool { ReadOnly, ReadWrite };
+@@ -68,6 +70,8 @@
+         MachSendRight;
+ #elif OS(WINDOWS)
+         Win32Handle;
++#elif OS(SPICEOS)
++        RefPtr<SharedMemory>;
+ #endif
+
+     // Note: this function should not be used to share writable arbitrary malloc memory to
+@@ -152,6 +156,11 @@
+     MachSendRight createSendRight(Protection) const;
+ #endif
+
++#if OS(SPICEOS)
++    static RefPtr<SharedMemory> createView(Ref<SharedMemory>&&, Protection);
++    RefPtr<SharedMemory> m_backingMemory;
++    Protection m_spiceOSProtection { Protection::ReadWrite };
++#endif
+     size_t m_size;
+     void* m_data;
+ #if PLATFORM(COCOA)
+--- a/Source/WebCore/platform/network/BlobRegistryImpl.cpp
++++ b/Source/WebCore/platform/network/BlobRegistryImpl.cpp
+@@ -134,6 +134,7 @@
+     addBlobData(url.string(), WTF::move(blobData));
+ }
+
++#if !OS(SPICEOS)
+ static FileSystem::MappedFileData storeInMappedFileData(const String& path, std::span<const uint8_t> data)
+ {
+     auto mappedFileData = FileSystem::createMappedFileData(path, data.size());
+@@ -153,11 +154,16 @@
+     return workQueue.get();
+ }
+
++#endif
++
+ Ref<DataSegment> BlobRegistryImpl::createDataSegment(Vector<uint8_t>&& movedData, BlobData& blobData)
+ {
+     ASSERT(isMainThread());
+
+     auto data = DataSegment::create(WTF::move(movedData));
++#if OS(SPICEOS)
++    UNUSED_PARAM(blobData);
++#else
+     if (m_fileDirectory.isEmpty())
+         return data;
+
+@@ -173,6 +179,7 @@
+             blobData->replaceData(data.get(), WTF::move(newData));
+         });
+     });
++#endif
+     return data;
+ }
+

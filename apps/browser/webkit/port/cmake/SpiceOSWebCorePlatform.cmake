@@ -14,6 +14,7 @@ list(APPEND WebCore_SOURCES
     platform/network/spiceos/DNSResolveQueueSpiceOS.cpp
     platform/network/spiceos/ResourceRequest.cpp
     platform/network/spiceos/ResourceResponse.cpp
+    platform/network/spiceos/SharedMemorySpiceOS.cpp
     platform/network/spiceos/SpiceOSDNS.c
 )
 
