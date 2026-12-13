@@ -78,8 +78,8 @@ if (spiceos_webcore_blockers)
     message(FATAL_ERROR "SpiceOS WebCore dependencies: ${spiceos_webcore_blockers}")
 endif ()
 
-find_package(OpenSSL QUIET)
 find_package(Cairo QUIET)
+find_package(PNG REQUIRED)
 find_package(Fontconfig QUIET)
 find_package(Freetype QUIET)
 find_package(HarfBuzz QUIET COMPONENTS ICU)
@@ -89,7 +89,7 @@ if (TARGET Cairo::Cairo AND TARGET Fontconfig::Fontconfig AND TARGET Freetype::F
     AND TARGET HarfBuzz::HarfBuzz AND TARGET HarfBuzz::ICU AND TARGET ICU::uc AND TARGET ICU::data
     AND SPICEOS_PIXMAN_LIBRARY)
     set_property(TARGET Cairo::Cairo APPEND PROPERTY INTERFACE_LINK_LIBRARIES
-        "${SPICEOS_PIXMAN_LIBRARY}" Fontconfig::Fontconfig Freetype::Freetype ZLIB::ZLIB)
+        "${SPICEOS_PIXMAN_LIBRARY}" Fontconfig::Fontconfig Freetype::Freetype PNG::PNG ZLIB::ZLIB)
     set_property(TARGET Fontconfig::Fontconfig APPEND PROPERTY INTERFACE_LINK_LIBRARIES
         Freetype::Freetype LibXml2::LibXml2 ZLIB::ZLIB)
     set_property(TARGET HarfBuzz::HarfBuzz APPEND PROPERTY INTERFACE_LINK_LIBRARIES

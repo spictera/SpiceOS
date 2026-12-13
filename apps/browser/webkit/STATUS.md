@@ -499,3 +499,16 @@ inode and timestamp and a deliberately changed header was restored.
 The check is in `build/webcore-repeat-stage-check.log`. The current build
 continues in `build/webcore-full-codecs-crypto.log`. The affected objects
 still need a clean retry before the archive can link.
+
+### Restored source and Cairo link check (2026-12-13)
+
+The keep-going build linked JavaScriptCore and PAL. An incomplete restage
+had left WebCore without its Web Locks, timer, audio, and shared-memory
+fixes. The missing Web Locks patch was restored, the complete patched
+tree was staged in isolation, and the active sources were repaired.
+
+A fresh CMake configure exposed an incomplete static Cairo link interface.
+Cairo built with PNG support now links through `PNG::PNG` in the
+Cairo/Fontconfig probe. The repeated target link check passed, and the
+codec-enabled WebCore retry uses `build/webcore-full-cairo-png.log`.
+The final archive and browser integration remain unverified.
