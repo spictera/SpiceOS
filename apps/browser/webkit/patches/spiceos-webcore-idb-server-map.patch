@@ -1,0 +1,16 @@
+--- a/Source/WebCore/Modules/indexeddb/server/IDBServer.h
++++ b/Source/WebCore/Modules/indexeddb/server/IDBServer.h
+@@ -116,7 +116,13 @@
+     void removeDatabasesWithOriginsForVersion(const Vector<SecurityOriginData>&, const String&);
+
+     HashMap<IDBConnectionIdentifier, Ref<IDBConnectionToClient>> m_connectionMap;
++#if CPU(CHERI_PURECAP)
++    /* The capability-bearing UniqueIDBDatabase pointer doubles the map entry
++     * size on purecap, past WTF's 150-byte HashTable rehash budget. */
++    HashMap<IDBDatabaseIdentifier, UniqueRef<UniqueIDBDatabase>> m_uniqueIDBDatabaseMap;
++#else
+     HashMap<IDBDatabaseIdentifier, std::unique_ptr<UniqueIDBDatabase>> m_uniqueIDBDatabaseMap;
++#endif
+
+     HashMap<IDBDatabaseConnectionIdentifier, WeakPtr<UniqueIDBDatabaseConnection>> m_databaseConnections;
+     HashMap<IDBResourceIdentifier, WeakPtr<UniqueIDBDatabaseTransaction>> m_transactions;
