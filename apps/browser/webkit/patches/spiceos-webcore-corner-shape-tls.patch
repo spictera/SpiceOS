@@ -1,0 +1,49 @@
+--- a/Source/WebCore/platform/graphics/CornerShapeUtilities.cpp
++++ b/Source/WebCore/platform/graphics/CornerShapeUtilities.cpp
+@@ -152,13 +152,18 @@
+     double magnitude = std::abs(superellipseParameter);
+ 
++#if OS(SPICEOS)
++    // The loaded application runtime has no ELF thread-local storage.
++    double convexHalfCorner = std::pow(0.5, std::pow(0.5, magnitude));
++#else
+     static thread_local double lastMagnitude = std::numeric_limits<double>::quiet_NaN();
+-    static thread_local double lastConvexHalfCorner = 0.0;
++    static thread_local double convexHalfCorner = 0.0;
+     if (magnitude != lastMagnitude) {
+         double exponent = std::pow(0.5, magnitude);
+-        lastConvexHalfCorner = std::pow(0.5, exponent);
++        convexHalfCorner = std::pow(0.5, exponent);
+         lastMagnitude = magnitude;
+     }
+-
+-    return superellipseParameter < 0.0 ? 1.0 - lastConvexHalfCorner : lastConvexHalfCorner;
++#endif
++
++    return superellipseParameter < 0.0 ? 1.0 - convexHalfCorner : convexHalfCorner;
+ }
+ 
+@@ -303,8 +308,10 @@
+ static SuperellipseBezierHandles superellipseBezierHandles(double parameter)
+ {
++#if !OS(SPICEOS)
+     static thread_local double lastParameter = std::numeric_limits<double>::quiet_NaN();
+     static thread_local SuperellipseBezierHandles lastResult { };
+     if (parameter == lastParameter)
+         return lastResult;
++#endif
+ 
+     static constexpr std::array<double, 7> fitCoefficients {
+@@ -319,7 +326,10 @@
+     double halfCorner = normalizedSuperellipseHalfCorner(parameter);
+ 
++    SuperellipseBezierHandles result { handleA, handleB, halfCorner };
++#if !OS(SPICEOS)
+     lastParameter = parameter;
+-    lastResult = { handleA, handleB, halfCorner };
+-    return lastResult;
++    lastResult = result;
++#endif
++    return result;
+ }
+ 

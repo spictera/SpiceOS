@@ -219,6 +219,10 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
                                cwd=staging, check=True)
                 webcore_inputs.extend((timing_patch, webcore/'platform/animation/TimingFunction.h',
                                        webcore/'platform/animation/TimingFunction.cpp'))
+                corner_shape_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-corner-shape-tls.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', corner_shape_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((corner_shape_patch, webcore/'platform/graphics/CornerShapeUtilities.cpp'))
                 port_dir = ROOT/'apps/browser/webkit/port'
                 platform = webcore/'PlatformJSCOnly.cmake'
                 shutil.copyfile(port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform)
