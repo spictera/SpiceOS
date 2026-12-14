@@ -789,3 +789,28 @@ sample reduced the object text reported by `llvm-size` from 1,010,211 to
 Substituting that object in the external-ICU link with safe code folding
 reduced the mapped span by 0.25 MiB, to 93.60 MiB. This measures a single
 translation unit. The production compiler flags are unchanged.
+
+### ICU locale and system appearance (2026-12-14)
+
+The SpiceOS WebCore source list now builds WebKit's ICU locale
+implementation. The appearance overlay adds the generic theme singleton
+and a fallback for CSS system fonts using WebKit's standard family,
+16 CSS pixels, and normal weight. The fallback uses a single set of
+defaults until SpiceOS exposes system font preferences to WebCore.
+
+The ICU locale object compiled for CHERI and exports `Locale::create()`.
+The targeted build logs are
+`build/webcore-document-appearance-build.log` and
+`build/webcore-document-theme-font-build.log`.
+
+The generic theme and font objects also compiled, and the diagnostic
+document relink resolved all four locale and appearance symbols. LLD
+still reports 70 distinct undefined symbols and the loader size assertion.
+The document QEMU smoke remains blocked. Link evidence is in
+`build/runtime/newlib-purecap/webcore-document-size-analysis/system-appearance.log`.
+
+Two loaded CHERI QEMU probes passed. They verified French decimal
+formatting and the generic theme singleton and its preference defaults.
+The CSS system font fallback was compile- and link-checked. QEMU evidence
+is in `build/runtime/newlib-purecap/webcore-document-locale-smoke/qemu/result.json`
+and `build/runtime/newlib-purecap/webcore-document-appearance-smoke/qemu/result.json`.

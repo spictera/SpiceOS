@@ -17,6 +17,7 @@ list(APPEND WebCore_SOURCES
     platform/network/spiceos/SharedMemorySpiceOS.cpp
     platform/network/spiceos/SpiceOSDNS.c
     platform/text/Hyphenation.cpp
+    platform/text/LocaleICU.cpp
 )
 
 set_source_files_properties(platform/network/spiceos/SpiceOSDNS.c PROPERTIES

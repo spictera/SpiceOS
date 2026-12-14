@@ -1,0 +1,47 @@
+--- a/Source/WebCore/platform/Theme.cpp
++++ b/Source/WebCore/platform/Theme.cpp
+@@ -30,7 +30,19 @@
+ #include "FloatPoint.h"
+ #include "GraphicsContext.h"
++#if OS(SPICEOS)
++#include <wtf/NeverDestroyed.h>
++#endif
+ #include <wtf/text/WTFString.h>
+ 
+ namespace WebCore {
++
++#if OS(SPICEOS)
++Theme& Theme::singleton()
++{
++    class SpiceOSTheme final : public Theme { };
++    static NeverDestroyed<SpiceOSTheme> theme;
++    return theme;
++}
++#endif
+ 
+ void Theme::drawNamedImage(const String& name, GraphicsContext& context, const FloatSize& size) const
+--- a/Source/WebCore/platform/graphics/SystemFontDatabase.cpp
++++ b/Source/WebCore/platform/graphics/SystemFontDatabase.cpp
+@@ -28,8 +28,22 @@
+ 
+ #include "FontCache.h"
++#if OS(SPICEOS)
++#include "WebKitFontFamilyNames.h"
++#endif
+ 
+ namespace WebCore {
+ 
+ SystemFontDatabase::SystemFontDatabase() = default;
++
++#if OS(SPICEOS)
++auto SystemFontDatabase::platformSystemFontShorthandInfo(FontShorthand) -> SystemFontShorthandInfo
++{
++    return { WebKitFontFamilyNames::standardFamily, 16, normalWeightValue() };
++}
++
++void SystemFontDatabase::platformInvalidate()
++{
++}
++#endif
+ 
+ #if !PLATFORM(COCOA)
