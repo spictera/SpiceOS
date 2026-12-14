@@ -223,6 +223,11 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
                 subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', corner_shape_patch],
                                cwd=staging, check=True)
                 webcore_inputs.extend((corner_shape_patch, webcore/'platform/graphics/CornerShapeUtilities.cpp'))
+                script_scope_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-script-scope-tls.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', script_scope_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((script_scope_patch, webcore/'dom/ScriptDisallowedScope.h',
+                                       webcore/'dom/ContainerNode.cpp'))
                 port_dir = ROOT/'apps/browser/webkit/port'
                 platform = webcore/'PlatformJSCOnly.cmake'
                 shutil.copyfile(port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform)

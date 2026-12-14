@@ -941,3 +941,19 @@ and the 64 MiB image limit. Evidence is in
 A loaded CHERI QEMU probe passed for convex and concave contours,
 including their bounds and interior containment. Evidence is in
 `build/runtime/newlib-purecap/webcore-document-corners-smoke/qemu/result.json`.
+
+### Script scope thread storage (2026-12-14)
+
+WebCore's script-disallowed scope counter now uses WTF's thread-specific
+storage on SpiceOS. The storage key is initialized once, and each
+thread retains its own counter for nested scopes. Inspector, JavaScript
+bindings, style, and DOM objects use this counter. The existing build
+has 31 consumer objects that still reference its old ELF TLS symbol and
+need recompilation before the document link can verify the migration.
+
+A focused loaded CHERI QEMU probe compiled the staged counter definition
+with the WebCore header and passed main-thread and worker isolation,
+nested scopes, and restoration when scopes ended. The normal DOM
+producer rebuild is in `build/webcore-document-script-scope-build.log`.
+Focused QEMU evidence is in
+`build/runtime/newlib-purecap/webcore-document-script-scope-focused/qemu/result.json`.

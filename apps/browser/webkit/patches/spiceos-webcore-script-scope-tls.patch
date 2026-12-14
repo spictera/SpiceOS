@@ -1,0 +1,41 @@
+--- a/Source/WebCore/dom/ScriptDisallowedScope.h
++++ b/Source/WebCore/dom/ScriptDisallowedScope.h
+@@ -172,5 +172,7 @@
+ 
+ private:
+-#if OS(WINDOWS) || PLATFORM(PLAYSTATION)
++#if OS(SPICEOS)
++    WEBCORE_EXPORT static unsigned& count();
++#elif OS(WINDOWS) || PLATFORM(PLAYSTATION)
+     // A thread_local data member cannot be dllexport.
+     WEBCORE_EXPORT static unsigned& count();
+--- a/Source/WebCore/dom/ContainerNode.cpp
++++ b/Source/WebCore/dom/ContainerNode.cpp
+@@ -76,4 +76,10 @@
+ #include "AsyncNodeDeletionQueueInlines.h"
+ 
++#if OS(SPICEOS)
++#include <mutex>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/ThreadSpecific.h>
++#endif
++
+ namespace WebCore {
+ 
+@@ -90,5 +96,15 @@
+ static void dispatchChildRemovalEvents(Ref<Node>&);
+ 
+-#if OS(WINDOWS) || PLATFORM(PLAYSTATION)
++#if OS(SPICEOS)
++unsigned& ScriptDisallowedScope::count()
++{
++    static LazyNeverDestroyed<ThreadSpecific<unsigned, CanBeGCThread::True>> counter;
++    static std::once_flag initializeCounter;
++    std::call_once(initializeCounter, [] {
++        counter.construct();
++    });
++    return *counter.get();
++}
++#elif OS(WINDOWS) || PLATFORM(PLAYSTATION)
+ unsigned& ScriptDisallowedScope::count()
+ {
