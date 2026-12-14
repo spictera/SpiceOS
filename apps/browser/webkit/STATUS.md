@@ -738,8 +738,29 @@ operations, file and directory classification, directory enumeration,
 missing entries, and unavailable modification timestamps. Evidence is in
 `build/runtime/newlib-purecap/webcore-document-directory-smoke/qemu/result.json`.
 
-The document relink resolved all eight filesystem symbols. LLD now
-reports 83 distinct unresolved symbols, including pasteboard,
-accessibility, audio, and TLS. The document image and its QEMU smoke
+The document relink resolved all eight filesystem symbols. LLD reported
+82 distinct undefined symbols, including pasteboard, accessibility,
+audio, and TLS, plus the loader size assertion. The document image and its QEMU smoke
 remain blocked. Link evidence is in
 `build/runtime/newlib-purecap/webcore-document-directory-relink/link.log`.
+
+### Generic platform defaults and document image size (2026-12-14)
+
+The SpiceOS source lists now include WebKit's monotonic PAL clock,
+non-Mac kill ring fallback, and hyphenation fallback. The focused CHERI
+QEMU probe exercised clock start and stop, the empty kill ring fallback,
+and disabled automatic hyphenation. Results are in
+`build/runtime/newlib-purecap/webcore-document-defaults-smoke/qemu/result.json`.
+A diagnostic relink with the rebuilt PAL archive and the compiled
+hyphenation object resolved all eight associated symbols and left 74
+distinct undefined symbols.
+
+The link map also measures a 129.47 MiB application memory span against
+the 64 MiB image limit enforced by the linker script and loader. LLD's
+safe identical-code folding reduced the diagnostic span to 125.47 MiB.
+The original map attributes about 31.57 MiB of read-only data to ICU's
+embedded data package. Text accounts for 68.42 MiB and capability
+relocations for 13.12 MiB. The loader limit and release flags are
+unchanged. Evidence is in
+`build/runtime/newlib-purecap/webcore-document-size-analysis/`.
+The full document QEMU smoke remains blocked on symbols and image size.
