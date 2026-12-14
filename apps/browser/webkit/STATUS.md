@@ -637,3 +637,14 @@ companion objects even with JIT execution disabled.
 The serial DOM retry compiled the Node, ScriptExecutionContext, and text
 manipulation objects. The remaining retry, document link, and full-page
 rendering are pending.
+
+### DOM retry passed (2026-12-13)
+
+All six corrected DOM and rendering objects compiled in the normal CHERI
+build. The remaining companion targets are building with two jobs in
+`build/webcore-all-companions.log`.
+
+The document probe is now reproducible through
+`tools/link_webcore_document_smoke.py`. Its compile-only check passed, and
+its link check correctly reported the missing JavaScriptCore companion
+objects. The complete executable link and QEMU document check are pending.

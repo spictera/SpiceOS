@@ -1,0 +1,15 @@
+--- a/Source/JavaScriptCore/interpreter/CallFrame.h
++++ b/Source/JavaScriptCore/interpreter/CallFrame.h
+@@ -117,6 +117,12 @@
+ #if defined(JSC_PURECAP_FRAME_EXPERIMENT) && defined(JSC_PURECAP_REGISTER_EXPERIMENT) && defined(JSC_PURECAP_JSVALUE_EXPERIMENT) && defined(JSC_PURECAP_VALUE_EXPERIMENT)
+ #include "PurecapFrameStack.h"
+
++/* WebCore bindings use this to walk up to the entry frame. With no JIT the
++ * interpreter publishes the active frame on the VM, so read it from there. */
++#define DECLARE_CALL_FRAME(vm) (JSC::CallFrame*)(vm).topCallFrame
++
++#define DECLARE_WASM_CALL_FRAME(instance) DECLARE_CALL_FRAME(instance->vm())
++
+ namespace JSC {
+
+ inline CallSiteIndex CallFrame::callSiteIndex() const

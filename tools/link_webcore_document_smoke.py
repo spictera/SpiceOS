@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Build a loaded SpiceOS application that parses HTML into a WebCore document."""
+
+import argparse
+import json
+from pathlib import Path
+import shlex
+import subprocess
+import tempfile
+
+from probe_newlib_runtime import FLAGS, ROOT, run
+
+
+COMPANIONS = ('JavaScriptCoreJIT', 'WebCoreDOMAndRendering', 'WebCoreStyle',
+              'WebCoreJSBindings', 'WebCoreInspector')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--sdk', type=Path, required=True)
+    parser.add_argument('--candidate', type=Path, required=True)
+    parser.add_argument('--webkit-build', type=Path, required=True)
+    parser.add_argument('--header', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--compile-only', action='store_true')
+    args = parser.parse_args()
+    sdk = args.sdk.resolve() / 'bin'
+    runtime = args.candidate.resolve()
+    build = args.webkit_build.resolve()
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    sysroot = runtime / 'sysroot/usr'
+
+    def checked(command, label, directory=None):
+        log = output / f'{label}.log'
+        if not run(command, log, cwd=directory)['passed']:
+            raise SystemExit(f'{label} failed. See {log}')
+
+    entries = json.loads((build / 'compile_commands.json').read_text())
+    entry = next((entry for entry in entries if Path(entry['file']).name == 'DNSResolveQueueSpiceOS.cpp'), None)
+    if entry is None:
+        raise SystemExit('Configure the SpiceOS WebCore build first')
+    # Reuse the port's feature flags, generated headers and WebCore prefix.
+    command = shlex.split(entry['command'])
+    probe = output / 'document.o'
+    command[command.index('-o') + 1] = str(probe)
+    command[command.index('-c') + 1] = str(ROOT / 'tools/test_webcore_document_smoke.cpp')
+    checked(command, 'compile-document', entry['directory'])
+    if args.compile_only:
+        return
+
+    companions = {}
+    for target in COMPANIONS:
+        objects = sorted({Path(entry['directory']) / entry['output'] for entry in entries
+                          if entry['output'].endswith('.obj') and f'/CMakeFiles/{target}.dir/' in entry['output']})
+        missing = [obj for obj in objects if not obj.is_file()]
+        if not objects or missing:
+            raise SystemExit(f'Build {target} first ({len(missing)} of {len(objects)} objects missing)')
+        companions[target] = objects
+
+    resources = subprocess.check_output([sdk / 'clang', '-print-resource-dir'], text=True).strip()
+    app = output / 'app.o'
+    checked([sdk / 'clang', *FLAGS, '-mno-relax', '-fPIC', '-nostdinc',
+             '-I', sysroot / 'include', '-I', ROOT, '-isystem', Path(resources) / 'include',
+             '-DSPICEOS_NEWLIB_WTF_TEST', '-c', ROOT / 'tools/test_newlib_application.c', '-o', app],
+            'compile-app')
+    libs = [build / 'lib' / f'lib{name}.a' for name in ('WebCore', 'JavaScriptCore', 'PAL', 'WTF', 'bmalloc')]
+    libs += [sysroot / 'lib' / f'lib{name}.a' for name in (
+        'cairo', 'pixman-1', 'png', 'jpeg', 'webpdemux', 'webp', 'sharpyuv',
+        'fontconfig', 'freetype', 'harfbuzz', 'harfbuzz-icu', 'xml2', 'sqlite3',
+        'crypto', 'z', 'icui18n', 'icuuc', 'icudata')]
+    libs += [runtime / path for path in ('cxx/libcxx-exec.a', 'exec-allocator/libc-exec.a', 'build/libm.a')]
+    for path in [args.header, *libs]:
+        if not path.is_file():
+            raise SystemExit(f'Missing target link input: {path}')
+
+    elf = output / 'webcore-document.elf'
+    with tempfile.TemporaryDirectory(dir=output) as temp:
+        object_archives = []
+        for target, objects in companions.items():
+            archive = Path(temp) / f'{target}.a'
+            checked([sdk / 'llvm-ar', 'rcsT', archive, *objects], f'archive-{target}')
+            object_archives.append(archive)
+        checked([sdk / 'clang++', *FLAGS, '-mno-relax', '-nostdlib', '-static', '-fPIC',
+                 '-fuse-ld=lld', '-T', ROOT / 'apps/common/program.ld',
+                 '-Wl,--build-id=none,--gc-sections', '-Xlinker', '-Map',
+                 '-Xlinker', output / 'webcore-document.map', args.header.resolve(), app, probe,
+                 '-Wl,--start-group', *object_archives, *libs, '-Wl,--end-group', '-o', elf],
+                'link')
+    image = output / 'webcore-document.bin'
+    subprocess.run([sdk / 'llvm-objcopy', '-O', 'binary', elf, image], check=True)
+    print(image)
+
+
+if __name__ == '__main__':
+    main()

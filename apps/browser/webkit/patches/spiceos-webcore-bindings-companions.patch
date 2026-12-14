@@ -1,0 +1,80 @@
+--- a/Source/WebCore/bindings/js/JSDOMGlobalObject.cpp
++++ b/Source/WebCore/bindings/js/JSDOMGlobalObject.cpp
+@@ -831,4 +831,22 @@
+     VM& vm = lexicalGlobalObject.vm();
+     if (callFrame) {
++#if CPU(CHERI_PURECAP)
++        JSGlobalObject* caller = nullptr;
++        auto result = StackVisitor::visitFrom(callFrame, [&](const CallFrame& frame, size_t depth) {
++            if (skipFirstFrame && !depth)
++                return true;
++            if (!frame.isNativeCalleeFrame()) {
++                if (auto* block = frame.codeBlock())
++                    caller = block->globalObject();
++                else if (frame.callee().isCell()) {
++                    if (auto* object = dynamicDowncast<JSObject>(frame.callee().asCell()))
++                        caller = object->realm();
++                }
++            }
++            return false;
++        });
++        if (result == PurecapWalkResult::Stopped && caller)
++            return *downcast<JSDOMGlobalObject>(caller);
++#else
+         class GetCallerGlobalObjectFunctor {
+         public:
+@@ -871,4 +889,5 @@
+         if (iter.globalObject())
+             return *downcast<JSDOMGlobalObject>(iter.globalObject());
++#endif
+     }
+
+--- a/Source/WebCore/bindings/js/JSDOMConvertStrings.cpp
++++ b/Source/WebCore/bindings/js/JSDOMConvertStrings.cpp
+@@ -50,5 +50,9 @@
+     if (identifier.isSymbol()) [[unlikely]] {
+         auto scope = DECLARE_THROW_SCOPE(lexicalGlobalObject.vm());
++#if CPU(CHERI_PURECAP)
++        throwTypeError(&lexicalGlobalObject, scope, "Cannot convert a symbol to a string"_s);
++#else
+         throwTypeError(&lexicalGlobalObject, scope, SymbolCoercionError);
++#endif
+         return { };
+     }
+--- a/Source/WebCore/bindings/js/StructuredClone.h
++++ b/Source/WebCore/bindings/js/StructuredClone.h
+@@ -27,8 +27,9 @@
+ #pragma once
+
++#include <JavaScriptCore/JSCJSValue.h>
++
+ namespace JSC {
+ class CallFrame;
+ class JSGlobalObject;
+-using EncodedJSValue = int64_t;
+ }
+
+--- a/Source/WebCore/inspector/agents/frame/FrameDOMDebuggerAgent.cpp
++++ b/Source/WebCore/inspector/agents/frame/FrameDOMDebuggerAgent.cpp
+@@ -225,4 +225,15 @@
+
+     bool attached = false;
++#if CPU(CHERI_PURECAP)
++    auto result = JSC::StackVisitor::visitFrom(topCallFrame, [&](const JSC::CallFrame& frame, size_t) {
++        auto* block = frame.isNativeCalleeFrame() ? nullptr : frame.codeBlock();
++        if (!block)
++            return true;
++        attached = debugger->isAttached(block->globalObject());
++        return false;
++    });
++    if (result != JSC::PurecapWalkResult::Stopped)
++        return false;
++#else
+     JSC::StackVisitor::visit(topCallFrame, vm, [&](auto& visitor) {
+         if (!visitor->codeBlock())
+@@ -231,4 +242,5 @@
+         return IterationStatus::Done;
+     });
++#endif
+     return attached;
+ }
