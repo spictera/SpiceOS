@@ -527,7 +527,8 @@ def main():
                '-DCMAKE_CXX_FLAGS='+shlex.join(cxxflags)]
     if args.ruby:configure.append(f'-DRuby_EXECUTABLE={args.ruby.resolve()}')
     if configure_webcore:
-        configure.extend(('-DENABLE_XSLT=OFF', '-DENABLE_WEBGL=OFF', '-DUSE_LCMS=OFF', '-DUSE_WOFF2=OFF',
+        configure.extend(('-DENABLE_XSLT=OFF', '-DENABLE_WEBGL=OFF', '-DENABLE_WEB_AUDIO=OFF',
+                          '-DUSE_LCMS=OFF', '-DUSE_WOFF2=OFF',
                           f'-DSPICEOS_PROJECT_ROOT:PATH={ROOT}'))
         if local_gperf.is_file():
             configure.append(f'-DGPERF_EXECUTABLE={local_gperf}')

@@ -970,3 +970,8 @@ no undefined `__tls_get_addr` reference. This gives a concrete relink
 check once the 31 consumers finish rebuilding. The inventory and build
 logs are `build/webcore-elf-tls-objects.txt` and
 `build/webcore-document-script-scope-consumers.log`.
+
+During the consumer rebuild, symbol inspection confirmed 14 of the 31
+targeted objects call the new `ScriptDisallowedScope::count()` API.
+The other 17 still carry the old TLS symbol. The full relink remains
+queued after the rebuild.
