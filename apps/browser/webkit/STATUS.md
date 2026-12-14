@@ -975,3 +975,16 @@ During the consumer rebuild, symbol inspection confirmed 14 of the 31
 targeted objects call the new `ScriptDisallowedScope::count()` API.
 The other 17 still carry the old TLS symbol. The full relink remains
 queued after the rebuild.
+
+### Web Audio configuration (2026-12-14)
+
+The SpiceOS WebCore configure command now disables Web Audio while the
+port lacks its audio destination and FFT backend. A separate CHERI
+configure confirmed that both the C++ macro and the IDL feature list
+disable it. Focused compiles of `AudioBus.cpp` and `FFTFrame.cpp` emitted
+no Web Audio symbols under that configuration. Evidence is in
+`build/runtime/newlib-purecap/webcore-no-webaudio-configure/`.
+
+The running script-scope consumer rebuild uses its original feature
+configuration. Its queued diagnostic relink will verify the TLS migration.
+The Web Audio setting still needs a complete build and link verification.

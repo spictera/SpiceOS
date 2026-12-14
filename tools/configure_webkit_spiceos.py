@@ -527,6 +527,7 @@ def main():
                '-DCMAKE_CXX_FLAGS='+shlex.join(cxxflags)]
     if args.ruby:configure.append(f'-DRuby_EXECUTABLE={args.ruby.resolve()}')
     if configure_webcore:
+        # SpiceOS has no Web Audio destination or FFT backend yet.
         configure.extend(('-DENABLE_XSLT=OFF', '-DENABLE_WEBGL=OFF', '-DENABLE_WEB_AUDIO=OFF',
                           '-DUSE_LCMS=OFF', '-DUSE_WOFF2=OFF',
                           f'-DSPICEOS_PROJECT_ROOT:PATH={ROOT}'))
