@@ -937,3 +937,7 @@ The diagnostic relink reports eleven fewer references to
 JavaScript bindings. The link still reports 55 distinct undefined symbols
 and the 64 MiB image limit. Evidence is in
 `build/runtime/newlib-purecap/webcore-document-size-analysis/corner-shape-tls.log`.
+
+A loaded CHERI QEMU probe passed for convex and concave contours,
+including their bounds and interior containment. Evidence is in
+`build/runtime/newlib-purecap/webcore-document-corners-smoke/qemu/result.json`.
