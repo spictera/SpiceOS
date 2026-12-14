@@ -220,12 +220,18 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
                 pal_platform = webcore/'PAL/pal/PlatformJSCOnly.cmake'
                 shutil.copyfile(port_dir/'cmake/SpiceOSPALPlatform.cmake', pal_platform)
                 webcore_inputs.extend((port_dir/'cmake/SpiceOSPALPlatform.cmake', pal_platform))
-                resources = webcore/'platform/network/spiceos'
-                resources.mkdir(exist_ok=True)
-                for entry in sorted((port_dir/'resources').iterdir()):
-                    target = resources/entry.name
-                    shutil.copyfile(entry, target)
-                    webcore_inputs.extend((entry, target))
+                resources = port_dir/'resources'
+                resource_directories = (
+                    (resources, webcore/'platform/network/spiceos'),
+                    (resources/'display', webcore/'platform/spiceos'),
+                )
+                for source_directory, target_directory in resource_directories:
+                    target_directory.mkdir(exist_ok=True)
+                    for entry in sorted(source_directory.iterdir()):
+                        if entry.is_file():
+                            target = target_directory/entry.name
+                            shutil.copyfile(entry, target)
+                            webcore_inputs.extend((entry, target))
                 webcore_inputs.extend((port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform))
                 coders = webcore/'platform/WebCorePersistentCoders.cpp'
                 original = coders.read_text()

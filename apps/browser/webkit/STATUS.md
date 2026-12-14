@@ -866,3 +866,13 @@ A loaded CHERI QEMU probe passed for theme selection, normal and thin
 widths, hidden scrollbars, and non-overlay behavior. It did not exercise
 pixel output or pointer interaction. Evidence is in
 `build/runtime/newlib-purecap/webcore-document-scrollbar-smoke/qemu/result.json`.
+
+### Display geometry and color (2026-12-14)
+
+The SpiceOS WebCore screen adapter queries the active framebuffer dimensions
+through `display.library`. It returns empty bounds when the display service
+has no framebuffer. The service exposes scanout dimensions, so WebCore uses
+the same bounds for the screen and available screen area.
+
+The adapter reports sRGB and 24 color bits at eight bits per component,
+matching SpiceOS's XRGB8888 display format.
