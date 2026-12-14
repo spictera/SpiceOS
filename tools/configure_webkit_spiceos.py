@@ -170,6 +170,29 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
                                        webcore/'loader/CrossOriginPreflightResultCache.h',
                                        webcore/'loader/CrossOriginPreflightResultCache.cpp',
                                        webcore/'page/LocalDOMWindow.h', webcore/'page/LocalDOMWindow.cpp'))
+                bindings_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-bindings-companions.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', bindings_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((bindings_patch, webcore/'bindings/js/JSDOMGlobalObject.cpp',
+                                       webcore/'bindings/js/JSDOMConvertStrings.cpp',
+                                       webcore/'bindings/js/StructuredClone.h',
+                                       webcore/'inspector/agents/frame/FrameDOMDebuggerAgent.cpp'))
+                style_companion_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-style-companion-sizes.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', style_companion_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((style_companion_patch, webcore/'css/calc/CSSCalcTree.cpp',
+                                       webcore/'style/calc/StyleCalculationTree.cpp',
+                                       webcore/'rendering/RenderTableCell.cpp', webcore/'style/RuleData.cpp'))
+                style_maps_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-style-companion-maps.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', style_maps_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((style_maps_patch, webcore/'css/CSSSegmentedFontFace.h',
+                                       webcore/'css/CSSSegmentedFontFace.cpp', webcore/'style/StyleTreeResolver.h',
+                                       webcore/'style/StyleTreeResolver.cpp'))
+                binding_features_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-binding-feature-dependency.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', binding_features_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((binding_features_patch, webcore/'WebCoreMacros.cmake'))
                 port_dir = ROOT/'apps/browser/webkit/port'
                 platform = webcore/'PlatformJSCOnly.cmake'
                 shutil.copyfile(port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform)
@@ -462,7 +485,7 @@ def main():
                '-DCMAKE_CXX_FLAGS='+shlex.join(cxxflags)]
     if args.ruby:configure.append(f'-DRuby_EXECUTABLE={args.ruby.resolve()}')
     if configure_webcore:
-        configure.extend(('-DENABLE_XSLT=OFF', '-DUSE_LCMS=OFF', '-DUSE_WOFF2=OFF',
+        configure.extend(('-DENABLE_XSLT=OFF', '-DENABLE_WEBGL=OFF', '-DUSE_LCMS=OFF', '-DUSE_WOFF2=OFF',
                           f'-DSPICEOS_PROJECT_ROOT:PATH={ROOT}'))
         if local_gperf.is_file():
             configure.append(f'-DGPERF_EXECUTABLE={local_gperf}')

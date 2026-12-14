@@ -1,0 +1,48 @@
+--- a/Source/WebCore/css/calc/CSSCalcTree.cpp
++++ b/Source/WebCore/css/calc/CSSCalcTree.cpp
+@@ -78,5 +78,9 @@
+ bool Child::operator==(const Child&) const = default;
+
++#if CPU(CHERI_PURECAP)
++static_assert(sizeof(Child) <= 48, "Child should stay small");
++#else
+ static_assert(sizeof(Child) <= 24, "Child should stay small");
++#endif
+
+ // MARK: - ChildOrNone
+--- a/Source/WebCore/style/calc/StyleCalculationTree.cpp
++++ b/Source/WebCore/style/calc/StyleCalculationTree.cpp
+@@ -74,5 +74,9 @@
+ bool Child::operator==(const Child&) const = default;
+
++#if CPU(CHERI_PURECAP)
++static_assert(sizeof(Child) <= 32, "Child should stay small");
++#else
+ static_assert(sizeof(Child) <= 16, "Child should stay small");
++#endif
+
+ // MARK: - ChildOrNone
+--- a/Source/WebCore/rendering/RenderTableCell.cpp
++++ b/Source/WebCore/rendering/RenderTableCell.cpp
+@@ -78,5 +78,9 @@
+
+ static_assert(sizeof(RenderTableCell) == sizeof(SameSizeAsRenderTableCell), "RenderTableCell should stay small");
++#if CPU(CHERI_PURECAP)
++static_assert(sizeof(CollapsedBorderValue) <= 64, "CollapsedBorderValue should stay small");
++#else
+ static_assert(sizeof(CollapsedBorderValue) <= 24, "CollapsedBorderValue should stay small");
++#endif
+
+ RenderTableCell::RenderTableCell(Element& element, Style::ComputedStyle&& style)
+--- a/Source/WebCore/style/RuleData.cpp
++++ b/Source/WebCore/style/RuleData.cpp
+@@ -57,5 +57,9 @@
+
+ struct SameSizeAsRuleData {
++#if CPU(CHERI_PURECAP)
++    CompactRefPtrTuple<const StyleRule, uint16_t> a;
++#else
+     uint64_t a;
++#endif
+     unsigned b;
+     unsigned c;

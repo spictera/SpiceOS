@@ -648,3 +648,28 @@ The document probe is now reproducible through
 `tools/link_webcore_document_smoke.py`. Its compile-only check passed, and
 its link check correctly reported the missing JavaScriptCore companion
 objects. The complete executable link and QEMU document check are pending.
+
+### Companion bindings and style retry (2026-12-14)
+
+The 414-step companion build reported 12 failed objects across JavaScript
+bindings, style, and the inspector. The SpiceOS runtime overlay now
+registers the managed JavaScriptCore call-frame macro patch. The WebCore
+overlay uses managed stack traversal for caller-global lookup and
+inspector callbacks, and structured cloning takes its encoded-value type
+from JavaScriptCore.
+
+The WebCore configure command disables WebGL for both C++ and IDL.
+The binding generator now tracks the configured feature list so that
+changing it also invalidates existing bindings. After regeneration, both
+canvas `getContext()` bindings used the configured GPU, bitmap, and
+2D canvas types. Configure and generation logs are in
+`build/webcore-feature-dependency-configure.log` and
+`build/webcore-feature-dependency-bindings.log`.
+
+The style patches model the purecap calculation and table-border sizes
+and use capability-aware storage in the rule data layout check. The
+segmented font cache and CSS anchor positioning map now own large values
+indirectly while keeping their existing keys. Exact patch checks passed.
+A two-job retry of the 12 failed object targets is running in
+`build/webcore-companion-retry.log`. The complete document link and CHERI
+QEMU document smoke remain pending.

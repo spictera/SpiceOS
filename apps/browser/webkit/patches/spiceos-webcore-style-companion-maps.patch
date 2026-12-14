@@ -1,0 +1,70 @@
+--- a/Source/WebCore/css/CSSSegmentedFontFace.h
++++ b/Source/WebCore/css/CSSSegmentedFontFace.h
+@@ -29,4 +29,5 @@
+ #include "FontCache.h"
+ #include <wtf/HashMap.h>
++#include <wtf/UniqueRef.h>
+ #include <wtf/RefCounted.h>
+ #include <wtf/Vector.h>
+@@ -64,5 +65,5 @@
+ 
+     // FIXME: Add support for font-feature-values in the key for this cache.
+-    HashMap<std::tuple<FontDescriptionKey, FontPaletteValues>, FontRanges> m_cache;
++    HashMap<std::tuple<FontDescriptionKey, FontPaletteValues>, UniqueRef<FontRanges>> m_cache;
+     Vector<Ref<CSSFontFace>, 1> m_fontFaces;
+ };
+--- a/Source/WebCore/css/CSSSegmentedFontFace.cpp
++++ b/Source/WebCore/css/CSSSegmentedFontFace.cpp
+@@ -117,5 +117,5 @@
+ 
+     if (auto entry = m_cache.find(key); entry != m_cache.end())
+-        return entry->value;
++        return entry->value.get();
+ 
+     // Build the result in a local. The loop below calls out to CSSFontFace::font(), which for a local()
+@@ -144,5 +144,5 @@
+     
+     ranges.shrinkToFit();
+-    m_cache.add(WTF::move(key), ranges);
++    m_cache.add(WTF::move(key), makeUniqueRef<FontRanges>(ranges));
+     return ranges;
+ }
+--- a/Source/WebCore/style/StyleTreeResolver.h
++++ b/Source/WebCore/style/StyleTreeResolver.h
+@@ -252,5 +252,5 @@
+         std::unique_ptr<Style::ComputedStyle> currentOption() const;
+     };
+-    HashMap<WeakStyleable, PositionOptions> m_positionOptions;
++    HashMap<WeakStyleable, std::unique_ptr<PositionOptions>> m_positionOptions;
+ 
+     HashSet<AtomString> m_changedAnchorNames;
+--- a/Source/WebCore/style/StyleTreeResolver.cpp
++++ b/Source/WebCore/style/StyleTreeResolver.cpp
+@@ -1658,5 +1658,5 @@
+             continue;
+ 
+-        if (!options.chosen) {
++        if (!options->chosen) {
+             styleable->element->invalidateForResumingAnchorPositionedElementResolution();
+             m_needsInterleavedLayout = true;
+@@ -1798,5 +1798,5 @@
+         return;
+ 
+-    m_positionOptions.add(styleable, WTF::move(options));
++    m_positionOptions.add(styleable, std::make_unique<PositionOptions>(WTF::move(options)));
+ }
+ 
+@@ -1912,5 +1912,5 @@
+         return { };
+ 
+-    auto& options = optionIt->value;
++    auto& options = *optionIt->value;
+ 
+     sortPositionOptionsIfNeeded(options, styleable);
+@@ -2073,5 +2073,5 @@
+ {
+     if (auto it = m_positionOptions.find(styleable); it != m_positionOptions.end())
+-        return !it->value.chosen;
++        return !it->value->chosen;
+ 
+     return false;

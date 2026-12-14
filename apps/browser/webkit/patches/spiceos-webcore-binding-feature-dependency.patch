@@ -1,0 +1,13 @@
+--- a/Source/WebCore/WebCoreMacros.cmake
++++ b/Source/WebCore/WebCoreMacros.cmake
+@@ -157,4 +157,10 @@
+         ${WTF_WEB_PREFERENCES}
+     )
++    if (CMAKE_SYSTEM_NAME STREQUAL "SPICEOS")
++        # The IDL generator checks its dependencies even when Ninja reruns its command.
++        set(_binding_features_file "${arg_DESTINATION}/${target}.features")
++        file(GENERATE OUTPUT "${_binding_features_file}" CONTENT "${arg_FEATURES}\n")
++        list(APPEND common_generator_dependencies "${_binding_features_file}")
++    endif ()
+     if (WEBKIT_PLATFORM_FEATURE_DEFINES_FILE)
+         list(APPEND common_generator_dependencies ${WEBKIT_PLATFORM_FEATURE_DEFINES_FILE})
