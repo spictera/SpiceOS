@@ -42,6 +42,13 @@ def main():
         raise SystemExit('Configure the SpiceOS WebCore build first')
     # Reuse the port's feature flags, generated headers and WebCore prefix.
     command = shlex.split(entry['command'])
+    # Keep CMake's forced prefix include and compile it from source so the
+    # standalone probe also works while companion objects are being rebuilt.
+    if '-include-pch' in command:
+        pch = command.index('-include-pch')
+        if command[pch - 1] != '-Xclang' or command[pch + 1] != '-Xclang':
+            raise SystemExit('Unexpected Clang precompiled header arguments')
+        del command[pch - 1:pch + 3]
     probe = output / 'document.o'
     command[command.index('-o') + 1] = str(probe)
     command[command.index('-c') + 1] = str(ROOT / 'tools/test_webcore_document_smoke.cpp')

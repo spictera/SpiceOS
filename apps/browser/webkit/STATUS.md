@@ -670,6 +670,33 @@ The style patches model the purecap calculation and table-border sizes
 and use capability-aware storage in the rule data layout check. The
 segmented font cache and CSS anchor positioning map now own large values
 indirectly while keeping their existing keys. Exact patch checks passed.
-A two-job retry of the 12 failed object targets is running in
-`build/webcore-companion-retry.log`. The complete document link and CHERI
-QEMU document smoke remain pending.
+All 12 previously failing object targets compiled in the two-job retry.
+Evidence is in `build/webcore-companion-retry.log`.
+
+### Canvas binding compile and standalone document probe (2026-12-14)
+
+The targeted retry rebuilt the precompiled headers for WebCore's bindings,
+style, and inspector targets. The unified objects containing the regenerated
+HTML and offscreen canvas bindings compiled successfully, along with the
+object containing the generated Element bindings.
+
+The document smoke driver now compiles the configured WebCore prefix
+header from source. It can compile the probe while the main WebCore
+precompiled header still reflects earlier JavaScriptCore headers. The
+updated probe compiled and reached a diagnostic link with the available
+companion objects. The link reported unresolved platform symbols,
+including TLS, filesystem operations, the render theme, and pasteboard.
+Evidence is in
+`build/runtime/newlib-purecap/webcore-document-partial-link/link.log`.
+
+The CHERI PAL archive rebuilt with WebKit's generic sound implementation
+and exports `PAL::systemBeep()`. This implementation is silent on SpiceOS.
+The document relink resolved that symbol. Build evidence is in
+`build/webcore-pal-sound-build.log`.
+
+The standalone driver attempted a link with the complete companion object
+set and reached unresolved SpiceOS platform symbols. The link still needs
+TLS, filesystem, network resource handling, system font lookup, audio,
+render theme, and pasteboard support. Evidence is in
+`build/runtime/newlib-purecap/webcore-document-driver/link.log`. The
+loaded-document QEMU smoke is blocked on this link.
