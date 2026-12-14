@@ -957,3 +957,16 @@ nested scopes, and restoration when scopes ended. The normal DOM
 producer rebuild is in `build/webcore-document-script-scope-build.log`.
 Focused QEMU evidence is in
 `build/runtime/newlib-purecap/webcore-document-script-scope-focused/qemu/result.json`.
+
+The normal DOM object compiled and exports `ScriptDisallowedScope::count()`.
+A second loaded CHERI QEMU probe linked that object and passed the same
+nested-scope and thread-isolation checks. Evidence is in
+`build/runtime/newlib-purecap/webcore-document-script-scope-smoke/qemu/result.json`.
+
+A scan of the available compiler objects found 24 references at object
+granularity to `__tls_get_addr`. The corresponding TLS relocations all
+named the old script-scope counter. The linked dependency archives had
+no undefined `__tls_get_addr` reference. This gives a concrete relink
+check once the 31 consumers finish rebuilding. The inventory and build
+logs are `build/webcore-elf-tls-objects.txt` and
+`build/webcore-document-script-scope-consumers.log`.
