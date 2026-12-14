@@ -722,3 +722,24 @@ including directory enumeration and metadata, alongside the other
 platform dependencies. The document image and its QEMU smoke are still
 blocked. Evidence is in `build/webcore-document-platform-objects.log` and
 `build/runtime/newlib-purecap/webcore-document-platform-relink/link.log`.
+
+### Directory enumeration and metadata (2026-12-14)
+
+The SpiceOS WTF overlay now supplies the eight remaining filesystem
+symbols reported by the document link. It joins multiple path components,
+extracts basenames, recognizes dot-prefixed names, and uses the SpiceOS
+directory stream and stat APIs to enumerate and classify entries.
+SpiceFS exposes neither symbolic links nor modification timestamps.
+The two type queries therefore use the same lookup, and the timestamp
+query returns an unavailable result.
+
+The rebuilt CHERI WTF archive passed a loaded QEMU probe covering path
+operations, file and directory classification, directory enumeration,
+missing entries, and unavailable modification timestamps. Evidence is in
+`build/runtime/newlib-purecap/webcore-document-directory-smoke/qemu/result.json`.
+
+The document relink resolved all eight filesystem symbols. LLD now
+reports 83 distinct unresolved symbols, including pasteboard,
+accessibility, audio, and TLS. The document image and its QEMU smoke
+remain blocked. Link evidence is in
+`build/runtime/newlib-purecap/webcore-document-directory-relink/link.log`.

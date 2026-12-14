@@ -1,0 +1,89 @@
+--- a/Source/WTF/wtf/posix/FileSystemPOSIX.cpp
++++ b/Source/WTF/wtf/posix/FileSystemPOSIX.cpp
+@@ -46,4 +46,10 @@
+ #include <wtf/text/WTFString.h>
+ 
++#if OS(SPICEOS)
++#include <dirent.h>
++#include <wtf/Function.h>
++#include <wtf/Scope.h>
++#endif
++
+ #if USE(GLIB)
+ #include <glib.h>
+@@ -256,4 +262,75 @@
+         return makeString(path, component);
+     return makeString(path, '/', component);
++}
++
++String pathByAppendingComponents(StringView path, std::span<const StringView> components)
++{
++    auto result = path.toString();
++    for (auto component : components)
++        result = pathByAppendingComponent(result, component);
++    return result;
++}
++
++String pathFileName(const String& path)
++{
++    StringView view { path };
++    auto separator = view.reverseFind('/');
++    return separator == notFound ? path : view.substring(separator + 1).toString();
++}
++
++bool isHiddenFile(const String& path)
++{
++    return pathFileName(path).startsWith('.');
++}
++
++std::optional<FileType> fileType(const String& path)
++{
++    if (StringView(path).contains(char16_t { 0 }))
++        return std::nullopt;
++    auto representation = fileSystemRepresentation(path);
++    struct stat status;
++    if (representation.isNull() || stat(UTF8CStringView(representation).utf8(), &status))
++        return std::nullopt;
++    return S_ISDIR(status.st_mode) ? FileType::Directory : FileType::Regular;
++}
++
++std::optional<FileType> fileTypeFollowingSymlinks(const String& path)
++{
++    // SpiceFS does not expose symbolic links.
++    return fileType(path);
++}
++
++std::optional<WallTime> fileModificationTime(const String&)
++{
++    // SpiceFS does not store modification timestamps.
++    return std::nullopt;
++}
++
++void traverseDirectory(const String& path, NOESCAPE const Function<void(const String&, FileType)>& function)
++{
++    if (StringView(path).contains(char16_t { 0 }))
++        return;
++    auto representation = fileSystemRepresentation(path);
++    if (representation.isNull())
++        return;
++    auto* directory = opendir(UTF8CStringView(representation).utf8());
++    if (!directory)
++        return;
++    auto closeDirectory = makeScopeExit([&] { closedir(directory); });
++    while (auto* entry = readdir(directory)) {
++        auto name = stringFromFileSystemRepresentation(entry->d_name);
++        if (name.isNull() || name == "."_s || name == ".."_s)
++            continue;
++        function(name, entry->d_type == DT_DIR ? FileType::Directory : FileType::Regular);
++    }
++}
++
++Vector<String> listDirectory(const String& path)
++{
++    Vector<String> names;
++    traverseDirectory(path, [&](const String& name, FileType) {
++        names.append(name);
++    });
++    return names;
+ }
+ 
