@@ -202,6 +202,18 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
                                cwd=staging, check=True)
                 webcore_inputs.extend((appearance_patch, webcore/'platform/Theme.cpp',
                                        webcore/'platform/graphics/SystemFontDatabase.cpp'))
+                mime_types_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-mime-types.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', mime_types_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((mime_types_patch, webcore/'platform/MIMETypeRegistry.cpp'))
+                keyboard_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-keyboard-modifiers.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', keyboard_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((keyboard_patch, webcore/'platform/PlatformKeyboardEvent.cpp'))
+                scrollbar_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-scrollbar-theme.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', scrollbar_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((scrollbar_patch, webcore/'platform/ScrollbarTheme.cpp'))
                 port_dir = ROOT/'apps/browser/webkit/port'
                 platform = webcore/'PlatformJSCOnly.cmake'
                 shutil.copyfile(port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform)

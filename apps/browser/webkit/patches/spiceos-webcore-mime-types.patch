@@ -1,0 +1,69 @@
+--- a/Source/WebCore/platform/MIMETypeRegistry.cpp
++++ b/Source/WebCore/platform/MIMETypeRegistry.cpp
+@@ -69,4 +69,66 @@
+ 
+ namespace WebCore {
++
++#if OS(SPICEOS)
++static constexpr TypeExtensionPair spiceOSFileTypes[] = {
++    { "text/html"_s, "html"_s },
++    { "text/html"_s, "htm"_s },
++    { "application/xhtml+xml"_s, "xhtml"_s },
++    { "text/css"_s, "css"_s },
++    { "text/javascript"_s, "js"_s },
++    { "text/javascript"_s, "mjs"_s },
++    { "application/json"_s, "json"_s },
++    { "application/xml"_s, "xml"_s },
++    { "text/plain"_s, "txt"_s },
++    { "text/plain"_s, "text"_s },
++    { "image/png"_s, "png"_s },
++    { "image/jpeg"_s, "jpg"_s },
++    { "image/jpeg"_s, "jpeg"_s },
++    { "image/gif"_s, "gif"_s },
++    { "image/webp"_s, "webp"_s },
++    { "image/svg+xml"_s, "svg"_s },
++    { "image/bmp"_s, "bmp"_s },
++    { "image/vnd.microsoft.icon"_s, "ico"_s },
++    { "font/woff"_s, "woff"_s },
++    { "font/woff2"_s, "woff2"_s },
++    { "font/ttf"_s, "ttf"_s },
++    { "font/otf"_s, "otf"_s },
++    { "application/pdf"_s, "pdf"_s },
++    { "application/wasm"_s, "wasm"_s },
++};
++
++String MIMETypeRegistry::mimeTypeForExtension(StringView extension)
++{
++    for (auto& entry : spiceOSFileTypes) {
++        if (equalIgnoringASCIICase(extension, entry.extension))
++            return entry.type;
++    }
++    return emptyString();
++}
++
++String MIMETypeRegistry::preferredExtensionForMIMEType(const String& mimeType)
++{
++    for (auto& entry : spiceOSFileTypes) {
++        if (equalIgnoringASCIICase(mimeType, entry.type))
++            return entry.extension;
++    }
++    return emptyString();
++}
++
++Vector<String> MIMETypeRegistry::extensionsForMIMEType(const String& mimeType)
++{
++    Vector<String> extensions;
++    for (auto& entry : spiceOSFileTypes) {
++        if (equalIgnoringASCIICase(mimeType, entry.type))
++            extensions.append(String { entry.extension });
++    }
++    return extensions;
++}
++
++bool MIMETypeRegistry::isApplicationPluginMIMEType(const String&)
++{
++    return false;
++}
++#endif
+ 
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(MIMETypeRegistryThreadGlobalData);

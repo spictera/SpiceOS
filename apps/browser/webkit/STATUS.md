@@ -814,3 +814,55 @@ formatting and the generic theme singleton and its preference defaults.
 The CSS system font fallback was compile- and link-checked. QEMU evidence
 is in `build/runtime/newlib-purecap/webcore-document-locale-smoke/qemu/result.json`
 and `build/runtime/newlib-purecap/webcore-document-appearance-smoke/qemu/result.json`.
+
+### Local file MIME types (2026-12-14)
+
+The SpiceOS WebCore overlay maps common local file extensions to MIME
+types and provides reverse lookup from type to preferred extension or
+all known extensions. The lookup is ASCII case-insensitive, and WebCore
+uses its standard binary MIME type for unknown paths. SpiceOS has no
+application plug-in MIME handlers.
+
+The CHERI WebCore object exports all four registry methods. The
+diagnostic document relink resolved both previously missing MIME symbols.
+LLD still reports 68 distinct undefined symbols and the loader size
+assertion. Evidence is in `build/webcore-document-mime-build.log` and
+`build/runtime/newlib-purecap/webcore-document-size-analysis/local-mime.log`.
+
+A loaded CHERI QEMU probe passed for case-insensitive extension and
+type lookup, JPEG aliases, unknown path handling, and plug-in rejection.
+Evidence is in
+`build/runtime/newlib-purecap/webcore-document-mime-smoke/qemu/result.json`.
+
+### Keyboard modifier state (2026-12-14)
+
+The SpiceOS WebCore overlay enables the shared keyboard modifier getter.
+It reads the state supplied through WebCore's existing modifier setter.
+Before the input client supplies state, the getter returns an empty set.
+This change supplies the WebCore endpoint for modifier state.
+
+A loaded CHERI QEMU probe passed for the empty initial state, modifier
+replacement and clearing, and Caps Lock tracking. The diagnostic relink
+resolved the getter, leaving 67 distinct undefined symbols and the
+loader size assertion. Evidence is in
+`build/runtime/newlib-purecap/webcore-document-keyboard-smoke/qemu/result.json`
+and `build/runtime/newlib-purecap/webcore-document-size-analysis/keyboard-state.log`.
+
+### Scrollbar theme (2026-12-14)
+
+The SpiceOS WebCore overlay provides a non-overlay scrollbar theme using
+WebCore's composite scrollbar layout, hit testing, and painting hooks.
+The theme reserves 12 CSS pixels for normal scrollbars and eight for thin
+scrollbars. Hidden scrollbars reserve no space. It uses CSS track and
+thumb colors where supplied, with light and dark defaults.
+
+The CHERI build compiled the theme, and the diagnostic document relink
+resolved `ScrollbarTheme::nativeTheme()`. LLD still reports 66 distinct
+undefined symbols and the loader size assertion. Evidence is in
+`build/webcore-document-scrollbar-build.log` and
+`build/runtime/newlib-purecap/webcore-document-size-analysis/scrollbar-theme.log`.
+
+A loaded CHERI QEMU probe passed for theme selection, normal and thin
+widths, hidden scrollbars, and non-overlay behavior. It did not exercise
+pixel output or pointer interaction. Evidence is in
+`build/runtime/newlib-purecap/webcore-document-scrollbar-smoke/qemu/result.json`.

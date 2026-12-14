@@ -1,0 +1,66 @@
+--- a/Source/WebCore/platform/ScrollbarTheme.cpp
++++ b/Source/WebCore/platform/ScrollbarTheme.cpp
+@@ -30,4 +30,9 @@
+ #include "PlatformMouseEvent.h"
+ #include "ScrollbarThemeMock.h"
++#if OS(SPICEOS)
++#include "ScrollableArea.h"
++#include "Scrollbar.h"
++#include "ScrollbarThemeComposite.h"
++#endif
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/TZoneMallocInlines.h>
+@@ -36,4 +41,53 @@
+ 
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(ScrollbarTheme);
++
++#if OS(SPICEOS)
++class ScrollbarThemeSpiceOS final : public ScrollbarThemeComposite {
++public:
++    int scrollbarThickness(ScrollbarWidth width, OverlayScrollbarSizeRelevancy) override
++    {
++        switch (width) {
++        case ScrollbarWidth::Auto:
++            return 12;
++        case ScrollbarWidth::Thin:
++            return 8;
++        case ScrollbarWidth::None:
++            return 0;
++        }
++        RELEASE_ASSERT_NOT_REACHED();
++    }
++
++    ScrollbarButtonsPlacement buttonsPlacement() const override { return ScrollbarButtonsNone; }
++
++    bool hasButtons(Scrollbar&) override { return false; }
++    bool hasThumb(Scrollbar& scrollbar) override { return thumbLength(scrollbar) > 0; }
++
++    IntRect backButtonRect(Scrollbar&, ScrollbarPart, bool) override { return { }; }
++    IntRect forwardButtonRect(Scrollbar&, ScrollbarPart, bool) override { return { }; }
++    IntRect trackRect(Scrollbar& scrollbar, bool) override { return scrollbar.frameRect(); }
++
++    void paintTrackBackground(GraphicsContext& context, Scrollbar& scrollbar, const IntRect& rect) override
++    {
++        auto color = scrollbar.scrollableArea().scrollbarTrackColorStyle();
++        if (!color.isValid())
++            color = scrollbar.scrollableArea().useDarkAppearanceForScrollbars() ? Color::darkGray : Color::lightGray;
++        context.fillRect(rect, color);
++    }
++
++    void paintThumb(GraphicsContext& context, Scrollbar& scrollbar, const IntRect& rect) override
++    {
++        auto color = scrollbar.scrollableArea().scrollbarThumbColorStyle();
++        if (!color.isValid())
++            color = scrollbar.scrollableArea().useDarkAppearanceForScrollbars() ? Color::lightGray : Color::darkGray;
++        context.fillRect(rect, color);
++    }
++};
++
++ScrollbarTheme& ScrollbarTheme::nativeTheme()
++{
++    static NeverDestroyed<ScrollbarThemeSpiceOS> theme;
++    return theme;
++}
++#endif
+ 
+ ScrollbarTheme& ScrollbarTheme::theme()
