@@ -764,3 +764,28 @@ relocations for 13.12 MiB. The loader limit and release flags are
 unchanged. Evidence is in
 `build/runtime/newlib-purecap/webcore-document-size-analysis/`.
 The full document QEMU smoke remains blocked on symbols and image size.
+
+### External ICU data size experiment (2026-12-14)
+
+A standalone CHERI application linked ICU's upstream stub data object,
+read the pinned ICU 78 data package from SpiceFS, and registered it with
+`udata_setCommonData()`. The loaded QEMU probe verified Swedish collation
+with the separately installed package using the descriptor read API.
+Evidence is in
+`build/runtime/newlib-purecap/webcore-icu-external-smoke/qemu-direct-read/result.json`.
+
+A diagnostic document relink substituting the stub for the embedded ICU
+archive reduced the mapped application span from 129.47 MiB to 97.60 MiB.
+Adding safe identical-code folding reduced it to 93.85 MiB. Both
+configurations still exceed the 64 MiB loader limit and report 74
+undefined symbols. The external package is still read into memory at
+runtime. The browser build still uses embedded ICU data.
+Diagnostics are in
+`build/runtime/newlib-purecap/webcore-document-size-analysis/`.
+
+A size-optimized compile of the generated `UnifiedSource-JSBindings-11.cpp`
+sample reduced the object text reported by `llvm-size` from 1,010,211 to
+728,644 bytes, a 28% decrease compared with the existing release object.
+Substituting that object in the external-ICU link with safe code folding
+reduced the mapped span by 0.25 MiB, to 93.60 MiB. This measures a single
+translation unit. The production compiler flags are unchanged.
