@@ -1,0 +1,32 @@
+--- a/Source/WebCore/platform/animation/TimingFunction.h
++++ b/Source/WebCore/platform/animation/TimingFunction.h
+@@ -189,4 +189,8 @@
+ class StepsTimingFunction final : public TimingFunction {
+ public:
++#if CPU(CHERI_PURECAP)
++    ~StepsTimingFunction() final;
++#endif
++
+     enum class StepPosition : uint8_t {
+         JumpStart,
+@@ -248,4 +252,8 @@
+ class SpringTimingFunction final : public TimingFunction {
+ public:
++#if CPU(CHERI_PURECAP)
++    ~SpringTimingFunction() final;
++#endif
++
+     static Ref<SpringTimingFunction> create(double mass, double stiffness, double damping, double initialVelocity)
+     {
+--- a/Source/WebCore/platform/animation/TimingFunction.cpp
++++ b/Source/WebCore/platform/animation/TimingFunction.cpp
+@@ -33,4 +33,9 @@
+ 
+ namespace WebCore {
++
++#if CPU(CHERI_PURECAP)
++StepsTimingFunction::~StepsTimingFunction() = default;
++SpringTimingFunction::~SpringTimingFunction() = default;
++#endif
+ 
+ TextStream& operator<<(TextStream& ts, const TimingFunction& timingFunction)

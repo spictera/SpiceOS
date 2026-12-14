@@ -876,3 +876,48 @@ the same bounds for the screen and available screen area.
 
 The adapter reports sRGB and 24 color bits at eight bits per component,
 matching SpiceOS's XRGB8888 display format.
+
+Both CHERI display adapter objects compiled. The diagnostic document
+relink resolved all eight screen symbols and reports 58 distinct
+undefined symbols plus the loader size assertion. Evidence is in
+`build/webcore-document-screen-build.log` and
+`build/runtime/newlib-purecap/webcore-document-size-analysis/screen-properties.log`.
+
+A loaded CHERI QEMU probe verified the active 1280 × 800 display bounds,
+available bounds, color depth, and sRGB properties. Evidence is in
+`build/runtime/newlib-purecap/webcore-document-screen-smoke/qemu/result.json`.
+
+### Embedded WebCore compatibility rules (2026-12-14)
+
+The SpiceOS WebCore build now embeds the pinned `QuirkTable.json` in a
+generated C++ source. CMake tracks the JSON as a configure input. The
+generated payload matched all 67,919 source bytes, and the CHERI object
+compiled. A loaded QEMU probe parsed the embedded file with WebCore's
+quirk parser and verified a nonempty rule set without parse errors.
+Evidence is in
+`build/runtime/newlib-purecap/webcore-document-quirks-smoke/qemu/result.json`.
+
+The targeted rebuild restored the missing JavaScriptCore archive member
+`UnifiedSource-runtime-31.cpp.obj`. A full diagnostic document relink
+then confirmed that `loadQuirkTableJSON()` resolved and reported 57
+distinct undefined symbols plus the 64 MiB image limit. Evidence is in
+`build/webcore-document-quirks-jsc-recovery.log` and
+`build/runtime/newlib-purecap/webcore-document-size-analysis/embedded-quirks.log`.
+
+### Animation timing destructors (2026-12-14)
+
+The purecap WebCore overlay defines the step and spring timing function
+destructors out of line. The CHERI platform object exports the complete,
+deleting, and base destructor variants required by the style code. The
+existing easing calculations are shared with the other ports.
+
+The diagnostic link against the existing style consumer resolved both
+timing destructor names. It now reports 55 distinct undefined symbols
+and the 64 MiB image limit. Evidence is in
+`build/runtime/newlib-purecap/webcore-document-size-analysis/timing-destructors-link-check.log`.
+
+A loaded CHERI QEMU probe passed for step boundaries, spring progression,
+cloning, and destruction through the base timing-function type. Evidence
+is in `build/runtime/newlib-purecap/webcore-document-timing-smoke/qemu/result.json`.
+The style consumer rebuild is still running in
+`build/webcore-document-timing-build.log`.

@@ -30,6 +30,17 @@ set_source_files_properties(
     SKIP_PRECOMPILE_HEADERS ON
 )
 
+set(spiceos_quirk_table "${WEBCORE_DIR}/page/QuirkTable.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${spiceos_quirk_table}")
+file(READ "${spiceos_quirk_table}" SPICEOS_QUIRK_TABLE_JSON)
+string(FIND "${SPICEOS_QUIRK_TABLE_JSON}" [=[)SpiceOSQuirks"]=] spiceos_quirk_delimiter)
+if (NOT spiceos_quirk_delimiter EQUAL -1)
+    message(FATAL_ERROR "QuirkTable.json contains the SpiceOS C++ raw string delimiter")
+endif ()
+set(spiceos_quirk_source "${WebCore_DERIVED_SOURCES_DIR}/QuirkTableSpiceOS.cpp")
+configure_file(page/spiceos/QuirkTableSpiceOS.cpp.in "${spiceos_quirk_source}" @ONLY)
+list(APPEND WebCore_SOURCES "${spiceos_quirk_source}")
+
 include(platform/OpenSSL.cmake)
 list(APPEND WebCore_LIBRARIES OpenSSL::Crypto)
 

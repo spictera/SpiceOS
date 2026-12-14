@@ -214,6 +214,11 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
                 subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', scrollbar_patch],
                                cwd=staging, check=True)
                 webcore_inputs.extend((scrollbar_patch, webcore/'platform/ScrollbarTheme.cpp'))
+                timing_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-timing-function-destructors.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', timing_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((timing_patch, webcore/'platform/animation/TimingFunction.h',
+                                       webcore/'platform/animation/TimingFunction.cpp'))
                 port_dir = ROOT/'apps/browser/webkit/port'
                 platform = webcore/'PlatformJSCOnly.cmake'
                 shutil.copyfile(port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform)
@@ -224,6 +229,7 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
                 resource_directories = (
                     (resources, webcore/'platform/network/spiceos'),
                     (resources/'display', webcore/'platform/spiceos'),
+                    (resources/'page', webcore/'page/spiceos'),
                 )
                 for source_directory, target_directory in resource_directories:
                     target_directory.mkdir(exist_ok=True)
