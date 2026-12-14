@@ -919,5 +919,21 @@ and the 64 MiB image limit. Evidence is in
 A loaded CHERI QEMU probe passed for step boundaries, spring progression,
 cloning, and destruction through the base timing-function type. Evidence
 is in `build/runtime/newlib-purecap/webcore-document-timing-smoke/qemu/result.json`.
-The style consumer rebuild is still running in
+The style consumer rebuild completed. Evidence is in
 `build/webcore-document-timing-build.log`.
+
+### Corner geometry and ELF thread-local storage (2026-12-14)
+
+The CHERI compiler asserted while generating code for a reduced
+`-femulated-tls` probe. The SpiceOS WebCore overlay bypasses the two
+thread-local superellipse caches and computes their values directly.
+The affected graphics object rebuilt without a reference to
+`__tls_get_addr`. The conversion trades cache reuse for repeated
+calculation on SpiceOS. Evidence is in
+`build/webcore-document-corner-tls-build.log`.
+
+The diagnostic relink reports eleven fewer references to
+`__tls_get_addr`. The remaining references include Inspector and
+JavaScript bindings. The link still reports 55 distinct undefined symbols
+and the 64 MiB image limit. Evidence is in
+`build/runtime/newlib-purecap/webcore-document-size-analysis/corner-shape-tls.log`.
