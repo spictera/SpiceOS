@@ -700,3 +700,25 @@ TLS, filesystem, network resource handling, system font lookup, audio,
 render theme, and pasteboard support. Evidence is in
 `build/runtime/newlib-purecap/webcore-document-driver/link.log`. The
 loaded-document QEMU smoke is blocked on this link.
+
+### SpiceOS filesystem paths and render theme (2026-12-14)
+
+The WTF overlay now supplies the filesystem operations needed by the
+document link. It uses SpiceOS libc for existence checks and directory
+creation and handles absolute and relative POSIX paths when joining paths
+or finding a parent. The loaded application uses POSIX paths through
+newlib. Shell volume names such as `SYS:` are outside that API. A loaded
+CHERI QEMU probe linked the rebuilt WTF archive and passed path joining,
+parent lookup, nested directory creation, file existence, and deletion.
+Evidence is in
+`build/runtime/newlib-purecap/webcore-document-platform-objects/qemu-final/result.json`.
+
+The WebCore overlay now provides the render-theme singleton through
+WebCore's default theme behavior. A focused CHERI compile verified the
+theme symbol, and the normal WebCore style object and WTF archive rebuilt.
+The document relink resolved the four added filesystem symbols and the
+render-theme singleton. LLD reported 91 distinct unresolved symbols,
+including directory enumeration and metadata, alongside the other
+platform dependencies. The document image and its QEMU smoke are still
+blocked. Evidence is in `build/webcore-document-platform-objects.log` and
+`build/runtime/newlib-purecap/webcore-document-platform-relink/link.log`.

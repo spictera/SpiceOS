@@ -193,6 +193,10 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
                 subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', binding_features_patch],
                                cwd=staging, check=True)
                 webcore_inputs.extend((binding_features_patch, webcore/'WebCoreMacros.cmake'))
+                render_theme_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-default-render-theme.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', render_theme_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((render_theme_patch, webcore/'rendering/RenderTheme.cpp'))
                 port_dir = ROOT/'apps/browser/webkit/port'
                 platform = webcore/'PlatformJSCOnly.cmake'
                 shutil.copyfile(port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform)

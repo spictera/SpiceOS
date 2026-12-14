@@ -1,0 +1,68 @@
+--- a/Source/WTF/wtf/posix/FileSystemPOSIX.cpp
++++ b/Source/WTF/wtf/posix/FileSystemPOSIX.cpp
+@@ -240,4 +240,65 @@
+ 
+ #if OS(SPICEOS)
++bool fileExists(const String& path)
++{
++    if (StringView(path).contains(char16_t { 0 }))
++        return false;
++    auto representation = fileSystemRepresentation(path);
++    struct stat status;
++    return !representation.isNull() && !stat(UTF8CStringView(representation).utf8(), &status);
++}
++
++String pathByAppendingComponent(StringView path, StringView component)
++{
++    if (path.isEmpty() || component.startsWith('/'))
++        return component.toString();
++    if (path.endsWith('/'))
++        return makeString(path, component);
++    return makeString(path, '/', component);
++}
++
++String parentPath(const String& path)
++{
++    StringView view { path };
++    auto end = view.length();
++    while (end && view[end - 1] == '/')
++        --end;
++    if (!end)
++        return view.isEmpty() ? emptyString() : "/"_s;
++    if (end != view.length())
++        return view.left(end).toString();
++
++    auto separator = view.reverseFind('/');
++    if (separator == notFound)
++        return emptyString();
++    while (separator && view[separator - 1] == '/')
++        --separator;
++    return view.left(separator ? separator : 1).toString();
++}
++
++bool makeAllDirectories(const String& path)
++{
++    if (path.isEmpty() || StringView(path).contains(char16_t { 0 }))
++        return false;
++    auto representation = fileSystemRepresentation(path);
++    if (representation.isNull())
++        return false;
++
++    UTF8CStringView pathView { representation };
++    auto* name = pathView.utf8();
++    struct stat status;
++    if (!stat(name, &status))
++        return S_ISDIR(status.st_mode);
++    if (errno != ENOENT)
++        return false;
++
++    auto parent = parentPath(path);
++    if (!parent.isEmpty() && (parent == path || !makeAllDirectories(parent)))
++        return false;
++
++    return !mkdir(name, S_IRWXU)
++        || (errno == EEXIST && !stat(name, &status) && S_ISDIR(status.st_mode));
++}
++
+ bool deleteFile(const String& path)
+ {
