@@ -1,6 +1,9 @@
 #include "config.h"
-#include "../apps/browser/webkit/frame.h"
+#include "../apps/browser/webkit/session.h"
 #include "Element.h"
+#include "ElementInlines.h"
+#include "HTMLNames.h"
+#include <time.h>
 #include "Document.h"
 #include "DocumentLoader.h"
 #include "DocumentView.h"
@@ -24,6 +27,106 @@
 #include "ProcessWarming.h"
 #include <stdio.h>
 #include <wtf/text/AtomString.h>
+
+using namespace WebCore;
+
+static bool paint(LocalFrame& frame, uint32_t* pixels, int height)
+{
+    auto* surface = cairo_image_surface_create_for_data(reinterpret_cast<unsigned char*>(pixels),
+        CAIRO_FORMAT_ARGB32, WEBCORE_FRAME_WIDTH, height, WEBCORE_FRAME_WIDTH * sizeof(uint32_t));
+    if (cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS) {
+        GraphicsContextCairo context(surface);
+        frame.view()->paint(context, { 0, 0, WEBCORE_FRAME_WIDTH, height });
+    }
+    cairo_surface_flush(surface);
+    auto status = cairo_surface_status(surface);
+    cairo_surface_destroy(surface);
+    return status == CAIRO_STATUS_SUCCESS;
+}
+
+static RefPtr<Page> renderPage(WebCoreSession& session)
+{
+    size_t length = strnlen(session.html, sizeof(session.html));
+    if (!length || length == sizeof(session.html))
+        return nullptr;
+    auto html = String::fromUTF8(std::span(session.html, length));
+    if (html.isNull())
+        return nullptr;
+    Ref page = Page::create(pageConfigurationWithEmptyClients(std::nullopt, PAL::SessionID::defaultSessionID()));
+    page->settings().setScriptEnabled(false);
+    page->settings().setAcceleratedCompositingEnabled(false);
+    RefPtr frame = page->localMainFrame();
+    if (!frame)
+        return nullptr;
+    frame->setView(LocalFrameView::create(*frame, IntSize { WEBCORE_FRAME_WIDTH, WEBCORE_PAGE_HEIGHT }));
+    frame->init();
+    RefPtr loader = frame->loader().activeDocumentLoader();
+    if (!loader)
+        return nullptr;
+    auto& writer = loader->writer();
+    writer.setMIMEType("text/html"_s);
+    writer.begin();
+    writer.insertDataSynchronously(html);
+    writer.end();
+    RefPtr document = frame->document();
+    if (!document)
+        return nullptr;
+    document->updateLayoutIgnorePendingStylesheets();
+    if (!paint(*frame, &session.pixels[0][0], WEBCORE_PAGE_HEIGHT))
+        return nullptr;
+    return page;
+}
+
+static bool hitLink(Page& page, WebCoreSession& session)
+{
+    RefPtr frame = page.localMainFrame();
+    RefPtr document = frame ? frame->document() : nullptr;
+    if (!document)
+        return false;
+    auto element = document->elementFromPoint(session.x, session.y);
+    for (; element; element = element->parentElement()) {
+        if (!element->hasTagName(HTMLNames::aTag))
+            continue;
+        auto href = element->attributeWithoutSynchronization(HTMLNames::hrefAttr).string().utf8();
+        if (!href.length() || href.length() >= sizeof(session.link))
+            return false;
+        memcpy(session.link, href.data(), href.length());
+        session.link[href.length()] = 0;
+        return true;
+    }
+    return false;
+}
+
+static void serve(WebCoreSession& session)
+{
+    RefPtr<Page> page;
+    __atomic_store_n(&session.state, WC_IDLE, __ATOMIC_RELEASE);
+    puts("WebCore live session ready");
+    for (;;) {
+        unsigned result;
+        switch (__atomic_load_n(&session.state, __ATOMIC_ACQUIRE)) {
+        case WC_STOP:
+            __atomic_store_n(&session.state, WC_OFFLINE, __ATOMIC_RELEASE);
+            return;
+        case WC_LOAD:
+            if (auto next = renderPage(session)) {
+                page = WTF::move(next);
+                result = WC_PAINTED;
+            } else
+                result = WC_ERROR;
+            break;
+        case WC_HIT:
+            result = page && hitLink(*page, session) ? WC_LINK : WC_MISS;
+            break;
+        default: {
+            struct timespec delay = { 0, 16000000 };
+            nanosleep(&delay, nullptr);
+            continue;
+        }
+        }
+        __atomic_store_n(&session.state, result, __ATOMIC_RELEASE);
+    }
+}
 
 static int paintPreview()
 {
@@ -96,16 +199,7 @@ static int paintPreview()
     puts("WebCore CSS layout passed");
 
     static WebCoreFrame pixels;
-    auto* surface = cairo_image_surface_create_for_data(reinterpret_cast<unsigned char*>(pixels),
-        CAIRO_FORMAT_ARGB32, width, height, sizeof(pixels[0]));
-    {
-        GraphicsContextCairo context(surface);
-        frame->view()->paint(context, { 0, 0, width, height });
-    }
-    cairo_surface_flush(surface);
-    auto status = cairo_surface_status(surface);
-    cairo_surface_destroy(surface);
-    if (status != CAIRO_STATUS_SUCCESS || pixels[16][12] != 0xff2468ac || pixels[31][171] != 0xff2468ac
+    if (!paint(*frame, &pixels[0][0], height) || pixels[16][12] != 0xff2468ac || pixels[31][171] != 0xff2468ac
         || pixels[16][11] != 0xffffffff || pixels[32][91] != 0xffffffff || pixels[16][172] != 0xffffffff
         || pixels[60][16] != 0xff102845 || pixels[140][40] != 0xff40cdb5 || pixels[80][260] != 0xffffc85c)
         return 0;
@@ -123,9 +217,11 @@ static int paintPreview()
 
 // This short-lived application owns its WebCore thread. Release cached
 // fonts after the page dies and before newlib tears down thread storage.
-extern "C" int NewlibWtfSelfTest(void)
+extern "C" int NewlibWebCoreSelfTest(WebCoreSession* session)
 {
     int result = paintPreview();
+    if (result && session)
+        serve(*session);
     WebCore::threadGlobalDataSingleton().destroy();
     return result;
 }

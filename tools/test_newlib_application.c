@@ -41,6 +41,17 @@ extern int NewlibCxxSelfTest(void);
 #ifdef SPICEOS_NEWLIB_THREADS_TEST
 extern int NewlibThreadsSelfTest(void);
 #endif
+#ifdef SPICEOS_WEBCORE_TEST
+#include "apps/browser/webkit/session.h"
+#include <exec/execbase.h>
+#include <proto/exec.h>
+extern int NewlibWebCoreSelfTest(WebCoreSession *);
+static WebCoreSession webCoreSession;
+static WebCoreLibrary webCoreLibrary = {
+    .library = { .name = WEBCORE_SESSION_NAME, .version = 1 },
+    .session = &webCoreSession
+};
+#endif
 #ifdef SPICEOS_NEWLIB_WTF_TEST
 extern int NewlibWtfSelfTest(void);
 #endif
@@ -177,6 +188,13 @@ static int Main(int argc,char **argv)
 #endif
 #ifdef SPICEOS_NEWLIB_CXX_TEST
     CHECK(NewlibCxxSelfTest());
+#endif
+#ifdef SPICEOS_WEBCORE_TEST
+    if (!strcmp(argv[0], "Return")) {
+        AddLibrary(&webCoreLibrary);
+        CHECK(NewlibWebCoreSelfTest(&webCoreSession));
+    } else
+        CHECK(NewlibWebCoreSelfTest(NULL));
 #endif
 #ifdef SPICEOS_NEWLIB_WTF_TEST
     CHECK(NewlibWtfSelfTest());

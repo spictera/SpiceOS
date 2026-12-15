@@ -1,0 +1,29 @@
+#ifndef SPICEOS_WEBCORE_SESSION_H
+#define SPICEOS_WEBCORE_SESSION_H
+
+#include "frame.h"
+
+#define WEBCORE_SESSION_NAME "webcore.preview"
+#define WEBCORE_PAGE_HEIGHT 480
+
+/* One Workbench producer and one WebCore consumer. Release/acquire on
+ * state transfers ownership of the inline request and result buffers. */
+enum WebCoreState {
+	WC_OFFLINE, WC_IDLE, WC_LOAD, WC_HIT, WC_STOP, WC_PAINTED, WC_LINK, WC_MISS, WC_ERROR
+};
+typedef struct WebCoreSession {
+	unsigned state;
+	int x, y;
+	char html[4096];
+	char link[128];
+	uint32_t pixels[WEBCORE_PAGE_HEIGHT][WEBCORE_FRAME_WIDTH];
+} WebCoreSession;
+
+#ifndef __cplusplus
+#include <exec/types.h>
+typedef struct WebCoreLibrary {
+	Library_t library;
+	WebCoreSession *session;
+} WebCoreLibrary;
+#endif
+#endif

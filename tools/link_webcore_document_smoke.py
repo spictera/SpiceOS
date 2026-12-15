@@ -77,7 +77,7 @@ def main():
     app = output / 'app.o'
     checked([sdk / 'clang', *FLAGS, '-mno-relax', '-fPIC', '-nostdinc',
              '-I', sysroot / 'include', '-I', ROOT, '-isystem', Path(resources) / 'include',
-             '-DSPICEOS_NEWLIB_WTF_TEST', '-c', ROOT / 'tools/test_newlib_application.c', '-o', app],
+             '-DSPICEOS_WEBCORE_TEST', '-c', ROOT / 'tools/test_newlib_application.c', '-o', app],
             'compile-app')
     libs = [build / 'lib' / f'lib{name}.a' for name in ('WebCore', 'JavaScriptCore', 'PAL', 'WTF', 'bmalloc')]
     libs += [sysroot / 'lib' / f'lib{name}.a' for name in (

@@ -77,6 +77,7 @@ def main():
                                        stdin=subprocess.PIPE if args.webcore_preview else None)
             try:
                 deadline = time.monotonic() + args.timeout
+                verified = False
                 while time.monotonic() < deadline:
                     text = serial.read_text(errors='replace') if serial.exists() else ''
                     if any(marker in text for marker in (
@@ -84,6 +85,11 @@ def main():
                         'newlib: Exec rejected allocator ownership',
                     )):
                         raise AssertionError(text)
+                    if args.webcore_preview and not verified and 'WebCore live session ready' in text:
+                        from webcore_preview import verify_preview
+                        verify_preview(process, work, serial, deadline)
+                        verified = True
+                        continue
                     if args.loaded_program_only:
                         completed = 'newlib loaded startup, constructors, exit callbacks and stream cleanup passed' in text
                     else:
@@ -92,17 +98,14 @@ def main():
                             text.count('all floating-point registers and rounding state survived preemption') == 2 and
                             'dos.library file, directory, and command tests passed' in text
                         )
-                    if (completed and 'memory API and CHERI bounds tests passed' in text and
+                    if (completed and (not args.webcore_preview or verified) and 'memory API and CHERI bounds tests passed' in text and
                         'LVGL first frame presented' in text and
                         all(marker in text for marker in args.require_marker)):
-                        if args.webcore_preview:
-                            from webcore_preview import verify_preview
-                            verify_preview(process, work, serial, deadline)
                         (work / 'result.json').write_text(json.dumps({
                             'passed': True, 'kernel': str(args.kernel.resolve()),
                             'kernel_sha256': hashlib.sha256(args.kernel.read_bytes()).hexdigest(),
                             'accel': args.accel, 'harts': 2, 'host_timeout': args.timeout,
-                            'loaded_program_only': args.loaded_program_only,
+                            'loaded_program_only': args.loaded_program_only, 'webcore_live': verified,
                             'required_markers': args.require_marker,
                             'program': str(args.program.resolve()) if args.program else None,
                             'program_sha256': hashlib.sha256(args.program.read_bytes()).hexdigest() if args.program else None,

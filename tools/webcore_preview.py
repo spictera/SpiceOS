@@ -12,9 +12,9 @@ def verify_preview(process, work, serial, deadline):
     def wait_for(marker, count=1):
         while time.monotonic() < deadline and process.poll() is None:
             log = serial.read_text(errors='replace')
-            if 'TRAP ' in log or 'FAILED' in log:
+            if 'TRAP ' in log or 'FAILED' in log or 'newlib check failed:' in log:
                 raise AssertionError(log)
-            if log.count(marker) >= count:
+            if log.splitlines().count(marker) >= count or (marker.endswith('about:welcome') and log.count(marker) >= count):
                 return
             time.sleep(.2)
         raise AssertionError(f'Waiting for {marker} failed\n{serial.read_text(errors="replace")}')
@@ -35,8 +35,9 @@ def verify_preview(process, work, serial, deadline):
         command(f'sendkey {key} 20', .15)
     command('sendkey ret', 2)
     target = work / 'webcore.ppm'
-    displayed = 'Browser: displayed WebCore Cairo frame'
+    displayed = 'Browser: WebCore painted about:webkit'
     wait_for(displayed)
+    time.sleep(2)
     command(f'screendump "{target}"', 1)
     header, size, maximum, rgb = target.read_bytes().split(b'\n', 3)
     if (header, size, maximum, len(rgb)) != (b'P6', b'640 480', b'255', 640 * 480 * 3):
@@ -59,6 +60,28 @@ def verify_preview(process, work, serial, deadline):
     wait_for(displayed, 2)
     click(94 - 168, 0)  # Back to the regular browser engine
     wait_for('Browser: rendered about:welcome', 2)
-    click(126 - 94, 0)  # Forward to the saved frame
+    click(126 - 94, 0)  # Forward to the live renderer
     wait_for(displayed, 3)
-    print('PASS: SpiceNet displayed the WebCore frame in Workbench')
+    # Hit the anchor in the rendered document, then return via history.
+    click(159 - 126, 321 - 101)
+    wait_for('Browser: WebCore painted about:webkit/details')
+    command(f'screendump "{work}/details.ppm"', 1)
+    click(94 - 159, 101 - 321)
+    wait_for(displayed, 4)
+    command('mouse_move 66 127', 1)
+    for _ in range(5):
+        command('mouse_move 0 0 3', .3)
+    time.sleep(1)
+    scrolled = work / 'scrolled.ppm'
+    command(f'screendump "{scrolled}"', 1)
+    data = scrolled.read_bytes().split(b'\n', 3)[-1]
+    if bytes.fromhex('2468ac') * 160 in data:
+        raise AssertionError('The live viewport did not scroll')
+    # The session control is below the fold. Find its blue text after scrolling.
+    rows = [y for y in range(260, 387)
+            if bytes.fromhex('175ca0') in data[(640*y + 90)*3:(640*y + 300)*3]]
+    if not rows:
+        raise AssertionError('End session link missing after scroll')
+    click(0, rows[len(rows)//2] - 228)
+    wait_for('Browser: closed WebCore session')
+    print('PASS: WebCore live rendering, hit testing, history and scrolling')

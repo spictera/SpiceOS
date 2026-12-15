@@ -1,5 +1,5 @@
 #include "view.h"
-#include "webkit/frame.h"
+#include "webkit/session.h"
 #include <stdlib.h>
 #include "document.h"
 #include "page_view.h"
@@ -155,14 +155,88 @@ static lv_obj_t *Button(lv_obj_t *parent,BrowserIcon icon,int width,lv_event_cb_
 
 typedef struct {
 	lv_image_dsc_t descriptor;
-	WebCoreFrame pixels;
+	uint32_t pixels[][WEBCORE_FRAME_WIDTH];
 } WebCorePreview;
+
+static WebCoreSession *session;
+static WebCorePreview *pending_preview;
+static const char *pending_route;
+static int webcore_busy;
+static const char live_home[] =
+	"<!doctype html><style>body{margin:0;background:white;font:16px DejaVu Sans;color:#102845}"
+	"#box{margin-left:12px;width:50%;height:32px;background:#2468ac;color:white;line-height:32px;text-align:center}"
+	"#chart{position:absolute;left:12px;right:12px;top:44px;height:124px;background:#102845}"
+	"#chart div{position:absolute;bottom:12px;width:36px;background:#40cdb5}"
+	"a{display:block;color:#175ca0;margin:16px 12px;line-height:36px}</style>"
+	"<div id=box>WebCore</div><div id=chart>"
+	"<div style='left:16px;height:28px'></div><div style='left:72px;height:64px'></div>"
+	"<div style='left:128px;height:46px'></div><div style='left:184px;height:80px'></div>"
+	"<div style='left:240px;height:100px;background:#ffc85c'></div></div>"
+	"<a style='margin-top:152px' href='about:webkit/details'>Explore the chart &#8594;</a>"
+	"<p style='margin:12px'>Scroll down for session controls.</p>"
+	"<a style='margin-top:142px' href='about:webkit/stop'>End WebCore session</a>";
+static const char live_details[] =
+	"<!doctype html><style>body{margin:12px;font:16px DejaVu Sans;color:#102845;background:white}"
+	"h1{background:#102845;color:white;font-size:22px;padding:12px}a{color:#175ca0}</style>"
+	"<h1>Chart values</h1><p>28, 64, 46, 80 and 100</p>"
+	"<p>The gold bar marks the highest value.</p><a href='about:webkit'>Return to chart</a>";
+
+static int LiveAvailable(void)
+{
+	if(!session)
+	{
+		WebCoreLibrary *lib = OpenLibrary(WEBCORE_SESSION_NAME,1);
+		if(!lib)return 0;
+		// The renderer image remains resident even after it goes offline.
+		session = lib->session;
+		CloseLibrary(&lib->library);
+	}
+	return __atomic_load_n(&session->state,__ATOMIC_ACQUIRE)==WC_IDLE;
+}
+
+static void WebCoreClick(lv_event_t *event)
+{
+	lv_indev_t *input = lv_indev_active();
+	if(!input || webcore_busy || BrowserFetchBusy() || !LiveAvailable())return;
+	lv_point_t point;
+	lv_area_t bounds;
+	lv_indev_get_point(input,&point);
+	lv_obj_get_coords(lv_event_get_target(event),&bounds);
+	session->x = point.x - bounds.x1;
+	session->y = point.y - bounds.y1;
+	webcore_busy = 1;
+	__atomic_store_n(&session->state,WC_HIT,__ATOMIC_RELEASE);
+}
 
 static void FreeWebCorePreview(lv_event_t *event)
 {
 	WebCorePreview *preview = lv_event_get_user_data(event);
 	lv_image_cache_drop(&preview->descriptor);
 	free(preview);
+}
+
+static void ShowWebCorePreview(WebCorePreview *preview,unsigned height)
+{
+	preview->descriptor = (lv_image_dsc_t){
+		.header = {
+			.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
+			.w = WEBCORE_FRAME_WIDTH, .h = height,
+			.stride = sizeof(preview->pixels[0])
+		},
+		.data_size = height * sizeof(preview->pixels[0]),
+		.data = (const uint8_t *)preview->pixels
+	};
+	BrowserPageClear();
+	lv_obj_t *image = lv_image_create(page);
+	lv_obj_add_event_cb(image,FreeWebCorePreview,LV_EVENT_DELETE,preview);
+	lv_image_set_src(image,&preview->descriptor);
+	lv_obj_scroll_to_y(page,0,LV_ANIM_OFF);
+	if(height == WEBCORE_PAGE_HEIGHT)
+	{
+		lv_obj_add_flag(image,LV_OBJ_FLAG_CLICKABLE);
+		lv_obj_remove_flag(image,LV_OBJ_FLAG_SCROLLABLE);
+		lv_obj_add_event_cb(image,WebCoreClick,LV_EVENT_CLICKED,NULL);
+	}
 }
 
 static int LoadWebCorePreview(void)
@@ -172,7 +246,7 @@ static int LoadWebCorePreview(void)
 	WebCorePreview *preview = NULL;
 	size_t used = 0;
 	if(file && dos->SeekFile(file,0,2) == sizeof(WebCoreFrame) && !dos->SeekFile(file,0,0))
-		preview = malloc(sizeof(*preview));
+		preview = malloc(sizeof(*preview) + sizeof(WebCoreFrame));
 	while(preview && used < sizeof(WebCoreFrame))
 	{
 		int64_t n = dos->ReadFile(file,(uint8_t *)preview->pixels + used,sizeof(WebCoreFrame) - used);
@@ -188,20 +262,7 @@ static int LoadWebCorePreview(void)
 		return 0;
 	}
 
-	preview->descriptor = (lv_image_dsc_t){
-		.header = {
-			.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
-			.w = WEBCORE_FRAME_WIDTH, .h = WEBCORE_FRAME_HEIGHT,
-			.stride = sizeof(preview->pixels[0])
-		},
-		.data_size = sizeof(preview->pixels),
-		.data = (const uint8_t *)preview->pixels
-	};
-	BrowserPageClear();
-	lv_obj_t *image = lv_image_create(page);
-	lv_obj_add_event_cb(image,FreeWebCorePreview,LV_EVENT_DELETE,preview);
-	lv_image_set_src(image,&preview->descriptor);
-	lv_obj_scroll_to_y(page,0,LV_ANIM_OFF);
+	ShowWebCorePreview(preview,WEBCORE_FRAME_HEIGHT);
 	lv_textarea_set_text(address,"about:webkit");
 	Status("WebCore preview from SpiceFS. Reload to read the latest frame.");
 	uart_puts("Browser: displayed WebCore Cairo frame\r\n");
@@ -296,7 +357,7 @@ static int Load(const char *url)
 
 static void UpdateHistory(void)
 {
-	int busy = BrowserFetchBusy() && !loading_resource;
+	int busy = webcore_busy || (BrowserFetchBusy() && !loading_resource);
 
 	if(history_index && !busy)lv_obj_remove_state(back_button,LV_STATE_DISABLED);
 	else lv_obj_add_state(back_button,LV_STATE_DISABLED);
@@ -345,7 +406,7 @@ static void Commit(const char *url,int mode,unsigned index)
 
 static void Navigate(const char *url,int mode,unsigned index)
 {
-	if(!address||!url)return;
+	if(!address||!url||webcore_busy)return;
 	if(BrowserFetchBusy())
 	{
 		if(loading_resource && strlen(url) < sizeof(queued_url))
@@ -404,9 +465,33 @@ static void Navigate(const char *url,int mode,unsigned index)
 
 		return;
 	}
-	if(!strcmp(copy,"about:webkit"))
+	if(!strcmp(copy,"about:webkit/stop") && LiveAvailable())
 	{
-		if(LoadWebCorePreview())Commit(copy,mode,index);
+		__atomic_store_n(&session->state,WC_STOP,__ATOMIC_RELEASE);
+		Status("WebCore session ended.");
+		uart_puts("Browser: closed WebCore session\r\n");
+		return;
+	}
+	if(!strcmp(copy,"about:webkit") || !strcmp(copy,"about:webkit/details"))
+	{
+		int details = !strcmp(copy,"about:webkit/details");
+		if(!LiveAvailable())
+		{
+			if(details)Status("WebCore session unavailable.");
+			else if(LoadWebCorePreview())Commit(copy,mode,index);
+			return;
+		}
+		pending_preview = malloc(sizeof(*pending_preview)+sizeof(session->pixels));
+		if(!pending_preview){Status("Not enough memory for WebCore.");return;}
+		pending_route = details ? "about:webkit/details" : "about:webkit";
+		pending_mode = mode;
+		pending_index = index;
+		_Static_assert(sizeof(live_home)<=sizeof(session->html) && sizeof(live_details)<=sizeof(session->html),"WebCore page too large");
+		strcpy(session->html,details ? live_details : live_home);
+		webcore_busy = 1;
+		UpdateHistory();
+		Status("Rendering with WebCore...");
+		__atomic_store_n(&session->state,WC_LOAD,__ATOMIC_RELEASE);
 		return;
 	}
 	if(!Load(copy))return;
@@ -481,12 +566,46 @@ static void LoadNextResource(void)
 	}
 }
 
+static void PollWebCore(void)
+{
+	unsigned state = __atomic_load_n(&session->state,__ATOMIC_ACQUIRE);
+	if(state==WC_LOAD || state==WC_HIT)return;
+	webcore_busy = 0;
+	if(state==WC_PAINTED && pending_preview)
+	{
+		memcpy(pending_preview->pixels,session->pixels,sizeof(session->pixels));
+		ShowWebCorePreview(pending_preview,WEBCORE_PAGE_HEIGHT);
+		pending_preview = NULL;
+		lv_textarea_set_text(address,pending_route);
+		Commit(pending_route,pending_mode,pending_index);
+		Status("WebCore live session");
+		uart_puts("Browser: WebCore painted ");uart_puts(pending_route);uart_puts("\r\n");
+	}
+	else if(pending_preview)
+	{
+		free(pending_preview);
+		pending_preview = NULL;
+		Status("WebCore could not render this page.");
+	}
+	const char *link = NULL;
+	if(state==WC_LINK)
+	{
+		if(!strcmp(session->link,"about:webkit"))link="about:webkit";
+		if(!strcmp(session->link,"about:webkit/details"))link="about:webkit/details";
+		if(!strcmp(session->link,"about:webkit/stop"))link="about:webkit/stop";
+	}
+	if(state!=WC_OFFLINE)__atomic_store_n(&session->state,WC_IDLE,__ATOMIC_RELEASE);
+	UpdateHistory();
+	if(link)BrowserViewNavigate(link);
+}
+
 static void FetchComplete(lv_timer_t *timer)
 {
 	(void)timer;
 	const HttpResult *result;
 	const char *body,*error;
 
+	if(webcore_busy){PollWebCore();return;}
 	if(!BrowserFetchPoll(&result,&body,&error))
 	{
 		if(!BrowserFetchBusy() && BrowserPagePollScripts())LoadNextResource();
