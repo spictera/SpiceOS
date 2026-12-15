@@ -2,6 +2,7 @@
 #include "Element.h"
 #include "HTMLDocument.h"
 #include "ParserContentPolicy.h"
+#include "Pasteboard.h"
 #include "Settings.h"
 #include <JavaScriptCore/InitializeThreading.h>
 #include <stdio.h>
@@ -10,6 +11,17 @@
 extern "C" int NewlibWtfSelfTest(void)
 {
     JSC::initialize();
+    auto writer = WebCore::Pasteboard::createForCopyAndPaste(nullptr);
+    writer->writePlainText("SpiceOS text"_s, WebCore::Pasteboard::CannotSmartReplace);
+    auto reader = WebCore::Pasteboard::createForCopyAndPaste(nullptr);
+    WebCore::PasteboardPlainText text;
+    reader->read(text);
+    if (!reader->hasData() || text.text != "SpiceOS text"_s || !reader->readString("text/html"_s).isNull())
+        return 0;
+    writer->clear("text/plain"_s);
+    if (reader->hasData())
+        return 0;
+
     auto settings = WebCore::Settings::create(nullptr);
     auto document = WebCore::HTMLDocument::create(nullptr, settings.get(), WTF::URL { "https://example.test/"_s });
     document->setMarkupUnsafe("<p id='probe'>WebCore &amp; SpiceOS</p>"_s, { });

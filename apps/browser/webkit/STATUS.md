@@ -988,3 +988,53 @@ no Web Audio symbols under that configuration. Evidence is in
 The running script-scope consumer rebuild uses its original feature
 configuration. Its queued diagnostic relink will verify the TLS migration.
 The Web Audio setting still needs a complete build and link verification.
+
+### Script-scope TLS relink (2026-12-14)
+
+All 31 rebuilt consumers call `ScriptDisallowedScope::count()`. The
+diagnostic document relink resolved `__tls_get_addr` and reports 54
+distinct undefined symbols. The mapped image still exceeds 64 MiB.
+Evidence is in
+`build/runtime/newlib-purecap/webcore-document-size-analysis/script-scope-tls.log`.
+
+The isolated Web Audio-disabled build also completed WebCore binding
+generation. A full compile and relink in that configuration are pending.
+
+### Web Audio-disabled build preparation (2026-12-14)
+
+All 15 generated DOM window declarations and uses for the audio-context
+constructors were checked for `ENABLE(WEB_AUDIO)` guards. The isolated
+configuration sets that macro to zero.
+
+The regular build rejected a stale overlay report. Refreshing it against
+the existing WebKit checkout found local changes in `StackVisitor.h`.
+The previous generated overlay was backed up and restored after that
+attempt. A clean sparse checkout of the pinned WebKit revision is in
+progress, followed by the overlay refresh and isolated build. Logs are
+`build/webcore-no-webaudio-sparse-checkout.log`,
+`build/webcore-no-webaudio-runtime-refresh.log`, and
+`build/webcore-no-webaudio-full.log`.
+
+### WebCore document link and text clipboard (2026-12-15)
+
+The isolated Web Audio-disabled build passed, including WebCore compilation.
+The document link reported 44 distinct undefined symbols, down from 54.
+The report is in
+`build/runtime/newlib-purecap/webkit-webcore-no-webaudio/report.json`.
+
+Added SpiceOS accessibility hooks that retain WebCore's default inclusion
+rules without native wrappers or platform notifications. The editor uses a
+process-local plain-text clipboard shared by successive pasteboard handles.
+Workbench clipboard integration, rich formats and font transfer remain open.
+The document smoke test checks cross-handle text reads, HTML filtering and
+clearing before parsing markup.
+
+Both port sources and the updated smoke test compiled with the isolated
+purecap WebCore flags. The focused link uses the port objects directly.
+A fresh staged archive build and QEMU execution are still pending.
+
+The focused link leaves four undefined symbols across ResourceHandle load
+deferral, PublicSuffixStore suffix and domain lookup, and GraphicsLayer
+creation. The mapped image is about 128 MiB against a 64 MiB loader limit.
+See `build/document-no-audio/test-link.log` and
+`build/document-no-audio/focused.map`.

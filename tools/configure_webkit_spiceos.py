@@ -238,6 +238,8 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
                 resource_directories = (
                     (resources, webcore/'platform/network/spiceos'),
                     (resources/'display', webcore/'platform/spiceos'),
+                    (resources/'accessibility', webcore/'accessibility/spiceos'),
+                    (resources/'editing', webcore/'editing/spiceos'),
                     (resources/'page', webcore/'page/spiceos'),
                 )
                 for source_directory, target_directory in resource_directories:

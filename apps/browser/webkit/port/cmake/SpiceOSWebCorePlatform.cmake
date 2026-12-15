@@ -11,6 +11,8 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
 )
 
 list(APPEND WebCore_SOURCES
+    accessibility/spiceos/AccessibilitySpiceOS.cpp
+    editing/spiceos/EditingSpiceOS.cpp
     platform/network/spiceos/DNSResolveQueueSpiceOS.cpp
     platform/network/spiceos/ResourceRequest.cpp
     platform/network/spiceos/ResourceResponse.cpp
