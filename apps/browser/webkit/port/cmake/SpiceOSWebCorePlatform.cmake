@@ -14,11 +14,14 @@ list(APPEND WebCore_SOURCES
     accessibility/spiceos/AccessibilitySpiceOS.cpp
     editing/spiceos/EditingSpiceOS.cpp
     platform/network/spiceos/DNSResolveQueueSpiceOS.cpp
+    platform/network/spiceos/ResourceHandleSpiceOS.cpp
+    platform/network/spiceos/PublicSuffixStoreSpiceOS.cpp
     platform/network/spiceos/ResourceRequest.cpp
     platform/network/spiceos/ResourceResponse.cpp
     platform/network/spiceos/SharedMemorySpiceOS.cpp
     platform/network/spiceos/SpiceOSDNS.c
     platform/spiceos/PlatformScreenSpiceOS.cpp
+    platform/spiceos/GraphicsLayerSpiceOS.cpp
     platform/spiceos/SpiceOSDisplay.c
     platform/text/Hyphenation.cpp
     platform/text/LocaleICU.cpp

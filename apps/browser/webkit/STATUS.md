@@ -1038,3 +1038,27 @@ deferral, PublicSuffixStore suffix and domain lookup, and GraphicsLayer
 creation. The mapped image is about 128 MiB against a 64 MiB loader limit.
 See `build/document-no-audio/test-link.log` and
 `build/document-no-audio/focused.map`.
+
+### WebCore document diagnostic ELF (2026-12-15)
+
+The focused document link now resolves all four remaining symbols. The
+SpiceOS graphics layer forwards invalidation to its client and honors a
+supplied factory. It does not implement a compositor. ResourceHandle uses
+the shared failure timer deferral code with no native transport to pause.
+
+PublicSuffixStore uses ICANN and private rules from Debian publicsuffix
+20260129.1928-1. To refresh, run `python3 tools/generate_webcore_suffixes.py
+/path/to/public_suffix_list.dat` with Python idna installed and save stdout
+as `apps/browser/webkit/port/resources/SpiceOSSuffixRules.h`. The C++20
+host test in `tools/test_webcore_suffixes.cpp` passed, including wildcard,
+exception, private, unknown and punycode cases.
+
+The production script still rejects the image. A separate diagnostic
+script omitted only the image-size assertion and linked the five platform
+objects directly with the Web Audio-disabled archives and updated smoke
+test. See `build/document-no-audio/diagnostic.elf`, `diagnostic.map` and
+`platform-link.log`. The span is about 128.1 MiB, including 67.5 MiB of
+text and 12.9 MiB of capability relocations. The ELF places the header
+at 0x20000, so verify alignment against the loader before execution.
+The 64 MiB limit is unchanged. A staged archive rebuild and a loaded
+document test remain pending.
