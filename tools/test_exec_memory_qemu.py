@@ -26,7 +26,11 @@ def main():
                         help='Check startup and loaded application completion without kernel stress workers')
     parser.add_argument('--fresh-disk', action='store_true',
                         help='Use a fresh disposable filesystem instead of copying --disk')
+    parser.add_argument('--webcore-preview', action='store_true',
+                        help='Open about:webkit and verify the displayed Cairo frame')
     args = parser.parse_args()
+    if args.webcore_preview and not args.loaded_program_only:
+        parser.error('--webcore-preview requires --loaded-program-only')
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error('--timeout must be finite and positive')
     if args.loaded_program_only and not args.program:
@@ -42,6 +46,8 @@ def main():
             payload_size = (ROOT / 'workbench.bin').stat().st_size
             if args.program:
                 payload_size += 2 * args.program.stat().st_size
+            if args.webcore_preview:
+                payload_size += (ROOT / 'assets/fonts/DejaVuSans.ttf').stat().st_size + 320 * 180 * 4
             mib = 1024 * 1024
             with disk.open('wb') as stream:
                 stream.truncate(max(16, 2 + payload_size // mib) * mib)
@@ -52,7 +58,10 @@ def main():
         if args.program:
             from install_workbench import install_entries
             program = args.program.read_bytes()
-            install_entries(str(disk), [('NewlibTest', program), ('NewlibReturn', program)])
+            entries = [('NewlibTest', program), ('NewlibReturn', program)]
+            if args.webcore_preview:
+                entries.append(('DejaVuSans.ttf', (ROOT / 'assets/fonts/DejaVuSans.ttf').read_bytes()))
+            install_entries(str(disk), entries)
         command = [args.qemu, '-M', 'virt', '-m', '1G', '-smp', '2', '-accel', args.accel, '-cpu', 'any', '-display', 'none',
                    '-monitor', 'none', '-serial', 'file:' + str(serial), '-bios', 'none',
                    '-kernel', str(args.kernel.resolve()), '-global', 'virtio-mmio.force-legacy=false',
@@ -60,8 +69,12 @@ def main():
                    '-device', 'virtio-keyboard-device', '-device', 'virtio-gpu-device', '-device', 'virtio-mouse-device',
                    '-netdev', 'user,id=net0', '-device', 'virtio-net-device,netdev=net0',
                    '-object', 'rng-random,id=rng0,filename=/dev/urandom', '-device', 'virtio-rng-device,rng=rng0']
+        if args.webcore_preview:
+            command[command.index('-monitor') + 1] = 'stdio'
+            command[command.index('virtio-gpu-device')] = 'virtio-gpu-device,xres=640,yres=480'
         with (work / 'qemu.log').open('w') as log:
-            process = subprocess.Popen(command, stdout=log, stderr=log)
+            process = subprocess.Popen(command, stdout=log, stderr=log,
+                                       stdin=subprocess.PIPE if args.webcore_preview else None)
             try:
                 deadline = time.monotonic() + args.timeout
                 while time.monotonic() < deadline:
@@ -82,6 +95,9 @@ def main():
                     if (completed and 'memory API and CHERI bounds tests passed' in text and
                         'LVGL first frame presented' in text and
                         all(marker in text for marker in args.require_marker)):
+                        if args.webcore_preview:
+                            from webcore_preview import verify_preview
+                            verify_preview(process, work, serial, deadline)
                         (work / 'result.json').write_text(json.dumps({
                             'passed': True, 'kernel': str(args.kernel.resolve()),
                             'kernel_sha256': hashlib.sha256(args.kernel.read_bytes()).hexdigest(),

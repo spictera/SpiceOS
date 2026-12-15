@@ -21,7 +21,14 @@ static void Run(void)
         int error;int (*entry)(int,char **)=(int (*)(int,char **))program->Load(paths[i],&error);
         CHECK(entry&&error==0);
         char *argv[]={i?"Return":"Exit","acceptance",NULL};
-        CHECK(entry(2,argv)==23);
+        int status = entry(2,argv);
+        if(status!=23){
+            char hex[]="0x00000000\r\n";
+            for(unsigned j=0;j<8;j++)hex[9-j]="0123456789abcdef"[((unsigned)status>>(4*j))&15];
+            uart_puts("newlib application exit status: ");
+            uart_puts(hex);
+        }
+        CHECK(status==23);
         CHECK(entry(2,argv)==-1);
         DOSFile_t *file=dos->OpenFile("/runtime-report.txt",DOS_MODE_READ);CHECK(file);
         char buffer[64]={0};

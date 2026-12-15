@@ -9,7 +9,7 @@
 │ 5. JavaScriptCore (JSC) Engine Compilation             │ Builds   │
 │ 6. JSC Native Target Execution & GC Validation         │ Smoke OK │
 │ 7. WebCore Software Rendering & Layout                 │ Smoke OK │
-│ 8. Browser Window & Input Integration into Workbench   │ Pending  │
+│ 8. Browser Window & Input Integration into Workbench   │ Preview  │
 └────────────────────────────────────────────────────────┴──────────┘
 ```
 
@@ -1108,3 +1108,24 @@ passed and the patch applied with zero fuzz in a dry run. The updated
 markers. A fresh full archive rebuild remains unverified. This test
 does not display pixels in Workbench or exercise visible text, live
 network loading or input.
+
+### SpiceNet WebCore preview in Workbench (2026-12-15)
+
+The focused CHERI QEMU test passed both application launches and the
+browser display checks in one boot. WebCore used the repository's DejaVu
+Sans font, laid out a text label and a five-bar chart, and painted a
+320×180 opaque Cairo frame. Explicit thread-global cleanup after page
+destruction resolved an assertion during newlib thread teardown.
+
+The probe writes the verified 230,400-byte frame to /WebCore.argb on
+SpiceFS. In SpiceNet, enter `about:webkit` to read it. Reload reads the
+file again. The preview is a snapshot and cannot receive DOM input.
+Ordinary URLs continue to use the existing browser engine. The file is
+created on the test disk only when the probe runs.
+
+The `--webcore-preview` QEMU option installs the font, opens SpiceNet
+through the dock, navigates via keyboard, checks text and colors in the
+guest screenshot, and exercises Reload, Back and Forward. Evidence is
+in `build/document-no-audio/qemu10/{result.json,serial.log,webcore.ppm}`.
+The run used a rebuilt Workbench and the focused WebCore link from the
+previous milestone. A clean archive rebuild is still unverified.

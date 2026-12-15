@@ -1,4 +1,6 @@
 #include "view.h"
+#include "webkit/frame.h"
+#include <stdlib.h>
 #include "document.h"
 #include "page_view.h"
 #include "fetch.h"
@@ -149,6 +151,61 @@ static lv_obj_t *Button(lv_obj_t *parent,BrowserIcon icon,int width,lv_event_cb_
 	lv_obj_add_event_cb(b,callback,LV_EVENT_CLICKED,NULL);
 
 	return b;
+}
+
+typedef struct {
+	lv_image_dsc_t descriptor;
+	WebCoreFrame pixels;
+} WebCorePreview;
+
+static void FreeWebCorePreview(lv_event_t *event)
+{
+	WebCorePreview *preview = lv_event_get_user_data(event);
+	lv_image_cache_drop(&preview->descriptor);
+	free(preview);
+}
+
+static int LoadWebCorePreview(void)
+{
+	DOSLibrary_t *dos = (DOSLibrary_t *)OpenLibrary(DOS_LIBRARY_NAME,DOS_LIBRARY_VERSION);
+	DOSFile_t *file = dos ? dos->OpenFile(WEBCORE_FRAME_PATH,DOS_MODE_READ) : NULL;
+	WebCorePreview *preview = NULL;
+	size_t used = 0;
+	if(file && dos->SeekFile(file,0,2) == sizeof(WebCoreFrame) && !dos->SeekFile(file,0,0))
+		preview = malloc(sizeof(*preview));
+	while(preview && used < sizeof(WebCoreFrame))
+	{
+		int64_t n = dos->ReadFile(file,(uint8_t *)preview->pixels + used,sizeof(WebCoreFrame) - used);
+		if(n <= 0)break;
+		used += n;
+	}
+	if(file)dos->CloseFile(file);
+	if(dos)CloseLibrary(&dos->library);
+	if(used != sizeof(WebCoreFrame))
+	{
+		free(preview);
+		Status("WebCore preview unavailable. Run the WebCore frame test first.");
+		return 0;
+	}
+
+	preview->descriptor = (lv_image_dsc_t){
+		.header = {
+			.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
+			.w = WEBCORE_FRAME_WIDTH, .h = WEBCORE_FRAME_HEIGHT,
+			.stride = sizeof(preview->pixels[0])
+		},
+		.data_size = sizeof(preview->pixels),
+		.data = (const uint8_t *)preview->pixels
+	};
+	BrowserPageClear();
+	lv_obj_t *image = lv_image_create(page);
+	lv_obj_add_event_cb(image,FreeWebCorePreview,LV_EVENT_DELETE,preview);
+	lv_image_set_src(image,&preview->descriptor);
+	lv_obj_scroll_to_y(page,0,LV_ANIM_OFF);
+	lv_textarea_set_text(address,"about:webkit");
+	Status("WebCore preview from SpiceFS. Reload to read the latest frame.");
+	uart_puts("Browser: displayed WebCore Cairo frame\r\n");
+	return 1;
 }
 
 static int Load(const char *url)
@@ -345,6 +402,11 @@ static void Navigate(const char *url,int mode,unsigned index)
 		uart_puts(copy);
 		uart_puts("\r\n");
 
+		return;
+	}
+	if(!strcmp(copy,"about:webkit"))
+	{
+		if(LoadWebCorePreview())Commit(copy,mode,index);
 		return;
 	}
 	if(!Load(copy))return;
