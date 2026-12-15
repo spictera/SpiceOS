@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a loaded SpiceOS application that parses HTML into a WebCore document."""
+"""Build a loaded SpiceOS application that lays out HTML and paints a WebCore frame with Cairo."""
 
 import argparse
 import json
@@ -49,6 +49,14 @@ def main():
         if command[pch - 1] != '-Xclang' or command[pch + 1] != '-Xclang':
             raise SystemExit('Unexpected Clang precompiled header arguments')
         del command[pch - 1:pch + 3]
+    # Page initialization requires platform strategies even for offline HTML.
+    # Link WebKit's test implementation only into this standalone smoke test.
+    support = build.parent / 'source/Tools/TestWebKitAPI/Tests/WebCore'
+    strategies = output / 'TestPlatformStrategies.o'
+    command.append(f'-I{support}')
+    command[command.index('-o') + 1] = str(strategies)
+    command[command.index('-c') + 1] = str(support / 'TestPlatformStrategies.cpp')
+    checked(command, 'compile-strategies', entry['directory'])
     probe = output / 'document.o'
     command[command.index('-o') + 1] = str(probe)
     command[command.index('-c') + 1] = str(ROOT / 'tools/test_webcore_document_smoke.cpp')
@@ -91,7 +99,7 @@ def main():
         checked([sdk / 'clang++', *FLAGS, '-mno-relax', '-nostdlib', '-static', '-fPIC',
                  '-fuse-ld=lld', '-T', ROOT / 'apps/common/program.ld',
                  '-Wl,--build-id=none,--gc-sections,--icf=safe,--defsym=__webcore_smoke=1,--error-limit=0', '-Xlinker', '-Map',
-                 '-Xlinker', output / 'webcore-document.map', args.header.resolve(), app, probe,
+                 '-Xlinker', output / 'webcore-document.map', args.header.resolve(), app, probe, strategies,
                  '-Wl,--start-group', *object_archives, *libs, '-Wl,--end-group', '-o', elf],
                 'link')
     image = output / 'webcore-document.bin'

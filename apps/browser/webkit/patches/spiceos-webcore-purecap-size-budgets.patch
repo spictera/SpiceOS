@@ -16,17 +16,23 @@
      String name;
 --- a/Source/WebCore/style/RuleFeature.h
 +++ b/Source/WebCore/style/RuleFeature.h
-@@ -148,7 +148,13 @@
-     using Selectors = CompactVariant<std::monostate, RuleFeatureInvalidationSelector, RuleFeatureScopeSelector, Ref<const RuleFeatureSelectors>>;
+@@ -122,4 +122,6 @@
+ // For MSVC.
++#if !CPU(CHERI_PURECAP)
+ #pragma pack(push, 4)
++#endif
+ struct RuleAndSelector {
+     RuleAndSelector(const RuleData&);
+@@ -149,6 +151,12 @@
      Selectors m_selectors;
  };
 +#if CPU(CHERI_PURECAP)
-+/* Capability pointers double the plain-pointer members, so the upstream
-+ * allocation budget no longer holds on purecap; RuleFeature grows accordingly. */
-+static_assert(sizeof(RuleFeature) <= 56, "RuleFeature is a frequently allocated object. Keep it small.");
++static_assert(alignof(RuleAndSelector) >= alignof(void*));
++static_assert(alignof(RuleFeature) >= alignof(void*));
++static_assert(sizeof(RuleFeature) <= 64, "RuleFeature is a frequently allocated object. Keep it small.");
 +#else
  static_assert(sizeof(RuleFeature) <= 24, "RuleFeature is a frequently allocated object. Keep it small.");
-+#endif
  #pragma pack(pop)
++#endif
  
  using PseudoClassInvalidationKey = std::tuple<unsigned, uint8_t, AtomString>;

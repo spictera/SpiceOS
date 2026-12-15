@@ -8,7 +8,7 @@
 │ 4. JSC Purecap Type System & Memory Model              │  90% Done│
 │ 5. JavaScriptCore (JSC) Engine Compilation             │ Builds   │
 │ 6. JSC Native Target Execution & GC Validation         │ Smoke OK │
-│ 7. WebCore Software Rendering & Layout                 │ Porting  │
+│ 7. WebCore Software Rendering & Layout                 │ Smoke OK │
 │ 8. Browser Window & Input Integration into Workbench   │ Pending  │
 └────────────────────────────────────────────────────────┴──────────┘
 ```
@@ -1085,3 +1085,26 @@ with WEBKIT_SOURCE set to the pinned checkout and WEBKIT_WEBCORE_OUTPUT
 set to the desired build directory. This combined target has only been
 dry-run. The detached document test does not exercise layout, painting,
 network loading or Workbench browser integration.
+
+### WebCore frame layout and offscreen Cairo paint passed (2026-12-15)
+
+Both CHERI QEMU launches created a Page and LocalFrameView, loaded inline
+HTML through DocumentWriter, decoded the DOM text and laid out a 50%-wide
+box at x=12 in a 160×100 viewport. The test checked the 80×32 geometry
+and five ARGB32 pixels across its blue interior and white surroundings.
+Both exit paths passed. Evidence is in
+`build/document-no-audio/qemu5/{serial.log,result.json}`.
+
+Page initialization uses the pinned TestWebKitAPI platform strategies
+for this offline test only. The first CSS run trapped in
+RuleFeatureSet::collectFeatures on a capability store at 0x80b55848.
+The port now retains natural alignment for RuleAndSelector and RuleFeature
+on purecap. The existing four-byte packing is preserved on other targets.
+
+The focused link used the previous port objects plus rebuilt style units
+3 and 7 with the new header. The standalone script's compile-only path
+passed and the patch applied with zero fuzz in a dry run. The updated
+`make test-webcore-document-spiceos` target requires layout and paint
+markers. A fresh full archive rebuild remains unverified. This test
+does not display pixels in Workbench or exercise visible text, live
+network loading or input.
