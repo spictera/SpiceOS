@@ -85,3 +85,9 @@ A program that wants to open a library gets a capability entry pointer to where 
 A counter inside the library will represents how many programs that are currently using it.
 When the counter is 0 the library is offloaded from memory.
 
+[![Sponsor SpiceOS](https://img.shields.io/badge/Sponsor-SpiceOS-ea4aaa?style=for-the-badge&logo=githubsponsors)](https://github.com/sponsors/spictera)
+
+![Architecture](https://img.shields.io/badge/Architecture-CHERI--RISC--V-blue)
+![License](https://img.shields.io/badge/License-Apache%202.0-green)
+![Security](https://img.shields.io/badge/Security-Pure%20Capability-purple)
+![Status](https://img.shields.io/badge/Status-Active%20Development-orange)
