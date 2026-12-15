@@ -205,6 +205,10 @@ static int Main(int argc,char **argv)
 #ifdef SPICEOS_NEWLIB_JSC_TEST
     CHECK(NewlibJavaScriptCoreSelfTest());
 #endif
+#ifdef SPICEOS_NEWLIB_BROWSER_TEST
+    CHECK(NewlibBrowserSelfTest());
+    puts("browser self test passed");
+#endif
     report=fopen("/runtime-report.txt","w");CHECK(report);
     CHECK(fputs("main\n",report)>=0&&atexit(AtExit)==0);
     /* Intentionally leave one FILE and one descriptor for startup cleanup. */
