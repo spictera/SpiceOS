@@ -1,7 +1,7 @@
 OUTPUT_ARCH(riscv)
 ENTRY(app_main)
 SECTIONS {
-	. = 0x10000; 
+	. = DEFINED(__webcore_smoke) ? 0x20000 : 0x10000;
 	__app_start = .;
 	.app_header : { 
 		KEEP(*(.app_header)) 
@@ -44,4 +44,5 @@ SECTIONS {
 	}
 	__app_memory_end = .;
 }
-ASSERT(__app_memory_end - __app_start <= 64 * 1024 * 1024, "application exceeds loader limit")
+ASSERT(__app_memory_end - __app_start <= (DEFINED(__webcore_smoke) ? 128 : 64) * 1024 * 1024, "application exceeds loader limit")
+ASSERT(ADDR(.app_header) == __app_start, "application header moved from link address")

@@ -1062,3 +1062,26 @@ text and 12.9 MiB of capability relocations. The ELF places the header
 at 0x20000, so verify alignment against the loader before execution.
 The 64 MiB limit is unchanged. A staged archive rebuild and a loaded
 document test remain pending.
+
+### Loaded WebCore DOM smoke passed (2026-12-15)
+
+Both NewlibTest and NewlibReturn passed in CHERI QEMU with 1 GiB RAM.
+Each launch initialized WebCore's main thread and DOM names, verified
+plain-text clipboard sharing and clearing, created a detached HTMLDocument,
+parsed markup, found the probe element by ID and verified decoded text.
+Startup and exit checks passed. Evidence is in
+`build/document-no-audio/qemu2/{serial.log,result.json}`.
+
+The focused link used five separately compiled port objects with the
+Web Audio-disabled archives. Safe identical-code folding brought the
+mapped span to 130,318,816 bytes (124.3 MiB). The test kernel accepts a
+128 MiB image at link address 0x20000. The header now takes its address
+from the linker, which checks its placement. Host validation passed for
+all 331,252 relocations. The ordinary loader still uses 0x10000 and
+64 MiB, accepts the normal newlib test and rejects this oversized probe.
+
+For a fresh staged archive run, use `make test-webcore-document-spiceos`
+with WEBKIT_SOURCE set to the pinned checkout and WEBKIT_WEBCORE_OUTPUT
+set to the desired build directory. This combined target has only been
+dry-run. The detached document test does not exercise layout, painting,
+network loading or Workbench browser integration.

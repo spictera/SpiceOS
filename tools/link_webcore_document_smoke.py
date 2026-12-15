@@ -90,7 +90,7 @@ def main():
             object_archives.append(archive)
         checked([sdk / 'clang++', *FLAGS, '-mno-relax', '-nostdlib', '-static', '-fPIC',
                  '-fuse-ld=lld', '-T', ROOT / 'apps/common/program.ld',
-                 '-Wl,--build-id=none,--gc-sections,--error-limit=0', '-Xlinker', '-Map',
+                 '-Wl,--build-id=none,--gc-sections,--icf=safe,--defsym=__webcore_smoke=1,--error-limit=0', '-Xlinker', '-Map',
                  '-Xlinker', output / 'webcore-document.map', args.header.resolve(), app, probe,
                  '-Wl,--start-group', *object_archives, *libs, '-Wl,--end-group', '-o', elf],
                 'link')

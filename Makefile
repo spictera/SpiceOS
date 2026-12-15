@@ -1139,3 +1139,19 @@ $(WORKBENCH_BUILD)/gesture.o: services/gesture.c services/gesture.h devices/plat
 
 exec.o build/services/notification.o build/libraries/dos_library.o $(WORKBENCH_BUILD)/lvgl_desktop.o: services/notification.h
 $(WORKBENCH_BUILD)/lvgl_desktop.o: workbench/src/consent_prompt.inc
+
+# Isolate the large WebCore probe from the normal program loader.
+build/tests/webcore-program.o: libraries/program_library.c libraries/program_library.h libraries/program_image.h exec/memory_capability.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSPICEOS_WEBCORE_SMOKE -fno-builtin -MMD -MP -c $< -o $@
+
+build/tests/kernel-webcore.elf: kernel-newlib-test.elf build/tests/webcore-program.o
+	$(CC) $(CFLAGS) $(LDFLAGS) $(filter-out exec.o trap.o build/libraries/program_library.o,$(KERNEL_OBJECTS)) build/tests/webcore-program.o build/tests/exec-memory-test.o build/tests/trap-memory-test.o $(NEWLIB_TEST_OBJECTS) $(NEWLIB_EXEC_ARCHIVE) -Wl,--gc-sections -o $@
+
+WEBCORE_SMOKE_OUTPUT = $(WEBKIT_WEBCORE_OUTPUT)/document-smoke
+.PHONY: build-webcore-document-smoke test-webcore-document-spiceos
+build-webcore-document-smoke: build-webcore-spiceos build/tests/newlib-application-header.o
+	python3 tools/link_webcore_document_smoke.py --sdk "$(CHERI)/.." --candidate "$(NEWLIB_PURECAP)" --webkit-build "$(WEBKIT_WEBCORE_OUTPUT)/build" --header build/tests/newlib-application-header.o --output "$(WEBCORE_SMOKE_OUTPUT)"
+
+test-webcore-document-spiceos: build/tests/kernel-webcore.elf workbench.bin build-webcore-document-smoke
+	python3 tools/test_exec_memory_qemu.py --kernel build/tests/kernel-webcore.elf --qemu "$(QEMU_SYSTEM)" --timeout 600 --fresh-disk --loaded-program-only --program "$(WEBCORE_SMOKE_OUTPUT)/webcore-document.bin" --require-marker 'purecap WebCore parsed markup into a DOM document' $(if $(WEBKIT_RUNTIME_TEST_OUTPUT),--output "$(WEBKIT_RUNTIME_TEST_OUTPUT)")
