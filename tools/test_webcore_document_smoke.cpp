@@ -27,6 +27,7 @@
 #include "ProcessWarming.h"
 #include <stdio.h>
 #include <wtf/text/AtomString.h>
+#include <wtf/URL.h>
 
 using namespace WebCore;
 
@@ -65,7 +66,13 @@ static RefPtr<Page> renderPage(WebCoreSession& session)
         return nullptr;
     auto& writer = loader->writer();
     writer.setMIMEType("text/html"_s);
-    writer.begin();
+    if (session.url[0]) {
+        URL documentURL(String::fromUTF8(session.url));
+        if (!documentURL.isValid())
+            return nullptr;
+        writer.begin(documentURL);
+    } else
+        writer.begin();
     writer.insertDataSynchronously(html);
     writer.end();
     RefPtr document = frame->document();

@@ -4,6 +4,7 @@
 #include "document.h"
 #include "page_view.h"
 #include "fetch.h"
+#include "http.h"
 #include "libraries/dos_library.h"
 #include <proto/exec.h>
 #include <exec/execbase.h>
@@ -592,8 +593,15 @@ static void PollWebCore(void)
 	if(state==WC_LINK)
 	{
 		if(!strcmp(session->link,"about:webkit"))link="about:webkit";
-		if(!strcmp(session->link,"about:webkit/details"))link="about:webkit/details";
-		if(!strcmp(session->link,"about:webkit/stop"))link="about:webkit/stop";
+		else if(!strcmp(session->link,"about:webkit/details"))link="about:webkit/details";
+		else if(!strcmp(session->link,"about:webkit/stop"))link="about:webkit/stop";
+		else
+		{
+			char resolved[HTTP_URL_SIZE];
+			const char *base=pending_route&&pending_route[0]?pending_route:session->url;
+			if(!HttpResolveURL(base,session->link,resolved))
+				BrowserViewNavigate(resolved);
+		}
 	}
 	if(state!=WC_OFFLINE)__atomic_store_n(&session->state,WC_IDLE,__ATOMIC_RELEASE);
 	UpdateHistory();
