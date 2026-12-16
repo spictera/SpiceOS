@@ -1129,3 +1129,23 @@ guest screenshot, and exercises Reload, Back and Forward. Evidence is
 in `build/document-no-audio/qemu10/{result.json,serial.log,webcore.ppm}`.
 The run used a rebuilt Workbench and the focused WebCore link from the
 previous milestone. A clean archive rebuild is still unverified.
+
+### Live HTML, scripts, stylesheets and navigation (2026-12-16)
+
+The live session now accepts ordinary fetched HTML in a bounded 32 KiB buffer,
+sets the resolved document URL as the WebCore base URL, and enables scripts.
+External classic `<script src>` resources and `<link>` stylesheets are resolved
+against the page URL and prefetched through the existing browser worker. The
+first stylesheet and script are inlined before WebCore performs layout and paint.
+Relative and absolute anchor targets resolve through the existing HTTP/HTTPS
+fetch path. Workbench and the WebCore document probe rebuild successfully.
+
+The live preview automation verifies DOM, CSS layout, Cairo paint, scrolling,
+reload, back, forward and details navigation. The standalone Newlib application
+still reaches a cleanup timeout in the kernel context watchdog after the preview
+checks; this is recorded as a teardown residual, not as a successful full
+preview close marker.
+
+External image resources and a native ResourceHandle subresource transport remain
+pending. The in-process resource prefetch is intentionally bounded and does not
+claim to implement WebCore's full network strategy.

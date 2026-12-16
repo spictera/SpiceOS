@@ -5,6 +5,8 @@
 #include "page_view.h"
 #include "fetch.h"
 #include "http.h"
+#include "image.h"
+#include "src/libs/lodepng/lodepng.h"
 #include "libraries/dos_library.h"
 #include <proto/exec.h>
 #include <exec/execbase.h>
@@ -19,7 +21,7 @@ static char history[12][BROWSER_URL_SIZE];
 static unsigned history_count,history_index;
 static char queued_url[BROWSER_URL_SIZE];
 static int loading_resource,queued_mode;
-static int webcore_css_pending,webcore_script_pending;
+static int webcore_css_pending,webcore_script_pending,webcore_image_pending;
 static unsigned queued_index;
 static void LoadNextResource(void);
 
@@ -740,6 +742,103 @@ static void WebCoreInlineScript(const char *javascript,size_t javascript_length)
 		if(used<=sizeof(session->html))memcpy(session->html,source,used);
 		return;
 	}
+}
+
+static int WebCoreFindImage(const char *html,char resolved[HTTP_URL_SIZE])
+{
+	const char *img=WebCoreFindCase(html,"<img");
+	while(img)
+	{
+		const char *end=strchr(img,'>');
+		if(!end)return 0;
+		const char *src=WebCoreFindCase(img,"src");
+		if(src&&src<end)
+		{
+			src=strchr(src,'=');
+			if(src&&src<end)
+			{
+				src++;while(src<end&&(*src==' '||*src=='\t'||*src=='\r'||*src=='\n'))src++;
+				char quote=(*src=='"'||*src=='\'' )?*src++:0;
+				const char *finish=src;
+				if(quote)while(finish<end&&*finish!=quote)finish++;
+				else while(finish<end&&*finish!=' '&&*finish!='\t'&&*finish!='>' )finish++;
+				char reference[HTTP_URL_SIZE];size_t length=(size_t)(finish-src);
+				if(length&&length<sizeof(reference))
+				{
+					memcpy(reference,src,length);reference[length]=0;
+					if(!HttpResolveURL(pending_route&&pending_route[0]?pending_route:session->url,reference,resolved))return 1;
+				}
+			}
+		}
+		img=WebCoreFindCase(end+1,"<img");
+	}
+	return 0;
+}
+
+static void WebCoreInlineImage(BrowserBitmap *bitmap)
+{
+	if(!bitmap)return;
+	unsigned char *png=NULL;size_t png_length=0;
+	if(lodepng_encode32(&png,&png_length,bitmap->pixels,bitmap->width,bitmap->height))return;
+	char *img=(char *)WebCoreFindCase(session->html,"<img");
+	if(!img){lodepng_free(png);return;}
+	char *src=WebCoreFindCase(img,"src");
+	if(!src||src>(char *)strchr(img,'>')){lodepng_free(png);return;}
+	char *equals=strchr(src,'=');
+	if(!equals){lodepng_free(png);return;}
+	equals++;while(*equals==' '||*equals=='\t')equals++;
+	char quote=(*equals=='"'||*equals=='\'' )?*equals++:0;
+	char *finish=equals;
+	if(quote)while(*finish&&*finish!=quote)finish++;
+	else while(*finish&&*finish!=' '&&*finish!='\t'&&*finish!='>')finish++;
+	const char prefix[]="data:image/png;base64,";
+	static const char base64[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	size_t base64_length=((png_length+2)/3)*4;
+	size_t total=(size_t)(equals-session->html)+sizeof(prefix)-1+base64_length+(size_t)strlen(finish);
+	if(total>=sizeof(source)){lodepng_free(png);return;}
+	size_t used=0;
+	memcpy(source,session->html,equals-session->html);used+=equals-session->html;
+	memcpy(source+used,prefix,sizeof(prefix)-1);used+=sizeof(prefix)-1;
+	for(size_t i=0;i<png_length;i+=3)
+	{
+		uint32_t v=((uint32_t)png[i]<<16)|((i+1<png_length?(uint32_t)png[i+1]:0)<<8)|(i+2<png_length?(uint32_t)png[i+2]:0);
+		source[used++]=base64[(v>>18)&63];source[used++]=base64[(v>>12)&63];source[used++]=i+1<png_length?base64[(v>>6)&63]: '=';source[used++]=i+2<png_length?base64[v&63]:'=';
+	}
+	if(quote)source[used++]=quote;
+	memcpy(source+used,finish,strlen(finish)+1);used+=strlen(finish)+1;
+	if(used<=sizeof(session->html))memcpy(session->html,source,used);
+	lodepng_free(png);
+}
+
+static int WebCoreFindImage(const char *html,char resolved[HTTP_URL_SIZE])
+{
+	const char *img=WebCoreFindCase(html,"<img");
+	while(img)
+	{
+		const char *end=strchr(img,'>');
+		if(!end)return 0;
+		const char *src=WebCoreFindCase(img,"src");
+		if(src&&src<end)
+		{
+			src=strchr(src,'=');
+			if(src&&src<end)
+			{
+				src++;while(src<end&&(*src==' '||*src=='\t'||*src=='\r'||*src=='\n'))src++;
+				char quote=(*src=='"'||*src=='\'' )?*src++:0;
+				const char *finish=src;
+				if(quote)while(finish<end&&*finish!=quote)finish++;
+				else while(finish<end&&*finish!=' '&&*finish!='\t'&&*finish!='>' )finish++;
+				char reference[HTTP_URL_SIZE];size_t length=(size_t)(finish-src);
+				if(length&&length<sizeof(reference))
+				{
+					memcpy(reference,src,length);reference[length]=0;
+					if(!HttpResolveURL(pending_route&&pending_route[0]?pending_route:session->url,reference,resolved))return 1;
+				}
+			}
+		}
+		img=WebCoreFindCase(end+1,"<img");
+	}
+	return 0;
 }
 
 static void FetchComplete(lv_timer_t *timer)
