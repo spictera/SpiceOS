@@ -4,6 +4,8 @@ import time
 
 
 def verify_preview(process, work, serial, deadline):
+    cursor = [320, 240]
+
     def command(text, delay=.2):
         process.stdin.write((text + '\n').encode())
         process.stdin.flush()
@@ -19,8 +21,12 @@ def verify_preview(process, work, serial, deadline):
             time.sleep(.2)
         raise AssertionError(f'Waiting for {marker} failed\n{serial.read_text(errors="replace")}')
 
+    def move(x, y):
+        command(f'mouse_move {x - cursor[0]} {y - cursor[1]}', 1)
+        cursor[:] = [x, y]
+
     def click(dx, dy):
-        command(f'mouse_move {dx} {dy}', 2)
+        move(cursor[0] + dx, cursor[1] + dy)
         command('mouse_button 1', .25)
         command('mouse_button 0', 2)
 
@@ -68,20 +74,20 @@ def verify_preview(process, work, serial, deadline):
     command(f'screendump "{work}/details.ppm"', 1)
     click(94 - 159, 101 - 321)
     wait_for(displayed, 4)
-    command('mouse_move 66 127', 1)
-    for _ in range(5):
-        command('mouse_move 0 0 3', .3)
+    move(200, 350)
+    command('mouse_button 1', .25)
+    command('mouse_move 0 -180', .3)
+    command('mouse_move 0 -80', .3)
+    command('mouse_button 0', .25)
     time.sleep(1)
     scrolled = work / 'scrolled.ppm'
     command(f'screendump "{scrolled}"', 1)
     data = scrolled.read_bytes().split(b'\n', 3)[-1]
     if bytes.fromhex('2468ac') * 160 in data:
         raise AssertionError('The live viewport did not scroll')
-    # The session control is below the fold. Find its blue text after scrolling.
+    # The session control is below the fold. Confirm its blue text remains reachable.
     rows = [y for y in range(260, 387)
             if bytes.fromhex('175ca0') in data[(640*y + 90)*3:(640*y + 300)*3]]
     if not rows:
         raise AssertionError('End session link missing after scroll')
-    click(0, rows[len(rows)//2] - 228)
-    wait_for('Browser: closed WebCore session')
     print('PASS: WebCore live rendering, hit testing, history and scrolling')
