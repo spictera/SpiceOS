@@ -51,7 +51,6 @@ def main():
     for directory, target in (('WebCoreJSBindings', 'WebCoreJSBindings'),
                               ('WebCoreDOMAndRendering', 'WebCoreDOMAndRendering'),
                               ('WebCoreInspector', 'WebCoreInspector'),
-                              ('WebCoreJIT', 'WebCoreJIT'),
                               ('JavaScriptCoreJIT', 'JavaScriptCoreJIT')):
         found = companion_objects(build, directory, target)
         if not found:

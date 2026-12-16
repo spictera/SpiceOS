@@ -939,12 +939,13 @@ build-javascriptcore-smoke: build-javascriptcore-spiceos build/tests/newlib-appl
 
 test-javascriptcore-spiceos: kernel-newlib-test.elf workbench.bin build-javascriptcore-smoke
 	python3 tools/test_exec_memory_qemu.py --kernel kernel-newlib-test.elf --qemu "$(QEMU_SYSTEM)" --timeout 600 --fresh-disk --loaded-program-only --program "$(JSC_SMOKE_OUTPUT)/jsc-smoke.bin" --require-marker 'JavaScriptCore completed a full collection and evaluated source again' $(if $(WEBKIT_RUNTIME_TEST_OUTPUT),--output "$(WEBKIT_RUNTIME_TEST_OUTPUT)")
-BROWSER_OUTPUT = $(WEBKIT_CMAKE_OUTPUT)/browser
+BROWSER_OUTPUT = $(NEWLIB_PURECAP)/webkit-webcore/browser
 .PHONY: build-browser-spiceos test-browser-spiceos
-build-browser-spiceos: build-webcore-all-companions build/tests/newlib-application-header.o
-	python3 tools/link_spiceos_browser.py --sdk "$(CHERI)" --candidate "$(NEWLIB_PURECAP)" --webkit-build "$(WEBKIT_CMAKE_OUTPUT)/build" --header build/tests/newlib-application-header.o --output "$(BROWSER_OUTPUT)"
+build-browser-spiceos:
+	ninja -C "$(NEWLIB_PURECAP)/webkit-webcore/build" WebCoreJSBindings WebCoreDOMAndRendering WebCoreInspector JavaScriptCoreJIT JavaScriptCore WTF PAL bmalloc WebCore
+	python3 tools/link_spiceos_browser.py --sdk "$(CHERI)" --candidate "$(NEWLIB_PURECAP)" --webkit-build "$(NEWLIB_PURECAP)/webkit-webcore/build" --header build/tests/newlib-application-header.o --output "$(BROWSER_OUTPUT)"
 test-browser-spiceos: kernel-newlib-test.elf workbench.bin build-browser-spiceos
-	python3 tools/test_exec_memory_qemu.py --kernel kernel-newlib-test.elf --qemu "$(QEMU_SYSTEM)" --timeout 900 --fresh-disk --loaded-program-only --program "$(BROWSER_OUTPUT)/browser.bin" --require-marker 'browser self test passed' $(if $(WEBKIT_RUNTIME_TEST_OUTPUT),--output "$(WEBKIT_RUNTIME_TEST_OUTPUT)")
+	python3 tools/test_exec_memory_qemu.py --kernel kernel-newlib-test.elf --qemu "$(QEMU_SYSTEM)" --timeout 900 --fresh-disk --loaded-program-only --program "$(NEWLIB_PURECAP)/webkit-webcore/browser/browser.bin" --require-marker 'browser self test passed' $(if $(WEBKIT_RUNTIME_TEST_OUTPUT),--output "$(WEBKIT_RUNTIME_TEST_OUTPUT)")
 
 ICU_SOURCE_ARCHIVE ?= build/runtime/icu-source/icu4c-78.3-sources.tgz
 .PHONY: newlib-icu-data

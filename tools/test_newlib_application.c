@@ -57,6 +57,9 @@ extern int NewlibWtfSelfTest(void);
 #endif
 #ifdef SPICEOS_NEWLIB_JSC_TEST
 extern int NewlibJavaScriptCoreSelfTest(void);
+#ifdef SPICEOS_NEWLIB_BROWSER_TEST
+extern int NewlibBrowserSelfTest(void);
+#endif
 #endif
 static int Main(int argc,char **argv)
 {
