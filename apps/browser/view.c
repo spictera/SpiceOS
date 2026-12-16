@@ -219,7 +219,7 @@ static void FreeWebCorePreview(lv_event_t *event)
 	free(preview);
 }
 
-static void ShowWebCorePreview(WebCorePreview *preview,unsigned height)
+static void ShowWebCorePreview(WebCorePreview *preview,unsigned height,const uint32_t *pixels)
 {
 	preview->descriptor = (lv_image_dsc_t){
 		.header = {
@@ -227,8 +227,8 @@ static void ShowWebCorePreview(WebCorePreview *preview,unsigned height)
 			.w = WEBCORE_FRAME_WIDTH, .h = height,
 			.stride = sizeof(preview->pixels[0])
 		},
-		.data_size = height * sizeof(preview->pixels[0]),
-		.data = (const uint8_t *)preview->pixels
+		.data_size = height * WEBCORE_FRAME_WIDTH * sizeof(uint32_t),
+		.data = (const uint8_t *)pixels
 	};
 	BrowserPageClear();
 	lv_obj_t *image = lv_image_create(page);
@@ -266,7 +266,7 @@ static int LoadWebCorePreview(void)
 		return 0;
 	}
 
-	ShowWebCorePreview(preview,WEBCORE_FRAME_HEIGHT);
+	ShowWebCorePreview(preview,WEBCORE_FRAME_HEIGHT,&preview->pixels[0][0]);
 	lv_textarea_set_text(address,"about:webkit");
 	Status("WebCore preview from SpiceFS. Reload to read the latest frame.");
 	uart_puts("Browser: displayed WebCore Cairo frame\r\n");
@@ -485,7 +485,7 @@ static void Navigate(const char *url,int mode,unsigned index)
 			else if(LoadWebCorePreview())Commit(copy,mode,index);
 			return;
 		}
-		pending_preview = malloc(sizeof(*pending_preview)+sizeof(session->pixels));
+		pending_preview = malloc(sizeof(*pending_preview));
 		if(!pending_preview){Status("Not enough memory for WebCore.");return;}
 		session->url[0]=0;
 		pending_route = details ? "about:webkit/details" : "about:webkit";
@@ -578,8 +578,7 @@ static void PollWebCore(void)
 	webcore_busy = 0;
 	if(state==WC_PAINTED && pending_preview)
 	{
-		memcpy(pending_preview->pixels,session->pixels,sizeof(session->pixels));
-		ShowWebCorePreview(pending_preview,WEBCORE_PAGE_HEIGHT);
+		ShowWebCorePreview(pending_preview,WEBCORE_PAGE_HEIGHT,&session->pixels[0][0]);
 		pending_preview = NULL;
 		lv_textarea_set_text(address,pending_route);
 		Commit(pending_route,pending_mode,pending_index);
@@ -949,7 +948,7 @@ static void FetchComplete(lv_timer_t *timer)
 		result->length > 0 && result->length < sizeof(session->html))
 	{
 		if(pending_preview){free(pending_preview);pending_preview=NULL;}
-		pending_preview=malloc(sizeof(*pending_preview)+sizeof(session->pixels));
+		pending_preview=malloc(sizeof(*pending_preview));
 		if(pending_preview)
 		{
 			memcpy(session->html,body,result->length);
