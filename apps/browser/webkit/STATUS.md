@@ -1146,6 +1146,9 @@ still reaches a cleanup timeout in the kernel context watchdog after the preview
 checks; this is recorded as a teardown residual, not as a successful full
 preview close marker.
 
-External image resources and a native ResourceHandle subresource transport remain
-pending. The in-process resource prefetch is intentionally bounded and does not
-claim to implement WebCore's full network strategy.
+External image resources are now discovered in `<img src>` tags and fetched through
+the existing image worker. Decoded PNG/JPEG results are re-encoded as bounded
+PNG data URIs before the live document is sent to WebCore. A native
+ResourceHandle subresource transport remains pending. The in-process resource
+prefetch is intentionally bounded and does not claim to implement WebCore's
+full network strategy.
