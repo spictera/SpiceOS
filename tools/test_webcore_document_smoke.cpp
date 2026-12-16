@@ -53,7 +53,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session)
     if (html.isNull())
         return nullptr;
     Ref page = Page::create(pageConfigurationWithEmptyClients(std::nullopt, PAL::SessionID::defaultSessionID()));
-    page->settings().setScriptEnabled(false);
+    page->settings().setScriptEnabled(true);
     page->settings().setAcceleratedCompositingEnabled(false);
     RefPtr frame = page->localMainFrame();
     if (!frame)

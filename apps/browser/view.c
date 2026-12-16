@@ -483,6 +483,7 @@ static void Navigate(const char *url,int mode,unsigned index)
 		}
 		pending_preview = malloc(sizeof(*pending_preview)+sizeof(session->pixels));
 		if(!pending_preview){Status("Not enough memory for WebCore.");return;}
+		session->url[0]=0;
 		pending_route = details ? "about:webkit/details" : "about:webkit";
 		pending_mode = mode;
 		pending_index = index;
