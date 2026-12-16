@@ -878,6 +878,25 @@ static void FetchComplete(lv_timer_t *timer)
 		{
 			webcore_css_pending=0;
 			if(!result->error)WebCoreInlineStylesheet(body,result->length);
+			char image[HTTP_URL_SIZE];
+			if(WebCoreFindImage(session->html,image)&&BrowserFetchImageStart(image))
+			{
+				loading_resource=PAGE_RESOURCE_IMAGE;
+				webcore_image_pending=1;
+				Status("Loading WebCore image...");
+				return;
+			}
+			webcore_busy=1;
+			Status("Rendering with WebCore...");
+			__atomic_store_n(&session->state,WC_LOAD,__ATOMIC_RELEASE);
+			return;
+		}
+		if(webcore_image_pending&&kind==PAGE_RESOURCE_IMAGE)
+		{
+			webcore_image_pending=0;
+			BrowserBitmap *bitmap=BrowserFetchTakeImage();
+			if(!result->error&&bitmap)WebCoreInlineImage(bitmap);
+			BrowserImageFree(bitmap);
 			webcore_busy=1;
 			Status("Rendering with WebCore...");
 			__atomic_store_n(&session->state,WC_LOAD,__ATOMIC_RELEASE);
@@ -951,6 +970,14 @@ static void FetchComplete(lv_timer_t *timer)
 				loading_resource=PAGE_RESOURCE_CSS;
 				webcore_css_pending=1;
 				Status("Loading WebCore stylesheet...");
+				return;
+			}
+			char image[HTTP_URL_SIZE];
+			if(WebCoreFindImage(session->html,image)&&BrowserFetchImageStart(image))
+			{
+				loading_resource=PAGE_RESOURCE_IMAGE;
+				webcore_image_pending=1;
+				Status("Loading WebCore image...");
 				return;
 			}
 			webcore_busy=1;
