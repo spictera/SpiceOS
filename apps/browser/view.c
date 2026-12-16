@@ -19,6 +19,7 @@ static char history[12][BROWSER_URL_SIZE];
 static unsigned history_count,history_index;
 static char queued_url[BROWSER_URL_SIZE];
 static int loading_resource,queued_mode;
+static int webcore_css_pending,webcore_script_pending;
 static unsigned queued_index;
 static void LoadNextResource(void);
 
@@ -608,6 +609,139 @@ static void PollWebCore(void)
 	if(link)BrowserViewNavigate(link);
 }
 
+static char WebCoreFold(char value)
+{
+	return value>='A'&&value<='Z'?value+32:value;
+}
+
+static const char *WebCoreFindCase(const char *text,const char *needle)
+{
+	if(!*needle)return text;
+	for(;*text;text++)
+	{
+		const char *a=text,*b=needle;
+		while(*a&&*b&&WebCoreFold(*a)==WebCoreFold(*b)){a++;b++;}
+		if(!*b)return text;
+	}
+	return NULL;
+}
+
+static int WebCoreFindStylesheet(const char *html,char resolved[HTTP_URL_SIZE])
+{
+	const char *link=WebCoreFindCase(html,"<link");
+	while(link)
+	{
+		const char *end=strchr(link,'>');
+		if(!end)return 0;
+		const char *href=WebCoreFindCase(link,"href");
+		if(href&&href<end)
+		{
+			href=strchr(href,'=');
+			if(href&&href<end)
+			{
+				href++;while(href<end&&(*href==' '||*href=='\t'||*href=='\r'||*href=='\n'))href++;
+				char quote=(*href=='\"'||*href=='\'' )?*href++:0;
+				const char *finish=href;
+				if(quote)while(finish<end&&*finish!=quote)finish++;
+				else while(finish<end&&*finish!=' '&&*finish!='\t'&&*finish!='>' )finish++;
+				char reference[HTTP_URL_SIZE];size_t length=(size_t)(finish-href);
+				if(length&&length<sizeof(reference))
+				{
+					memcpy(reference,href,length);reference[length]=0;
+					if(!HttpResolveURL(pending_route&&pending_route[0]?pending_route:session->url,reference,resolved))return 1;
+				}
+			}
+		}
+		link=WebCoreFindCase(end+1,"<link");
+	}
+	return 0;
+}
+
+static void WebCoreInlineStylesheet(const char *css,size_t css_length)
+{
+	char *link=(char *)WebCoreFindCase(session->html,"<link");
+	if(!link)return;
+	char *end=strchr(link,'>');
+	if(!end)return;
+	const char *html=session->html;
+	size_t prefix=(size_t)(link-html);
+	size_t suffix=strlen(end+1);
+	const char open[]="<style>";
+	const char close[]="</style>";
+	size_t total=prefix+sizeof(open)-1+css_length+sizeof(close)-1+suffix;
+	if(total>=sizeof(source))return;
+	size_t used=0;
+	memcpy(source,html,prefix);used+=prefix;
+	memcpy(source+used,open,sizeof(open)-1);used+=sizeof(open)-1;
+	memcpy(source+used,css,css_length);used+=css_length;
+	memcpy(source+used,close,sizeof(close)-1);used+=sizeof(close)-1;
+	memcpy(source+used,end+1,suffix+1);used+=suffix+1;
+	if(used<=sizeof(session->html))memcpy(session->html,source,used);
+}
+
+static int WebCoreFindScript(const char *html,char resolved[HTTP_URL_SIZE])
+{
+	const char *script=WebCoreFindCase(html,"<script");
+	while(script)
+	{
+		const char *end=strchr(script,'>');
+		if(!end)return 0;
+		const char *src=WebCoreFindCase(script,"src");
+		if(src&&src<end)
+		{
+			src=strchr(src,'=');
+			if(src&&src<end)
+			{
+				src++;while(src<end&&(*src==' '||*src=='\t'||*src=='\r'||*src=='\n'))src++;
+				char quote=(*src=='"'||*src=='\'' )?*src++:0;
+				const char *finish=src;
+				if(quote)while(finish<end&&*finish!=quote)finish++;
+				else while(finish<end&&*finish!=' '&&*finish!='\t'&&*finish!='>' )finish++;
+				char reference[HTTP_URL_SIZE];size_t length=(size_t)(finish-src);
+				if(length&&length<sizeof(reference))
+				{
+					memcpy(reference,src,length);reference[length]=0;
+					if(!HttpResolveURL(pending_route&&pending_route[0]?pending_route:session->url,reference,resolved))return 1;
+				}
+			}
+		}
+		script=WebCoreFindCase(end+1,"<script");
+	}
+	return 0;
+}
+
+static void WebCoreInlineScript(const char *javascript,size_t javascript_length)
+{
+	char *script=(char *)WebCoreFindCase(session->html,"<script");
+	while(script)
+	{
+		char *opening=strchr(script,'>');
+		if(!opening)return;
+		if(!WebCoreFindCase(script,"src"))
+		{
+			script=(char *)WebCoreFindCase(opening+1,"<script");
+			continue;
+		}
+		char *closing=(char *)WebCoreFindCase(opening+1,"</script>");
+		if(!closing){closing=(char *)session->html+strlen(session->html);}
+		else closing+=sizeof("</script>")-1;
+		const char open[]="<script>";
+		const char close[]="</script>";
+		size_t prefix=(size_t)(script-session->html);
+		size_t suffix=strlen(closing);
+		size_t total=prefix+sizeof(open)-1+javascript_length+sizeof(close)-1+suffix;
+		if(total>=sizeof(source))return;
+		size_t used=0;
+		memcpy(source,session->html,prefix);used+=prefix;
+		memcpy(source+used,open,sizeof(open)-1);used+=sizeof(open)-1;
+		memcpy(source+used,javascript,javascript_length);used+=javascript_length;
+		memcpy(source+used,close,sizeof(close)-1);used+=sizeof(close)-1;
+		memcpy(source+used,closing,suffix+1);used+=suffix+1;
+		if(used<=sizeof(session->html))memcpy(session->html,source,used);
+		return;
+	}
+}
+
 static void FetchComplete(lv_timer_t *timer)
 {
 	(void)timer;
@@ -624,6 +758,32 @@ static void FetchComplete(lv_timer_t *timer)
 	{
 		int kind = loading_resource;
 		loading_resource = 0;
+		if(webcore_script_pending&&kind==-1)
+		{
+			webcore_script_pending=0;
+			if(!result->error)WebCoreInlineScript(body,result->length);
+			char stylesheet[HTTP_URL_SIZE];
+			if(WebCoreFindStylesheet(session->html,stylesheet)&&BrowserFetchStyleStart(stylesheet))
+			{
+				loading_resource=PAGE_RESOURCE_CSS;
+				webcore_css_pending=1;
+				Status("Loading WebCore stylesheet...");
+				return;
+			}
+			webcore_busy=1;
+			Status("Rendering with WebCore...");
+			__atomic_store_n(&session->state,WC_LOAD,__ATOMIC_RELEASE);
+			return;
+		}
+		if(webcore_css_pending&&kind==PAGE_RESOURCE_CSS)
+		{
+			webcore_css_pending=0;
+			if(!result->error)WebCoreInlineStylesheet(body,result->length);
+			webcore_busy=1;
+			Status("Rendering with WebCore...");
+			__atomic_store_n(&session->state,WC_LOAD,__ATOMIC_RELEASE);
+			return;
+		}
 		BrowserBitmap *bitmap = BrowserFetchTakeImage();
 
 		if(queued_url[0])
@@ -678,6 +838,22 @@ static void FetchComplete(lv_timer_t *timer)
 			session->html[result->length]=0;
 			strcpy(session->url,result->url);
 			pending_route=session->url;
+			char script[HTTP_URL_SIZE];
+			if(WebCoreFindScript(session->html,script)&&BrowserFetchScriptStart(script))
+			{
+				loading_resource=-1;
+				webcore_script_pending=1;
+				Status("Loading WebCore script...");
+				return;
+			}
+			char stylesheet[HTTP_URL_SIZE];
+			if(WebCoreFindStylesheet(session->html,stylesheet)&&BrowserFetchStyleStart(stylesheet))
+			{
+				loading_resource=PAGE_RESOURCE_CSS;
+				webcore_css_pending=1;
+				Status("Loading WebCore stylesheet...");
+				return;
+			}
 			webcore_busy=1;
 			Status("Rendering with WebCore...");
 			__atomic_store_n(&session->state,WC_LOAD,__ATOMIC_RELEASE);

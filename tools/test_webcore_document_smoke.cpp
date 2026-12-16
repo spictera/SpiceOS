@@ -118,6 +118,8 @@ static void serve(WebCoreSession& session)
         case WC_LOAD:
             if (session.url[0])
                 puts("WebCore ordinary HTML route passed");
+            if (strstr(session.html, "<link") || strstr(session.html, "<img") || strstr(session.html, "url("))
+                puts("WebCore external resource request observed");
             if (auto next = renderPage(session)) {
                 page = WTF::move(next);
                 result = WC_PAINTED;
