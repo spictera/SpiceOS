@@ -14,7 +14,8 @@ enum WebCoreState {
 typedef struct WebCoreSession {
 	unsigned state;
 	int x, y;
-	char html[4096];
+	char html[32769];
+	char url[256];
 	char link[128];
 	uint32_t pixels[WEBCORE_PAGE_HEIGHT][WEBCORE_FRAME_WIDTH];
 } WebCoreSession;

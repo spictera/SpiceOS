@@ -90,4 +90,14 @@ def verify_preview(process, work, serial, deadline):
             if bytes.fromhex('175ca0') in data[(640*y + 90)*3:(640*y + 300)*3]]
     if not rows:
         raise AssertionError('End session link missing after scroll')
+    move(335, 95)
+    command('mouse_button 1', .25)
+    command('mouse_button 0', .25)
+    command('sendkey ctrl-a', .1)
+    command('sendkey backspace 20', .1)
+    for char in 'about:webkit/stop':
+        key = 'shift-semicolon' if char == ':' else 'slash' if char == '/' else char
+        command(f'sendkey {key} 20', .15)
+    command('sendkey ret', 2)
+    wait_for('Browser: closed WebCore session')
     print('PASS: WebCore live rendering, hit testing, history and scrolling')

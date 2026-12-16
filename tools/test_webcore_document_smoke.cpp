@@ -109,6 +109,8 @@ static void serve(WebCoreSession& session)
             __atomic_store_n(&session.state, WC_OFFLINE, __ATOMIC_RELEASE);
             return;
         case WC_LOAD:
+            if (session.url[0])
+                puts("WebCore ordinary HTML route passed");
             if (auto next = renderPage(session)) {
                 page = WTF::move(next);
                 result = WC_PAINTED;

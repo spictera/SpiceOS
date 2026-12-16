@@ -658,6 +658,23 @@ static void FetchComplete(lv_timer_t *timer)
 	}
 	if(!strcasecmp(result->encoding,"gzip")||!strcasecmp(result->encoding,"x-gzip"))
 		uart_puts("Browser: decoded gzip response\r\n");
+	if(LiveAvailable() && !strncasecmp(result->content_type,"text/html",9) &&
+		result->length > 0 && result->length < sizeof(session->html))
+	{
+		if(pending_preview){free(pending_preview);pending_preview=NULL;}
+		pending_preview=malloc(sizeof(*pending_preview)+sizeof(session->pixels));
+		if(pending_preview)
+		{
+			memcpy(session->html,body,result->length);
+			session->html[result->length]=0;
+			strcpy(session->url,result->url);
+			pending_route=session->url;
+			webcore_busy=1;
+			Status("Rendering with WebCore...");
+			__atomic_store_n(&session->state,WC_LOAD,__ATOMIC_RELEASE);
+			return;
+		}
+	}
 	if(!BrowserPageSet(page,body,result->length,result->url))
 	{
 		Status("HTML parsing failed.");
