@@ -8,7 +8,7 @@
 +#include <wtf/text/MakeString.h>
  #include <JavaScriptCore/JSGlobalObject.h>
  
-@@ -105,4 +108,29 @@
+@@ -105,4 +108,41 @@
  }
  
 +// Convert the typed result after the managed stack has been unwound.
@@ -27,6 +27,18 @@
 +        return {};
 +
 +    auto scope = DECLARE_THROW_SCOPE(vm);
++    if (result.status == PurecapExecutionStatus::UnsupportedOpcode && proto.codeBlock()) {
++        const auto& stream = proto.codeBlock()->instructions();
++        auto* bytes = static_cast<const uint8_t*>(stream.rawPointer());
++        size_t index = result.offset;
++        if (index < stream.size() && (bytes[index] == op_wide16 || bytes[index] == op_wide32))
++            ++index;
++        if (index < stream.size() && bytes[index] < NUMBER_OF_BYTECODE_IDS) {
++            throwException(globalObject, scope, createError(globalObject, makeString(
++                "Unsupported purecap opcode "_s, opcodeNames[bytes[index]], " at bytecode offset "_s, result.offset)));
++            return {};
++        }
++    }
 +    if (result.status == PurecapExecutionStatus::Threw && result.value)
 +        throwException(globalObject, scope, *result.value);
 +    else
