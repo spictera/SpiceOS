@@ -28,7 +28,7 @@ def serve():
     css = (b'body{background:#2468ac}'
            b'input{position:absolute;left:160px;top:20px;margin:0;width:120px;height:40px;'
            b'border:0;appearance:none;background:#555}'
-           b'.inline input{background:#17b890}.inline input:checked{background:#ef6a35}/*'
+           b'.inline input{background:#17b890}.inline input.clicked:checked{background:#ef6a35}/*'
            + rng.randbytes(70000).hex().encode() + b'*/')
     encoded = gzip.compress(css, mtime=0)
     rows = b''.join(b'\0' + rng.randbytes(128 * 3) for _ in range(128))
@@ -42,11 +42,14 @@ def serve():
     html = (b'<!doctype html><!--' + b'x' * 34000 +
             b'--><title>init</title><script>document.title="inline"</script>'
             b'<link rel="stylesheet" href="style.css">'
-            b'<body style="margin:0"><img src="image.png">'
-            b'<input type="checkbox" aria-label="Toggle color">'
+            b'<body id="controls" style="margin:0"><img src="image.png">'
+            b'<input id="toggle" type="checkbox" aria-label="Toggle color">'
             b'<script src="toggle.js"></script>')
     # A live property read forces JSC bytecode dispatch beyond the literal fast path.
-    script = b'document.body.className=document.title;'
+    script = (b'document.getElementById("controls").className=document.title;'
+              b'var targetButton=document.getElementById("toggle");'
+              b'targetButton.addEventListener("click",function(){'
+              b'this.className="clicked";});')
     routes = {
         '/page/toggle.js': ('text/javascript; charset=utf-8', script),
         '/page/index.html': ('text/html; charset=utf-8', html),

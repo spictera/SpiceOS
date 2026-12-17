@@ -1362,3 +1362,70 @@ reproduced the compiled header byte for byte. Both host C-loop tests
 passed. The HTTP fixture now copies the title set by the inline script to
 the body class in the external script, forcing JSC to read a live property.
 Guest verification is pending.
+
+Iteration 15. The instrumented CHERI QEMU test passed. The external
+assignment executed op_resolve_scope, op_get_from_scope, op_get_by_id and
+op_put_by_id before returning normally. The listener with a local variable
+advanced from offset 4 to op_call at offset 36. The smaller chained call
+stopped at op_call at offset 29. String concatenation stopped at op_add
+with UnsupportedValueType. These extra trace cases are diagnostic failures,
+separate from the passing DOM assignment and native checkbox repaint.
+Evidence is in `build/webcore-network/qemu19/serial.log`.
+
+Iteration 16. The uninstrumented HTTP regression passed in QEMU (qemu20),
+including the title-to-class assignment and checkbox repaint. The next
+diagnostic build passes a managed callee frame to same-realm native functions
+for op_call. It rejects bound functions, Wasm targets and JavaScript-defined
+functions. The fixture now probes getElementById before assigning the class.
+
+Iteration 17. The native call trace in qemu21 passed getElementById and
+the title-to-class assignment. The chained listener reached op_new_func_exp
+at offset 45. The version declaring a variable reached op_put_to_scope at
+offset 43. The next test uses the chained form to isolate creation of the
+callback and invocation through the DOM event system.
+
+Iteration 18. The live Workbench test passed with getElementById in the
+external script (qemu22). Added function-expression creation using the
+linked CodeBlock and lexical scope, and conversion of the callback's this
+value. The next fixture requires both the native checked state and a CSS
+class set by an external click handler. A checked control alone cannot
+satisfy that pixel check.
+
+Iteration 19. The chained external listener passed in qemu23. The trace
+shows op_new_func_exp, registration through op_call, then a separate
+callback frame executing op_to_this and op_put_by_id before the orange
+repaint. The next variant stores the control in a global var, which
+requires op_put_to_scope.
+
+Iteration 20. The uninstrumented Workbench test passed with the chained
+click listener. The screenshots in `build/webcore-network/qemu24` show the
+script-dependent repaint. Added a narrow op_put_to_scope path for global
+bindings. Lexical initialization and closure writes remain outside this
+path. The next guest run exercises a global var followed by registration
+through the stored element.
+
+Iteration 21. The global var test stopped at op_put_to_scope (offset 103).
+JSC marks the first assignment to the global var as initialization. The
+first implementation rejected that flag even for a resolved global object.
+The corrected path passes the initialization flag to JSC's PutPropertySlot
+while continuing to reject stores to lexical and closure environments.
+
+Iteration 22. The corrected global var test passed in qemu27. The trace
+shows op_put_to_scope, a later binding read, listener registration and
+execution of the callback on click. The earlier qemu26 UI test with the
+rejected initialization correctly failed its orange-pixel assertion.
+The corrected uninstrumented Workbench test is running.
+
+Iteration 23. The final uninstrumented Workbench test passed in CHERI
+QEMU. SpiceNet loaded the redirected page and its external script, stored
+the checkbox in a global var, registered a click listener and repainted
+the control from green to orange after mouse input. The orange rule
+requires both the native checked state and the class assigned by the
+callback. History, scrolling, hit testing and shutdown passed too. See
+`build/webcore-network/qemu28/{network.ppm,clicked.ppm,result.json}`.
+
+Validation used a targeted interpreter rebuild against the existing
+no-Web-Audio WebCore build. A full rebuild from a clean source tree was
+not run. The tested path covers same-realm native DOM calls and a simple
+DOM-dispatched function expression. General JavaScript-to-JavaScript calls,
+writes to captured bindings and string concatenation remain incomplete.

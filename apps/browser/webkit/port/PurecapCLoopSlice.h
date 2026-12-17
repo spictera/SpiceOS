@@ -437,7 +437,12 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 		}
 
 		if (opcode == Opcode::op_resolve_scope || opcode == Opcode::op_get_from_scope
-			|| opcode == Opcode::op_get_by_id || opcode == Opcode::op_put_by_id) {
+			|| opcode == Opcode::op_get_by_id || opcode == Opcode::op_put_by_id
+			|| opcode == Opcode::op_new_func_exp || opcode == Opcode::op_to_this
+			|| opcode == Opcode::op_put_to_scope) {
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_put_to_scope)] == 7);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_new_func_exp)] == 3);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_to_this)] == 4);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_resolve_scope)] == 6);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_get_from_scope)] == 8);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_get_by_id)] == 5);
@@ -447,9 +452,9 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			auto operand = [&](size_t i) {
 				return Operand::decode(code.subspan(payload + i * operandBytes, operandBytes), width);
 			};
-			bool store = opcode == Opcode::op_put_by_id;
+			bool store = opcode == Opcode::op_put_by_id || opcode == Opcode::op_put_to_scope;
 			auto first = operand(0);
-			auto source = store ? first : operand(1);
+			auto source = (store || opcode == Opcode::op_to_this) ? first : operand(1);
 			auto base = source ? source->read(frame, constants) : std::nullopt;
 			if (!isPurecapExecutionValue(base) || (!store && (!first || !first->canWrite(frame))))
 				return { Status::InvalidOperand, start, std::nullopt };

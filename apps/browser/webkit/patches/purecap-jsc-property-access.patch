@@ -4,22 +4,32 @@
  #include <JavaScriptCore/CodeBlock.h>
 +#include <JavaScriptCore/CodeBlockInlines.h>
  #include <JavaScriptCore/DeferGCInlines.h>
-@@ -85,2 +86,76 @@
+@@ -85,2 +86,105 @@
      };
-+    // The global callee owns the lexical scope. Synthetic frames and
-+    // function frames do not inherit another program's identifier table.
++    // Each entry uses its callee's lexical scope and its own identifier table.
 +    PurecapPropertyAccess properties { };
-+    if (proto.globalObject && proto.calleeValueForEntry() == JSValue(proto.globalObject->globalCallee())
-+        && codeBlock->scopeRegister().isLocal()) {
++    auto* callee = dynamicDowncast<JSCallee>(proto.calleeValueForEntry());
++    if (proto.globalObject && callee && codeBlock->scopeRegister().isLocal()) {
 +        properties.context = codeBlock;
 +        properties.scopeLocal = codeBlock->scopeRegister().toLocal();
-+        properties.scope = proto.globalObject->globalCallee()->scope();
++        properties.scope = callee->scope();
 +        properties.access = [](void* context, size_t offset, PurecapOpcode opcode, JSValue base, JSValue value) -> JSValue {
 +            auto* block = static_cast<CodeBlock*>(context);
 +            auto* global = block->globalObject();
 +            auto& vm = block->vm();
 +            auto scope = DECLARE_THROW_SCOPE(vm);
 +            auto pc = block->instructions().at(BytecodeIndex(static_cast<unsigned>(offset)));
++            if (opcode == PurecapOpcode::op_to_this)
++                return base.toThis(global, pc->as<OpToThis>().m_ecmaMode);
++            if (opcode == PurecapOpcode::op_new_func_exp) {
++                auto* lexical = dynamicDowncast<JSScope>(base);
++                auto expression = pc->as<OpNewFuncExp>().m_functionDecl;
++                if (!lexical || expression >= block->functionExprs().size())
++                    return { };
++                auto* function = JSFunction::create(vm, global, block->functionExpr(expression), lexical);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return JSValue(function);
++            }
 +            unsigned index;
 +            switch (opcode) {
 +            case PurecapOpcode::op_resolve_scope:
@@ -27,6 +37,9 @@
 +                break;
 +            case PurecapOpcode::op_get_from_scope:
 +                index = pc->as<OpGetFromScope>().m_var;
++                break;
++            case PurecapOpcode::op_put_to_scope:
++                index = pc->as<OpPutToScope>().m_var;
 +                break;
 +            case PurecapOpcode::op_get_by_id:
 +                index = pc->as<OpGetById>().m_property;
@@ -41,12 +54,28 @@
 +                return { };
 +            const auto& name = block->identifier(index);
 +            if (opcode == PurecapOpcode::op_resolve_scope) {
-+                auto* lexical = global->globalCallee()->scope();
-+                if (base != JSValue(lexical))
++                auto* lexical = dynamicDowncast<JSScope>(base);
++                if (!lexical)
 +                    return { };
 +                auto* target = JSScope::resolve(global, lexical, name);
 +                RETURN_IF_EXCEPTION(scope, JSValue());
 +                return JSValue(target);
++            }
++            if (opcode == PurecapOpcode::op_put_to_scope) {
++                // Global var bindings only. Lexical initialization and closure
++                // writes require separate TDZ and watchpoint handling.
++                auto info = pc->as<OpPutToScope>().m_getPutInfo;
++                if (base != JSValue(global))
++                    return { };
++                bool found = global->hasProperty(global, name);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                if (!found && info.resolveMode() == ThrowIfNotFound)
++                    return throwException(global, scope, createUndefinedVariableError(global, name));
++                PutPropertySlot slot(global, info.ecmaMode().isStrict(), PutPropertySlot::UnknownContext,
++                    isInitialization(info.initializationMode()));
++                global->methodTable()->put(global, global, name, value, slot);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return value;
 +            }
 +            if (opcode == PurecapOpcode::op_get_from_scope) {
 +                if (!base.isObject())
@@ -81,3 +110,29 @@
 +        function.properties = &properties;
 +    }
      return executePurecapProtoCall(proto, function, instructionBudget, safepoint, hostCall, bytecodeCalls, publishedTop);
+@@ -106,3 +210,24 @@
+     };
+-    return executePurecapCodeBlock(proto, instructionBudget, safepoint, {}, {}, &vm.topCallFrame);
++    PurecapHostCall hostCall {
++        [](void* context, const CallFrame& frame) -> std::optional<JSValue> {
++            auto* global = static_cast<JSGlobalObject*>(context);
++            auto& vm = global->vm();
++            auto callee = frame.callee();
++            if (vm.topCallFrame != &frame || !callee.isObject() || asObject(callee)->realm() != global)
++                return std::nullopt;
++            auto data = getCallData(callee);
++            if (data.type != CallData::Type::Native || data.native.isBoundFunction
++                || data.native.isWasm || !data.native.function)
++                return std::nullopt;
++
++            // The dispatcher already published this managed frame. A second
++            // VM entry would discard the caller and its live registers.
++            auto scope = DECLARE_THROW_SCOPE(vm);
++            auto result = data.native.function(global, vm.topCallFrame);
++            RETURN_IF_EXCEPTION(scope, std::nullopt);
++            return JSValue::decode(result);
++        },
++        proto.globalObject
++    };
++    return executePurecapCodeBlock(proto, instructionBudget, safepoint, hostCall, {}, &vm.topCallFrame);
+ }
