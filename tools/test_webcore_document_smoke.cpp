@@ -128,6 +128,10 @@ static bool checkNetworkFixture(FILE* file, WebCoreSession& session)
     if (session.pixels[160][160] != 0xff2468ac || session.pixels[0][0] != 0xffda651b)
         return false;
     puts("WebCore external stylesheet and PNG paint passed");
+    RefPtr testFrame = page->localMainFrame();
+    RefPtr testDocument = testFrame->document();
+    auto title = testDocument->title().utf8();
+    printf("WebCore title %.*s parsing %d sheets ready %d\n", (int)title.length(), title.data(), testDocument->parsing(), testDocument->haveStylesheetsLoaded());
     printf("WebCore script pixel %08x\n", session.pixels[40][200]);
     if (session.pixels[40][200] != 0xff17b890)
         return false;
@@ -189,8 +193,13 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument)
     }
     if (html.isNull())
         return nullptr;
-    Ref page = Page::create(pageConfigurationWithEmptyClients(std::nullopt, PAL::SessionID::defaultSessionID()));
-    page->settings().setScriptEnabled(true);
+    auto configuration = pageConfigurationWithEmptyClients(std::nullopt, PAL::SessionID::defaultSessionID());
+    // EmptyClients starts with every sandbox restriction, including scripts.
+    // Keep the opaque origin and all other restrictions on downloaded pages.
+    if (fetchDocument)
+        std::get<PageConfiguration::LocalMainFrameCreationParameters>(configuration.mainFrameCreationParameters).effectiveSandboxFlags.remove(SandboxFlag::Scripts);
+    Ref page = Page::create(WTF::move(configuration));
+    page->settings().setScriptEnabled(fetchDocument);
     page->settings().setLoadsImagesAutomatically(true);
     page->settings().setAcceleratedCompositingEnabled(false);
     RefPtr frame = page->localMainFrame();
