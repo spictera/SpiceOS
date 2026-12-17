@@ -117,6 +117,7 @@ struct PurecapPropertyAccess {
 	size_t scopeLocal;
 	JSCell* scope;
 	JSValue (*access)(void*, size_t, PurecapOpcode, JSValue base, JSValue value);
+	JSValue (*concatenate)(void*, const CallFrame&, int firstSlot, unsigned count) { nullptr };
 };
 
 struct PurecapBytecodeFunction {
@@ -436,10 +437,34 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			continue;
 		}
 
+		if (opcode == Opcode::op_strcat) {
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_strcat)] == 3);
+			if (!properties || !properties->concatenate)
+				return { Status::UnsupportedOpcode, start, std::nullopt };
+			auto dst = Operand::decode(code.subspan(payload, operandBytes), width);
+			auto src = Operand::decode(code.subspan(payload + operandBytes, operandBytes), width);
+			auto slot = src ? src->frameSlot() : std::nullopt;
+			auto count = Operand::decodeSigned(code.subspan(payload + 2 * operandBytes, operandBytes), width);
+			if (!dst || !dst->canWrite(frame) || !slot || *slot >= 0 || !count || *count <= 0)
+				return { Status::InvalidOperand, start, std::nullopt };
+			auto firstLocal = static_cast<size_t>(-1 - *slot);
+			if (firstLocal >= frame.localCount() || static_cast<size_t>(*count) > frame.localCount() - firstLocal)
+				return { Status::InvalidOperand, start, std::nullopt };
+			auto result = properties->concatenate(properties->context, frame, *slot, *count);
+			if (!isPurecapExecutionValue(result))
+				return { Status::CallFailed, start, std::nullopt };
+			if (!dst->write(frame, result))
+				return { Status::InvalidOperand, start, std::nullopt };
+			continue;
+		}
+
 		if (opcode == Opcode::op_resolve_scope || opcode == Opcode::op_get_from_scope
 			|| opcode == Opcode::op_get_by_id || opcode == Opcode::op_put_by_id
 			|| opcode == Opcode::op_new_func_exp || opcode == Opcode::op_to_this
-			|| opcode == Opcode::op_put_to_scope) {
+			|| opcode == Opcode::op_put_to_scope || opcode == Opcode::op_to_string
+			|| opcode == Opcode::op_to_primitive) {
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_to_string)] == 2);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_to_primitive)] == 2);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_put_to_scope)] == 7);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_new_func_exp)] == 3);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_to_this)] == 4);
@@ -858,6 +883,14 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 					if (!comparison)
 						return { Status::UnsupportedValueType, start, std::nullopt };
 					value = jsBoolean(*comparison);
+					break;
+				}
+				if (opcode == Opcode::op_add && (value->isCell() || right->isCell()) && properties && properties->access) {
+					if (!first->canWrite(frame))
+						return { Status::InvalidOperand, start, std::nullopt };
+					value = properties->access(properties->context, start, opcode, *value, *right);
+					if (!isPurecapExecutionValue(value))
+						return { Status::CallFailed, start, std::nullopt };
 					break;
 				}
 				auto leftNumber = primitiveNumber(*value);

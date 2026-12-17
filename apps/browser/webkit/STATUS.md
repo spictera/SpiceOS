@@ -1429,3 +1429,11 @@ no-Web-Audio WebCore build. A full rebuild from a clean source tree was
 not run. The tested path covers same-realm native DOM calls and a simple
 DOM-dispatched function expression. General JavaScript-to-JavaScript calls,
 writes to captured bindings and string concatenation remain incomplete.
+
+### JavaScript string concatenation (2026-12-17)
+
+Iteration 24. The previous trace stopped on op_add when its inputs were
+strings. The managed dispatch only converted primitive numeric operands.
+The new probe will require concatenation during page load and again in a
+click callback, including a numeric suffix. JSC also emits op_strcat for
+multi-part expressions, which needs a checked range of managed locals.

@@ -1,10 +1,11 @@
 --- a/Source/JavaScriptCore/llint/LLIntCLoop.h
 +++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
-@@ -36,2 +36,3 @@
+@@ -36,2 +36,4 @@
  #include <JavaScriptCore/CodeBlock.h>
 +#include <JavaScriptCore/CodeBlockInlines.h>
++#include <JavaScriptCore/OperationsInlines.h>
  #include <JavaScriptCore/DeferGCInlines.h>
-@@ -85,2 +86,105 @@
+@@ -85,2 +87,125 @@
      };
 +    // Each entry uses its callee's lexical scope and its own identifier table.
 +    PurecapPropertyAccess properties { };
@@ -13,11 +14,31 @@
 +        properties.context = codeBlock;
 +        properties.scopeLocal = codeBlock->scopeRegister().toLocal();
 +        properties.scope = callee->scope();
++        properties.concatenate = [](void* context, const CallFrame& frame, int firstSlot, unsigned count) -> JSValue {
++            auto* global = static_cast<CodeBlock*>(context)->globalObject();
++            auto scope = DECLARE_THROW_SCOPE(global->vm());
++            Vector<Register, 8> strings;
++            if (!strings.tryGrow(count))
++                return throwOutOfMemoryError(global, scope);
++            if (!frame.copyDescendingValues(firstSlot, strings.mutableSpan()))
++                return { };
++            for (const auto& reg : strings) {
++                if (!isPurecapExecutionValue(reg.jsValue()))
++                    return { };
++            }
++            RELEASE_AND_RETURN(scope, jsStringFromRegisterArray(global, &strings.last(), count));
++        };
 +        properties.access = [](void* context, size_t offset, PurecapOpcode opcode, JSValue base, JSValue value) -> JSValue {
 +            auto* block = static_cast<CodeBlock*>(context);
 +            auto* global = block->globalObject();
 +            auto& vm = block->vm();
 +            auto scope = DECLARE_THROW_SCOPE(vm);
++            if (opcode == PurecapOpcode::op_add)
++                RELEASE_AND_RETURN(scope, jsAdd(global, base, value));
++            if (opcode == PurecapOpcode::op_to_string)
++                RELEASE_AND_RETURN(scope, JSValue(base.toString(global)));
++            if (opcode == PurecapOpcode::op_to_primitive)
++                RELEASE_AND_RETURN(scope, base.toPrimitive(global));
 +            auto pc = block->instructions().at(BytecodeIndex(static_cast<unsigned>(offset)));
 +            if (opcode == PurecapOpcode::op_to_this)
 +                return base.toThis(global, pc->as<OpToThis>().m_ecmaMode);
@@ -110,7 +131,7 @@
 +        function.properties = &properties;
 +    }
      return executePurecapProtoCall(proto, function, instructionBudget, safepoint, hostCall, bytecodeCalls, publishedTop);
-@@ -106,3 +210,24 @@
+@@ -106,3 +231,24 @@
      };
 -    return executePurecapCodeBlock(proto, instructionBudget, safepoint, {}, {}, &vm.topCallFrame);
 +    PurecapHostCall hostCall {
