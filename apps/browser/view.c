@@ -589,7 +589,13 @@ static void PollWebCore(void)
 	unsigned state = __atomic_load_n(&session->state,__ATOMIC_ACQUIRE);
 	if(state==WC_LOAD || state==WC_NAVIGATE || state==WC_HIT)return;
 	webcore_busy = 0;
-	if(state==WC_PAINTED && pending_preview)
+	if(state==WC_PAINTED && !pending_preview)
+	{
+		/* A button handler repainted the shared image. Keep the viewport and history. */
+		lv_obj_invalidate(page);
+		uart_puts("Browser: WebCore interaction repainted\r\n");
+	}
+	else if(state==WC_PAINTED && pending_preview)
 	{
 		ShowWebCorePreview(pending_preview,WEBCORE_PAGE_HEIGHT,&session->pixels[0][0]);
 		pending_preview = NULL;

@@ -116,6 +116,18 @@ def verify_preview(process, work, serial, deadline):
         frame = network.read_bytes().split(b'\n', 3)[-1]
         if bytes.fromhex('2468ac') * 200 not in frame or bytes.fromhex('da651b') not in frame:
             raise AssertionError('Downloaded page background or PNG missing in Workbench')
+        # Locate the button from the pixels painted by the external script.
+        offset = frame.find(bytes.fromhex('17b890') * 80)
+        if offset < 0 or offset % 3:
+            raise AssertionError('JavaScript button missing from Workbench')
+        y, x = divmod(offset // 3, 640)
+        click(x + 40 - cursor[0], y + 20 - cursor[1])
+        wait_for('Browser: WebCore interaction repainted')
+        clicked = work / 'clicked.ppm'
+        command(f'screendump "{clicked}"', 1)
+        updated = clicked.read_bytes().split(b'\n', 3)[-1]
+        if updated[offset:offset + 240] != bytes.fromhex('ef6a35') * 80:
+            raise AssertionError('JavaScript click did not repaint the button')
         navigate(final, 'about:webkit/stop')
     wait_for('Browser: closed WebCore session')
-    print('PASS: WebCore live rendering, hit testing, history, scrolling and HTTP navigation')
+    print('PASS: WebCore live rendering, hit testing, history, scrolling, HTTP navigation and JavaScript clicks')

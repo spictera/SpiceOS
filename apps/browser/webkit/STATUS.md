@@ -1276,3 +1276,10 @@ JavaScript MIME types. The live hit tester also handled only anchors. The
 next check uses an external classic script to change a button's background
 and register a click handler, then checks the Cairo pixels before and after
 activation.
+
+Iteration 2. WebCore rebuilt with classic JavaScript MIME handling. The
+session now dispatches a DOM click on a hit-tested button and repaints the
+existing frame without committing navigation. The HTTP probe checks the
+script's initial green background and the click handler's orange background.
+The Workbench test also checks these colors in screen captures. Guest
+verification is pending.

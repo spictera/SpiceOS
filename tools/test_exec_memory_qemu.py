@@ -43,7 +43,8 @@ def main():
         if not args.loaded_program_only:
             parser.error('--webcore-http requires --loaded-program-only')
         args.require_marker.extend(['WebCore gzip CSS callbacks passed', 'WebCore binary PNG callbacks passed',
-                                    'WebCore HTTP document loaded', 'WebCore external stylesheet and PNG paint passed'])
+                                    'WebCore HTTP document loaded', 'WebCore external stylesheet and PNG paint passed',
+                                    'WebCore external JavaScript passed', 'WebCore JavaScript button repaint passed'])
     with ExitStack() as stack, tempfile.TemporaryDirectory(prefix='exec-memory-') as temp:
         work = Path(temp)
         if args.output:

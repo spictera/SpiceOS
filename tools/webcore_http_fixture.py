@@ -37,8 +37,17 @@ def serve():
     # Place both elements beyond the inline session's 32 KiB limit.
     html = (b'<!doctype html><!--' + b'x' * 34000 +
             b'--><link rel="stylesheet" href="style.css">'
-            b'<body style="margin:0"><img src="image.png">')
+            b'<body style="margin:0"><img src="image.png">'
+            b'<button type="button" id="toggle" style="position:absolute;left:160px;top:20px;'
+            b'width:120px;height:40px;border:0;appearance:none;background:#555"></button>'
+            b'<script src="toggle.js"></script>')
+    script = (b'var toggle = document.getElementById("toggle");'
+              b'toggle.style.backgroundColor = "#17b890";'
+              b'toggle.addEventListener("click", function () {'
+              b'  toggle.style.backgroundColor = "#ef6a35";'
+              b'});')
     routes = {
+        '/page/toggle.js': ('text/javascript; charset=utf-8', script),
         '/page/index.html': ('text/html; charset=utf-8', html),
         '/probe/style.css': ('text/css; charset=utf-8', encoded),
         '/probe/image.png': ('image/png', png),

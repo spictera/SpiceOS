@@ -3,6 +3,7 @@
 #include "Element.h"
 #include "ElementInlines.h"
 #include "HTMLNames.h"
+#include "HTMLElement.h"
 #include <time.h>
 #include "Document.h"
 #include "DocumentLoader.h"
@@ -103,6 +104,8 @@ private:
 
 static RefPtr<Page> renderPage(WebCoreSession&, bool fetchDocument);
 
+static unsigned activateAtPoint(Page&, WebCoreSession&);
+
 static bool checkNetworkFixture(FILE* file, WebCoreSession& session)
 {
     unsigned port, cssSize, cssHash, pngSize, pngHash;
@@ -125,6 +128,15 @@ static bool checkNetworkFixture(FILE* file, WebCoreSession& session)
     if (session.pixels[160][160] != 0xff2468ac || session.pixels[0][0] != 0xffda651b)
         return false;
     puts("WebCore external stylesheet and PNG paint passed");
+    printf("WebCore script pixel %08x\n", session.pixels[40][200]);
+    if (session.pixels[40][200] != 0xff17b890)
+        return false;
+    puts("WebCore external JavaScript passed");
+    session.x = 200;
+    session.y = 40;
+    if (activateAtPoint(*page, session) != WC_PAINTED || session.pixels[40][200] != 0xffef6a35)
+        return false;
+    puts("WebCore JavaScript button repaint passed");
     return true;
 }
 
@@ -213,24 +225,31 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument)
     return page;
 }
 
-static bool hitLink(Page& page, WebCoreSession& session)
+static unsigned activateAtPoint(Page& page, WebCoreSession& session)
 {
     RefPtr frame = page.localMainFrame();
     RefPtr document = frame ? frame->document() : nullptr;
     if (!document)
-        return false;
+        return WC_MISS;
     auto element = document->elementFromPoint(session.x, session.y);
     for (; element; element = element->parentElement()) {
+        if (element->hasTagName(HTMLNames::buttonTag)) {
+            downcast<HTMLElement>(*element).click();
+            if (frame->document() != document.get() || !frame->view())
+                return WC_ERROR;
+            document->updateLayoutIgnorePendingStylesheets();
+            return paint(*frame, &session.pixels[0][0], WEBCORE_PAGE_HEIGHT) ? WC_PAINTED : WC_ERROR;
+        }
         if (!element->hasTagName(HTMLNames::aTag))
             continue;
         auto href = element->attributeWithoutSynchronization(HTMLNames::hrefAttr).string().utf8();
         if (!href.length() || href.length() >= sizeof(session.link))
-            return false;
+            return WC_MISS;
         memcpy(session.link, href.data(), href.length());
         session.link[href.length()] = 0;
-        return true;
+        return WC_LINK;
     }
-    return false;
+    return WC_MISS;
 }
 
 static void serve(WebCoreSession& session)
@@ -258,7 +277,7 @@ static void serve(WebCoreSession& session)
                 result = WC_ERROR;
             break;
         case WC_HIT:
-            result = page && hitLink(*page, session) ? WC_LINK : WC_MISS;
+            result = page ? activateAtPoint(*page, session) : WC_MISS;
             break;
         default: {
             struct timespec delay = { 0, 16000000 };
