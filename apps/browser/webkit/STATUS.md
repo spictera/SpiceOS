@@ -1146,9 +1146,75 @@ still reaches a cleanup timeout in the kernel context watchdog after the preview
 checks; this is recorded as a teardown residual, not as a successful full
 preview close marker.
 
-External image resources are now discovered in `<img src>` tags and fetched through
-the existing image worker. Decoded PNG/JPEG results are re-encoded as bounded
-PNG data URIs before the live document is sent to WebCore. A native
-ResourceHandle subresource transport remains pending. The in-process resource
-prefetch is intentionally bounded and does not claim to implement WebCore's
-full network strategy.
+External image resources are not yet part of the live WebCore transport.
+The current implementation leaves native `ResourceHandle` subresource loading
+pending rather than duplicating decoded pixels into a second frame buffer.
+
+### Live frame allocation (2026-12-16)
+
+The live WebCore preview no longer copies the 480×320 session pixel buffer into
+a second heap allocation. `pending_preview` is now metadata-only, and LVGL's
+image descriptor points directly to `session->pixels` while WebCore owns the
+published frame. Offline `/WebCore.argb` previews retain their existing embedded
+pixel allocation. This removes the 614 KB live-frame duplicate and avoids one
+full-frame `memcpy` per paint.
+
+Ordinary HTML remains capped at 32 KiB, scripts and stylesheets use bounded
+prefetch buffers, and the native `ResourceHandle` subresource transport remains
+the next integration step. The in-process resource prefetch is intentionally
+bounded and does not claim to implement WebCore's full network strategy.
+
+### Native subresource strategy probe (2026-12-16)
+
+The offline WebCore platform strategy now creates `SubresourceLoader` instances
+through `SubresourceLoader::create()` and starts them immediately, replacing the
+previous test-only empty `loadResource()` stub. This is the first in-process
+native scheduling bridge for CSS, scripts and images. The archive rebuild passes
+and the production SpiceOS port now defines the ResourceHandle destructor,
+start/cancel, deferral, synchronous-load and credential-storage methods. A
+probe relink initially exposed the missing vtable and `start()` symbols and
+confirmed this boundary; the same relink now needs to verify that no other
+ResourceHandle members remain unresolved. The probe application source also
+contained one stray unmatched `#endif`, which was removed.
+
+No ResourceHandle callback transport or runtime subresource result is claimed
+until the clean probe relinks and loads successfully.
+
+The document relink now passes and produces `webcore-document.bin`. The SpiceOS
+ResourceHandle port resolves the destructor/vtable, start/cancel, synchronous
+load and authentication callback symbols. `start()` now delivers an in-memory
+HTTP 200 `ResourceResponse` through `didReceiveResponseAsync()`, then calls
+`didFinishLoading()` with empty network metrics. This verifies the response and
+completion callback ABI without delivering a payload.
+
+The test `LoaderStrategy` creates and starts `SubresourceLoader` instances. The
+probe now covers callback scheduling and termination. Live payload bytes,
+networking.service integration, buffer delivery and live CSS/image loading remain
+the next implementation step.
+
+### Network payload transport (2026-12-16)
+
+The production SpiceOS ResourceHandle port now calls `spiceOSFetchURL()` for
+subresources. This path reuses `network.library` and the existing HTTP/TLS,
+redirect, gzip and MIME code already used by SpiceNet. The fetched heap block is
+copied into WebCore's `SharedBuffer` before `spiceOSFetchFree()` releases the
+network block, avoiding an ownership lifetime bug.
+
+The callback delivery sequence is response, shared payload data, finish metrics,
+or ResourceHandle error. Synchronous loads append the fetched bytes to the
+caller-owned Vector. This closes the network-byte bridge but still requires a
+runtime fixture to prove response, payload and completion callbacks together.
+
+### Live HTTP subresource payload bridge (2026-12-16)
+
+`ResourceHandle::start()` now calls `spiceOSFetchURL()` synchronously through
+`network.library`, copies the returned HTTP payload into a WebCore
+`SharedBuffer`, and delivers response plus payload plus finish callbacks. Fetch
+failure returns `ResourceError` to the subresource loader. Synchronous XHR-style
+loads copy fetched bytes into the caller-owned `Vector<uint8_t>`. The MIME type,
+status and 45-second fetch deadline come from the existing SpiceOS HTTP transport.
+
+The WebCore archive, document probe and final `webcore-document.bin` relink pass
+with this bridge. It is not yet confirmed at runtime over loopback HTTP, and the
+standalone app should be given a disposable subresource fixture before this is
+claimed as live CSS/image loading.

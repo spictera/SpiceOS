@@ -14,6 +14,15 @@ def companion_objects(build, directory, target):
             if f'{directory}.dir/' in (entry := line.strip()) and entry.endswith('.obj')]
 
 
+# The phony alias path ninja prints for each companion target.
+COMPANION_TARGETS = {
+    'WebCoreJSBindings': 'Source/WebCore/WebCoreJSBindings',
+    'WebCoreDOMAndRendering': 'Source/WebCore/WebCoreDOMAndRendering',
+    'WebCoreInspector': 'Source/WebCore/WebCoreInspector',
+    'JavaScriptCoreJIT': 'Source/JavaScriptCore/JavaScriptCoreJIT',
+}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sdk', type=Path, required=True)
@@ -48,10 +57,10 @@ def main():
     # Companion objects carry generated JS-binding code that lives outside the
     # static archives (WebCoreJSBindings, DOMAndRendering, Inspector, JIT).
     companion = []
-    for directory, target in (('WebCoreJSBindings', 'WebCoreJSBindings'),
-                              ('WebCoreDOMAndRendering', 'WebCoreDOMAndRendering'),
-                              ('WebCoreInspector', 'WebCoreInspector'),
-                              ('JavaScriptCoreJIT', 'JavaScriptCoreJIT')):
+    for directory, target in (('WebCoreJSBindings', 'Source/WebCore/WebCoreJSBindings'),
+                              ('WebCoreDOMAndRendering', 'Source/WebCore/WebCoreDOMAndRendering'),
+                              ('WebCoreInspector', 'Source/WebCore/WebCoreInspector'),
+                              ('JavaScriptCoreJIT', 'Source/JavaScriptCore/JavaScriptCoreJIT')):
         found = companion_objects(build, directory, target)
         if not found:
             raise SystemExit(f'{target} has no companion objects in the configured build')

@@ -20,6 +20,12 @@ list(APPEND WebCore_SOURCES
     platform/network/spiceos/ResourceResponse.cpp
     platform/network/spiceos/SharedMemorySpiceOS.cpp
     platform/network/spiceos/SpiceOSDNS.c
+    platform/network/spiceos/SpiceOSFetch.c
+    platform/network/spiceos/SpiceOSGzip.c
+    platform/network/spiceos/SpiceOSHttp.c
+    platform/network/spiceos/adler32.c
+    platform/network/spiceos/crc32.c
+    platform/network/spiceos/tinflate.c
     platform/spiceos/PlatformScreenSpiceOS.cpp
     platform/spiceos/GraphicsLayerSpiceOS.cpp
     platform/spiceos/SpiceOSDisplay.c
@@ -29,6 +35,12 @@ list(APPEND WebCore_SOURCES
 
 set_source_files_properties(
     platform/network/spiceos/SpiceOSDNS.c
+    platform/network/spiceos/SpiceOSFetch.c
+    platform/network/spiceos/SpiceOSGzip.c
+    platform/network/spiceos/SpiceOSHttp.c
+    platform/network/spiceos/adler32.c
+    platform/network/spiceos/crc32.c
+    platform/network/spiceos/tinflate.c
     platform/spiceos/SpiceOSDisplay.c
     PROPERTIES
     INCLUDE_DIRECTORIES "${SPICEOS_PROJECT_ROOT}"

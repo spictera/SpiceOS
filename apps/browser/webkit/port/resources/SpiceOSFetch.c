@@ -1,0 +1,225 @@
+/* Synchronous SpiceOS HTTP(S) transport for WebCore's native ResourceHandle.
+ *
+ * It reuses the browser's HTTP engine (SpiceOSHttp.c) and gzip decoder
+ * (SpiceOSGzip.c) and drives them through network.library, exactly like the
+ * browser's fetch worker, so the trust store and TLS rules match. The result
+ * is a plain heap block that the caller frees with spiceOSFetchFree. */
+#include "SpiceOSHttp.h"
+
+#include "libraries/network_library.h"
+#include "apps/browser/certs/roots.h"
+#include <exec/execbase.h>
+#include <proto/exec.h>
+#include <stdint.h>
+#include <string.h>
+
+typedef struct FetchTransport {
+	NetworkLibrary_t* network;
+	uint64_t connection;
+	uint32_t deadline;
+	int error;
+} FetchTransport;
+
+static uint32_t Now(void)
+{
+	uint64_t ticks;
+	__asm__ volatile("rdtime %0" : "=r"(ticks));
+	return (uint32_t)(ticks / 10000);
+}
+
+static uint32_t Remaining(const FetchTransport* transport)
+{
+	int32_t left = (int32_t)(transport->deadline - Now());
+	return left > 0 ? (uint32_t)left : 0;
+}
+
+static int Request(FetchTransport* transport, NetworkingRequest_t* request)
+{
+	uint32_t left = Remaining(transport);
+	if (!left)
+		return HTTP_ETIMEOUT;
+	request->timeout_ms = left < 15000 ? left : 15000;
+	int result = transport->network->Request(request);
+	if (result)
+		return result == NET_ETIMEOUT ? HTTP_ETIMEOUT : HTTP_EIO;
+	return 0;
+}
+
+static int Trust(const char** pem, size_t* length, void** allocation)
+{
+	*allocation = 0;
+	*pem = browser_roots;
+	*length = sizeof(browser_roots) - 1;
+	return 0;
+}
+
+static int Connect(void* context, const HttpURL* url)
+{
+	FetchTransport* transport = context;
+	NetworkingRequest_t request = { 
+		.operation = NET_OP_CONNECT, 
+		.port      = url->port 
+	};
+
+	size_t host_length = strlen(url->host);
+	if (host_length > NET_MAX_HOST)
+		return HTTP_EURL;
+	memcpy(request.hostname, url->host, host_length + 1);
+	void* ca = 0;
+	if (url->tls) 
+	{
+		const char* pem;
+		size_t length;
+		int e = Trust(&pem, &length, &ca);
+		if (e)
+			return e;
+		request.flags     = NET_FLAG_TLS;
+		request.ca_pem    = pem;
+		request.ca_length = length;
+	}
+	int e = Request(transport, &request);
+	if (ca)
+		FreeVec(ca);
+	if (e)
+		return e;
+	transport->connection = request.connection;
+	return 0;
+}
+
+static int Read(void* context, void* data, size_t length)
+{
+	FetchTransport* transport = context;
+	NetworkingRequest_t request = {
+		.operation  = NET_OP_READ,
+		.connection = transport->connection,
+		.buffer     = data,
+		.length     = length,
+	};
+	int e = Request(transport, &request);
+	return e ? e : (int)request.transferred;
+}
+
+static int Write(void* context, const void* data, size_t length)
+{
+	FetchTransport* transport = context;
+	NetworkingRequest_t request = {
+		.operation  = NET_OP_WRITE,
+		.connection = transport->connection,
+		.buffer     = (void*)data,
+		.length     = length,
+	};
+	int e = Request(transport, &request);
+	return e ? e : (int)request.transferred;
+}
+
+static void Close(void* context)
+{
+	FetchTransport* transport = context;
+	if (!transport->connection || !transport->network)
+		return;
+	NetworkingRequest_t request = {
+		.operation  = NET_OP_CLOSE,
+		.connection = transport->connection,
+		.timeout_ms = 1000,
+	};
+	transport->network->Request(&request);
+	transport->connection = 0;
+}
+
+/* Grow the body buffer on demand. Returns 0 on success. */
+static int ReserveBuffer(void* unused, int compressed, char** buffer, size_t* capacity, size_t minimum)
+{
+	(void)unused;
+	(void)compressed;
+	size_t next = *capacity ? *capacity : HTTP_BODY_LIMIT;
+	while (next < minimum) 
+	{
+		if (next > (SIZE_MAX - 1) / 2) 
+		{
+			next = minimum;
+			break;
+		}
+		next *= 2;
+	}
+	if (next == SIZE_MAX)
+		return HTTP_ELIMIT;
+	char* copy = AllocVec(next + 1, MEMF_ANY);
+	if (!copy)
+		return HTTP_ELIMIT;
+	if (*buffer) 
+	{
+		memcpy(copy, *buffer, *capacity);
+		FreeVec(*buffer);
+	}
+	*buffer = copy;
+	*capacity = next;
+	return 0;
+}
+
+/* Fetch one URL. On success returns 0 and fills *body (AllocVec'd, NUL
+ * terminated, caller frees with spiceOSFetchFree), *length, *status and the
+ * NUL-terminated content type. Returns an HTTP_E* error on failure. */
+int spiceOSFetchURL(const char* url, char** body, size_t* length, unsigned* status, char* content_type, size_t content_type_capacity)
+{
+	if (!url || !body || !length || !status)
+		return HTTP_EURL;
+	*body = 0;
+	*length = 0;
+	*status = 0;
+	if (content_type && content_type_capacity)
+		content_type[0] = 0;
+
+	FetchTransport transport = { 0 };
+	transport.network = (NetworkLibrary_t*)OpenLibrary(NETWORK_LIBRARY_NAME, NETWORK_LIBRARY_VERSION);
+	if (!transport.network)
+		return HTTP_EIO;
+	transport.deadline = Now() + 45000;
+
+	char* buffer = 0;
+	size_t capacity = 0;
+	HttpResult result;
+	int e = ReserveBuffer(0, 0, &buffer, &capacity, HTTP_BODY_LIMIT);
+	if (!e) 
+	§{
+		HttpTransport io = {
+			.context = &transport,
+			.connect = Connect,
+			.read    = Read,
+			.write   = Write,
+			.close   = Close,
+			.reserve = ReserveBuffer,
+		};
+		HttpFetch(&io, url, buffer, capacity, &result);
+		e = result.error;
+		if (!e) 
+		{
+			*status = result.status;
+			*length = result.length;
+			buffer[result.length] = 0;
+			if (content_type && content_type_capacity) 
+			{
+				size_t n = strlen(result.content_type);
+				if (n >= content_type_capacity)
+					n = content_type_capacity - 1;
+				memcpy(content_type, result.content_type, n);
+				content_type[n] = 0;
+			}
+		}
+	}
+	Close(&transport);
+	CloseLibrary(&transport.network->library);
+	if (e) 
+	{
+		if (buffer)
+			FreeVec(buffer);
+		return e;
+	}
+	*body = buffer;
+	return 0;
+}
+
+void spiceOSFetchFree(void* body)
+{
+	if (body)
+		FreeVec(body);
+}
