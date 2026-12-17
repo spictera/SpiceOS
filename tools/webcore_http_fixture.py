@@ -1,0 +1,76 @@
+"""Loopback-only HTTP fixture for the WebCore ResourceHandle QEMU test."""
+
+from contextlib import contextmanager
+import gzip
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import random
+import struct
+import threading
+import zlib
+
+
+def checksum(data):
+    value = 2166136261
+    for byte in data:
+        value = ((value ^ byte) * 16777619) & 0xffffffff
+    return value
+
+
+def png_chunk(kind, data):
+    return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+
+
+@contextmanager
+def serve():
+    # Force growth of both encoded and decoded buffers. The PNG also
+    # exercises the uncompressed binary path with embedded zero bytes.
+    rng = random.Random(42)
+    css = b'body{background:#2468ac}/*' + rng.randbytes(70000).hex().encode() + b'*/'
+    encoded = gzip.compress(css, mtime=0)
+    rows = b''.join(b'\0' + rng.randbytes(128 * 3) for _ in range(128))
+    rows = rows[:1] + bytes.fromhex("da651b") + rows[4:]
+    png = (b'\x89PNG\r\n\x1a\n' +
+           png_chunk(b'IHDR', struct.pack('>IIBBBBB', 128, 128, 8, 2, 0, 0, 0)) +
+           png_chunk(b'IDAT', zlib.compress(rows)) + png_chunk(b'IEND', b''))
+    assert len(encoded) > 65536 and len(png) > 32768
+
+    # Place both elements beyond the inline session's 32 KiB limit.
+    html = (b'<!doctype html><!--' + b'x' * 34000 +
+            b'--><link rel="stylesheet" href="style.css">'
+            b'<body style="margin:0"><img src="image.png">')
+    routes = {
+        '/page/index.html': ('text/html; charset=utf-8', html),
+        '/probe/style.css': ('text/css; charset=utf-8', encoded),
+        '/probe/image.png': ('image/png', png),
+    }
+    routes['/page/style.css'] = routes['/probe/style.css']
+    routes['/page/image.png'] = routes['/probe/image.png']
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == '/start':
+                self.send_response(302)
+                self.send_header('Location', '/page/index.html')
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return
+            if self.path not in routes:
+                self.send_error(404)
+                return
+            mime, payload = routes[self.path]
+            self.send_response(200)
+            self.send_header('Content-Type', mime)
+            if mime.startswith('text/css'):
+                self.send_header('Content-Encoding', 'gzip')
+            self.send_header('Content-Length', str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    with HTTPServer(('127.0.0.1', 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f'{server.server_port} {len(css)} {checksum(css)} {len(png)} {checksum(png)}\n'.encode()
+        finally:
+            server.shutdown()
+            thread.join()

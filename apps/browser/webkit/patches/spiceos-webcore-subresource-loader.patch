@@ -1,0 +1,31 @@
+--- a/Tools/TestWebKitAPI/Tests/WebCore/TestPlatformStrategies.cpp
++++ b/Tools/TestWebKitAPI/Tests/WebCore/TestPlatformStrategies.cpp
+@@ -30,4 +30,7 @@
+ #include <WebCore/Color.h>
+ #include <WebCore/LoaderStrategy.h>
++#include <WebCore/SubresourceLoader.h>
++#include <WebCore/CachedResource.h>
++#include <WebCore/ResourceRequest.h>
+ #include <WebCore/MediaStrategy.h>
+ #include <WebCore/PasteboardItemInfo.h>
+@@ -46,8 +49,18 @@
+ namespace {
+ 
+-// Every method here is a stub. These are never expected to be called.
++// SpiceOS serves native subresources synchronously in the standalone page.
+ class TestLoaderStrategy final : public LoaderStrategy {
+ public:
+-    void loadResource(LocalFrame&, CachedResource&, ResourceRequest&&, const ResourceLoaderOptions&, CompletionHandler<void(RefPtr<SubresourceLoader>&&)>&&) final { }
++    void loadResource(LocalFrame& frame, CachedResource& resource, ResourceRequest&& request, const ResourceLoaderOptions& options, CompletionHandler<void(RefPtr<SubresourceLoader>&&)>&& completionHandler) final
++    {
++        SubresourceLoader::create(frame, resource, WTF::move(request), options,
++            [completionHandler = WTF::move(completionHandler)](RefPtr<SubresourceLoader>&& loader) mutable {
++                // CachedResource must store the loader before start() can finish the request.
++                RefPtr protectedLoader = loader;
++                completionHandler(WTF::move(loader));
++                if (protectedLoader)
++                    protectedLoader->start();
++            });
++    }
+     void loadResourceSynchronously(FrameLoader&, ResourceLoaderIdentifier, const ResourceRequest&, ClientCredentialPolicy, const FetchOptions&, const HTTPHeaderMap&, ResourceError&, ResourceResponse&, Vector<uint8_t>&) final { }
+     void pageLoadCompleted(Page&) final { }
