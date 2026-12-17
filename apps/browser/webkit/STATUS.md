@@ -1246,3 +1246,33 @@ so the upstream Tools symlink stays untouched. The strategy hands the loader
 to CachedResource before starting the synchronous SpiceOS request. This
 fixture supplies the HTML locally and does not exercise top-level navigation,
 JavaScript execution or asynchronous network scheduling.
+
+### Direct HTTP document loading (2026-12-17)
+
+With a live WebCore session, SpiceNet submits HTTP(S) addresses as
+`WC_NAVIGATE`. The renderer fetches the main document synchronously through
+`ResourceHandle` and passes UTF-8 HTML to the document writer. The final
+response URL after redirects becomes the document base and the address
+committed to history after painting. The existing `WC_LOAD` command still
+supports inline pages. Without a live session the browser uses its existing
+fetch worker.
+
+The updated `test-webcore-http-spiceos` fixture passed in CHERI QEMU. The
+server redirected `/start` to `/page/index.html`. The document places both
+relative resource references beyond 32 KiB. Requests for `/page/style.css`
+and `/page/image.png` and the two expected Cairo pixels verified the base
+URL and document length. The test covers HTTP on loopback. HTTPS, streaming
+parsing and external JavaScript remain unverified on this path.
+
+The live Workbench preview test also passed with the rebuilt SpiceNet binary.
+It enters the HTTP URL through the address bar, checks the redirected URL
+reported by SpiceNet, verifies the CSS background and PNG in a QEMU screen
+capture, and ends the session through `about:webkit/stop`.
+
+### External JavaScript and button interaction (2026-12-17)
+
+Iteration 1. The native HTTP path accepted CSS and images but omitted
+JavaScript MIME types. The live hit tester also handled only anchors. The
+next check uses an external classic script to change a button's background
+and register a click handler, then checks the Cairo pixels before and after
+activation.

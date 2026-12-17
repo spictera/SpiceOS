@@ -78,6 +78,7 @@ def verify_preview(process, work, serial, deadline):
     command('mouse_button 1', .25)
     command('mouse_move 0 -180', .3)
     command('mouse_move 0 -80', .3)
+    cursor[:] = [200, 90]
     command('mouse_button 0', .25)
     time.sleep(1)
     scrolled = work / 'scrolled.ppm'

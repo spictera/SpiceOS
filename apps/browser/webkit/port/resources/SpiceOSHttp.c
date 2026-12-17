@@ -445,7 +445,7 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 		|| !Append(request,sizeof(request),url->authority) 
 		|| !Append(request,sizeof(request),"\r\nUser-Agent: ApricoteWeb/0.1\r\nAccept: ") 
 		|| !Append(request,sizeof(request),script ? "*/*" : 
-			io->subresource ? "text/css, image/png, image/jpeg, text/html, application/xhtml+xml" :
+			io->subresource ? "text/css, text/javascript, application/javascript, image/png, image/jpeg, text/html, application/xhtml+xml" :
 			io->script ? "text/javascript, application/javascript" : 
 			io->font ? "font/ttf, font/otf, font/woff2, font/woff, application/font-sfnt, application/font-woff, application/octet-stream" : 
 			io->image ? "image/png, image/jpeg" : 
@@ -598,7 +598,8 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 					while(len && (colon[len-1]==' ' || colon[len-1]=='\t'))colon[--len]=0;
 					Copy(result->content_type,sizeof(result->content_type),colon,len);
 					binary = !strcasecmp(colon,"image/png") || !strcasecmp(colon,"image/jpeg");
-					if(!binary && strcasecmp(colon,"text/css") && strcasecmp(colon,"text/html") && strcasecmp(colon,"application/xhtml+xml"))
+					if(!binary && strcasecmp(colon,"text/javascript") && strcasecmp(colon,"application/javascript")
+						&& strcasecmp(colon,"text/css") && strcasecmp(colon,"text/html") && strcasecmp(colon,"application/xhtml+xml"))
 						unsupported = 1;
 				}
 				else if(io->script)

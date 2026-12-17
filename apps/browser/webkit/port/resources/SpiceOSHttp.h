@@ -26,7 +26,7 @@ typedef struct HttpURL {
 /* Transport owns one connection. read/write return byte counts or negative errors. */
 typedef struct HttpTransport {
 	void *context;
-	int subresource; /* WebCore CSS and binary images. */
+	int subresource; /* WebCore CSS, classic scripts and binary images. */
 	int script; /* Classic JavaScript MIME types only. */
 	int stylesheet; /* Stylesheet request: text/css rather than HTML. */
 	int font; /* Binary font resource, validated by the native font decoder. */
