@@ -1313,3 +1313,19 @@ and this script fails. The revised test separates two capabilities. A simple
 external assignment sets the body class using JSC's literal path. A native
 checkbox click then changes CSS through the checked state. This does not
 exercise a JavaScript event handler.
+
+Iteration 8. The uninstrumented CHERI QEMU HTTP test passed. The inline
+script changed the document title, and the downloaded script assigned
+`document.body.className`. The resulting CSS painted the checkbox green
+(`ff17b890`). Native activation changed its checked state and repainted the
+same pixel orange (`ffef6a35`). The guest also passed the existing redirect,
+CSS, PNG and application cleanup checks. Evidence is in
+`build/webcore-network/qemu14/serial.log`.
+
+Iteration 9. The live SpiceNet test passed in CHERI QEMU. Workbench displayed
+the script-styled checkbox, accepted a mouse click and repainted the same
+control in place. History, link hit testing, scrolling, HTTP navigation and
+session shutdown also passed. See `build/webcore-network/qemu15/network.ppm`
+and `clicked.ppm`. The outstanding JavaScript task is identifying and
+implementing the unsupported purecap opcode from iteration 7 before claiming
+support for the original listener script.
