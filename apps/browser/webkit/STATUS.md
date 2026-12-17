@@ -1336,3 +1336,8 @@ Iteration 10. The current error reports an offset and numeric status without
 the opcode. The next probe records the generated instruction sequence for
 the listener and a minimal DOM expression, using an isolated compiler overlay
 so the working checkbox fixture and installed runtime stay unchanged.
+
+Iteration 11. Added named unsupported-opcode diagnostics to the JSC entry
+patch, including wide instruction prefixes and stream bounds checks. The
+first trace launch hit the guest task cleanup watchdog before the second
+application reached the test. Retrying with the same watchdog and fixture.
