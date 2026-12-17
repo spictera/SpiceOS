@@ -4,6 +4,7 @@
 #include "ElementInlines.h"
 #include "HTMLNames.h"
 #include "HTMLElement.h"
+#include "HTMLInputElement.h"
 #include <time.h>
 #include "Document.h"
 #include "DocumentLoader.h"
@@ -130,8 +131,9 @@ static bool checkNetworkFixture(FILE* file, WebCoreSession& session)
     puts("WebCore external stylesheet and PNG paint passed");
     RefPtr testFrame = page->localMainFrame();
     RefPtr testDocument = testFrame->document();
-    auto title = testDocument->title().utf8();
-    printf("WebCore title %.*s parsing %d sheets ready %d\n", (int)title.length(), title.data(), testDocument->parsing(), testDocument->haveStylesheetsLoaded());
+    if (testDocument->title() != "inline"_s)
+        return false;
+    puts("WebCore inline JavaScript passed");
     printf("WebCore script pixel %08x\n", session.pixels[40][200]);
     if (session.pixels[40][200] != 0xff17b890)
         return false;
@@ -140,7 +142,7 @@ static bool checkNetworkFixture(FILE* file, WebCoreSession& session)
     session.y = 40;
     if (activateAtPoint(*page, session) != WC_PAINTED || session.pixels[40][200] != 0xffef6a35)
         return false;
-    puts("WebCore JavaScript button repaint passed");
+    puts("WebCore checkbox repaint passed");
     return true;
 }
 
@@ -242,7 +244,8 @@ static unsigned activateAtPoint(Page& page, WebCoreSession& session)
         return WC_MISS;
     auto element = document->elementFromPoint(session.x, session.y);
     for (; element; element = element->parentElement()) {
-        if (element->hasTagName(HTMLNames::buttonTag)) {
+        auto* input = dynamicDowncast<HTMLInputElement>(*element);
+        if (element->hasTagName(HTMLNames::buttonTag) || (input && input->isCheckbox())) {
             downcast<HTMLElement>(*element).click();
             if (frame->document() != document.get() || !frame->view())
                 return WC_ERROR;

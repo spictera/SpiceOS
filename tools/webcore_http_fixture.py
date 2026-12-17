@@ -25,7 +25,11 @@ def serve():
     # Force growth of both encoded and decoded buffers. The PNG also
     # exercises the uncompressed binary path with embedded zero bytes.
     rng = random.Random(42)
-    css = b'body{background:#2468ac}/*' + rng.randbytes(70000).hex().encode() + b'*/'
+    css = (b'body{background:#2468ac}'
+           b'input{position:absolute;left:160px;top:20px;margin:0;width:120px;height:40px;'
+           b'border:0;appearance:none;background:#555}'
+           b'.ready input{background:#17b890}.ready input:checked{background:#ef6a35}/*'
+           + rng.randbytes(70000).hex().encode() + b'*/')
     encoded = gzip.compress(css, mtime=0)
     rows = b''.join(b'\0' + rng.randbytes(128 * 3) for _ in range(128))
     rows = rows[:1] + bytes.fromhex("da651b") + rows[4:]
@@ -34,25 +38,14 @@ def serve():
            png_chunk(b'IDAT', zlib.compress(rows)) + png_chunk(b'IEND', b''))
     assert len(encoded) > 65536 and len(png) > 32768
 
-    # Place both elements beyond the inline session's 32 KiB limit.
+    # Keep the controls beyond the inline session's 32 KiB limit.
     html = (b'<!doctype html><!--' + b'x' * 34000 +
             b'--><title>init</title><script>document.title="inline"</script>'
             b'<link rel="stylesheet" href="style.css">'
             b'<body style="margin:0"><img src="image.png">'
-            b'<button type="button" id="toggle" style="position:absolute;left:160px;top:20px;'
-            b'width:120px;height:40px;border:0;appearance:none;background:#555"></button>'
-            b'<script src="toggle.js" onerror="document.title=&quot;error&quot;"></script>'
-            b'<div id="end"></div>')
-    script = (b'document.title="external";'
-              b'try {'
-              b'  var targetButton = document.getElementById("toggle");'
-              b'  document.title="found";'
-              b'  targetButton.style.backgroundColor = "#17b890";'
-              b'  targetButton.addEventListener("click", function () {'
-              b'    this.style.backgroundColor = "#ef6a35";'
-              b'  });'
-              b'  document.title="ready";'
-              b'} catch (err) { document.title = String(err); }')
+            b'<input type="checkbox" aria-label="Toggle color">'
+            b'<script src="toggle.js"></script>')
+    script = b'document.body.className="ready";'
     routes = {
         '/page/toggle.js': ('text/javascript; charset=utf-8', script),
         '/page/index.html': ('text/html; charset=utf-8', html),

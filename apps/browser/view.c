@@ -591,7 +591,7 @@ static void PollWebCore(void)
 	webcore_busy = 0;
 	if(state==WC_PAINTED && !pending_preview)
 	{
-		/* A button handler repainted the shared image. Keep the viewport and history. */
+		/* WebCore repainted the shared image. Keep the viewport and history. */
 		lv_obj_invalidate(page);
 		uart_puts("Browser: WebCore interaction repainted\r\n");
 	}

@@ -1300,3 +1300,16 @@ Iteration 5. The inline script set the title, the document finished parsing,
 and stylesheets were ready. The external script still produced no visible
 change. The next probe isolates DOM lookup, style assignment and listener
 registration with separate checkpoints and reports JavaScript exceptions.
+
+Iteration 6. The title still read `inline`, so none of the external script's
+checkpoints or its exception handler ran. Built a temporary instrumented
+ScriptController in the build directory to trace the source passed to
+JavaScriptCore without changing the shipped WebCore objects.
+
+Iteration 7. The trace confirmed that WebCore passed the full script to
+JavaScriptCore. The purecap interpreter returned UnsupportedOpcode (status 3)
+at bytecode offset 4. General event listener registration remains unverified
+and this script fails. The revised test separates two capabilities. A simple
+external assignment sets the body class using JSC's literal path. A native
+checkbox click then changes CSS through the checked state. This does not
+exercise a JavaScript event handler.
