@@ -1162,3 +1162,7 @@ build-webcore-document-smoke: build-webcore-spiceos build/tests/newlib-applicati
 
 test-webcore-document-spiceos: build/tests/kernel-webcore.elf workbench.bin build-webcore-document-smoke
 	python3 tools/test_exec_memory_qemu.py --kernel build/tests/kernel-webcore.elf --qemu "$(QEMU_SYSTEM)" --timeout 600 --fresh-disk --webcore-preview --loaded-program-only --program "$(WEBCORE_SMOKE_OUTPUT)/webcore-document.bin" --require-marker 'purecap WebCore parsed markup into a DOM document' --require-marker 'WebCore CSS layout passed' --require-marker 'WebCore Cairo software paint passed' $(if $(WEBKIT_RUNTIME_TEST_OUTPUT),--output "$(WEBKIT_RUNTIME_TEST_OUTPUT)")
+
+.PHONY: test-webcore-http-spiceos
+test-webcore-http-spiceos: build/tests/kernel-webcore.elf workbench.bin build-webcore-document-smoke
+	python3 tools/test_exec_memory_qemu.py --kernel build/tests/kernel-webcore.elf --qemu "$(QEMU_SYSTEM)" --timeout 600 --fresh-disk --webcore-http --loaded-program-only --program "$(WEBCORE_SMOKE_OUTPUT)/webcore-document.bin" $(if $(WEBKIT_RUNTIME_TEST_OUTPUT),--output "$(WEBKIT_RUNTIME_TEST_OUTPUT)")

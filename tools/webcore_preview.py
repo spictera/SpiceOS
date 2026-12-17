@@ -90,14 +90,31 @@ def verify_preview(process, work, serial, deadline):
             if bytes.fromhex('175ca0') in data[(640*y + 90)*3:(640*y + 300)*3]]
     if not rows:
         raise AssertionError('End session link missing after scroll')
-    move(335, 95)
-    command('mouse_button 1', .25)
-    command('mouse_button 0', .25)
-    command('sendkey ctrl-a', .1)
-    command('sendkey backspace 20', .1)
-    for char in 'about:webkit/stop':
-        key = 'shift-semicolon' if char == ':' else 'slash' if char == '/' else char
-        command(f'sendkey {key} 20', .15)
-    command('sendkey ret', 2)
+    def navigate(previous, url):
+        move(335, 95)
+        command('mouse_button 1', .25)
+        command('mouse_button 0', .25)
+        command('sendkey end')
+        for _ in previous:
+            command('sendkey backspace 20', .12)
+        for char in url:
+            key = {':': 'shift-semicolon', '/': 'slash', '.': 'dot'}.get(char, char)
+            command(f'sendkey {key} 20', .15)
+        command('sendkey ret', 2)
+
+    from webcore_http_fixture import serve
+    with serve() as metadata:
+        port = int(metadata.split()[0])
+        origin = f'http://10.0.2.2:{port}'
+        navigate('about:webkit', origin + '/start')
+        final = origin + '/page/index.html'
+        wait_for('Browser: WebCore painted ' + final)
+        time.sleep(1)
+        network = work / 'network.ppm'
+        command(f'screendump "{network}"', 1)
+        frame = network.read_bytes().split(b'\n', 3)[-1]
+        if bytes.fromhex('2468ac') * 200 not in frame or bytes.fromhex('da651b') not in frame:
+            raise AssertionError('Downloaded page background or PNG missing in Workbench')
+        navigate(final, 'about:webkit/stop')
     wait_for('Browser: closed WebCore session')
-    print('PASS: WebCore live rendering, hit testing, history and scrolling')
+    print('PASS: WebCore live rendering, hit testing, history, scrolling and HTTP navigation')

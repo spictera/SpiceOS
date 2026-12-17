@@ -1218,3 +1218,31 @@ The WebCore archive, document probe and final `webcore-document.bin` relink pass
 with this bridge. It is not yet confirmed at runtime over loopback HTTP, and the
 standalone app should be given a disposable subresource fixture before this is
 claimed as live CSS/image loading.
+
+### HTTP payload verification in CHERI QEMU (2026-12-17)
+
+The loopback fixture passed with the no-Web-Audio WebCore build and the
+test kernel. Run `make test-webcore-http-spiceos` to serve a gzip-compressed
+stylesheet (140,028 bytes decoded) and a 49,363-byte PNG through QEMU's host
+gateway. Both responses force buffer growth. The stylesheet also exercises
+growth of the compressed input buffer.
+
+The probe delays the response completion handler until the native fetch
+buffer has been freed. It verifies callback order, HTTP status, MIME type,
+decoded length and checksum for each resource. This first stage tests ResourceHandle
+directly.
+
+### Document subresource painting in CHERI QEMU (2026-12-17)
+
+The second stage of `make test-webcore-http-spiceos` runs the session's page
+renderer with an HTTP document URL and inline HTML. WebCore resolves relative
+`<link rel="stylesheet">` and `<img>` URLs and fetches both resources again.
+The Cairo frame must contain the stylesheet background at (160, 160) and the
+first decoded PNG pixel at (0, 0). The loopback run produced the expected
+ARGB values `ff2468ac` and `ffda651b`.
+
+The build stages a patched copy of the test loader strategy under WebCore
+so the upstream Tools symlink stays untouched. The strategy hands the loader
+to CachedResource before starting the synchronous SpiceOS request. This
+fixture supplies the HTML locally and does not exercise top-level navigation,
+JavaScript execution or asynchronous network scheduling.

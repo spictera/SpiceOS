@@ -451,6 +451,20 @@ static void Navigate(const char *url,int mode,unsigned index)
 			Status(HttpErrorText(HTTP_EURL));
 			return;
 		}
+		if(LiveAvailable() && (pending_preview = malloc(sizeof(*pending_preview))))
+		{
+			_Static_assert(sizeof(copy)<=sizeof(session->url),"WebCore URL buffer too small");
+			strcpy(session->url,copy);
+			pending_route = session->url;
+			pending_mode = mode;
+			pending_index = index;
+			webcore_busy = 1;
+			lv_textarea_set_text(address,copy);
+			Status("Loading page with WebCore...");
+			UpdateHistory();
+			__atomic_store_n(&session->state,WC_NAVIGATE,__ATOMIC_RELEASE);
+			return;
+		}
 		if(!BrowserFetchStart(copy))
 		{
 			Status("Cannot start the network worker.");
@@ -573,7 +587,7 @@ static void LoadNextResource(void)
 static void PollWebCore(void)
 {
 	unsigned state = __atomic_load_n(&session->state,__ATOMIC_ACQUIRE);
-	if(state==WC_LOAD || state==WC_HIT)return;
+	if(state==WC_LOAD || state==WC_NAVIGATE || state==WC_HIT)return;
 	webcore_busy = 0;
 	if(state==WC_PAINTED && pending_preview)
 	{
@@ -591,6 +605,7 @@ static void PollWebCore(void)
 		Status("WebCore could not render this page.");
 	}
 	const char *link = NULL;
+	char resolved[HTTP_URL_SIZE];
 	if(state==WC_LINK)
 	{
 		if(!strcmp(session->link,"about:webkit"))link="about:webkit";
@@ -598,10 +613,9 @@ static void PollWebCore(void)
 		else if(!strcmp(session->link,"about:webkit/stop"))link="about:webkit/stop";
 		else
 		{
-			char resolved[HTTP_URL_SIZE];
-			const char *base=pending_route&&pending_route[0]?pending_route:session->url;
+			const char *base=history_count ? history[history_index] : session->url;
 			if(!HttpResolveURL(base,session->link,resolved))
-				BrowserViewNavigate(resolved);
+				link=resolved;
 		}
 	}
 	if(state!=WC_OFFLINE)__atomic_store_n(&session->state,WC_IDLE,__ATOMIC_RELEASE);

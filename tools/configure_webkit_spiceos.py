@@ -81,7 +81,9 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
         with tempfile.TemporaryDirectory(dir=destination) as temporary:
             staging = Path(temporary)
             webcore = staging / 'Source/WebCore'
-            with subprocess.Popen(['git', '-C', source, 'archive', REVISION, tree], stdout=subprocess.PIPE) as archive:
+            strategy = Path('Tools/TestWebKitAPI/Tests/WebCore/TestPlatformStrategies.cpp')
+            paths = [tree, strategy] if configure_webcore else [tree]
+            with subprocess.Popen(['git', '-C', source, 'archive', REVISION, *paths], stdout=subprocess.PIPE) as archive:
                 subprocess.run(['tar', '-xf', '-', '-C', staging], stdin=archive.stdout, check=True)
                 if archive.wait():
                     raise RuntimeError(f'Could not stage pinned {tree}')
@@ -228,6 +230,14 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
                                cwd=staging, check=True)
                 webcore_inputs.extend((script_scope_patch, webcore/'dom/ScriptDisallowedScope.h',
                                        webcore/'dom/ContainerNode.cpp'))
+                loader_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-subresource-loader.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', loader_patch],
+                               cwd=staging, check=True)
+                # Tools is symlinked to upstream. Publish the patched probe inside the isolated tree.
+                strategy_copy = webcore/'platform/spiceos/test'/strategy.name
+                strategy_copy.parent.mkdir(parents=True, exist_ok=True)
+                (staging/strategy).rename(strategy_copy)
+                webcore_inputs.extend((loader_patch, strategy_copy))
                 port_dir = ROOT/'apps/browser/webkit/port'
                 platform = webcore/'PlatformJSCOnly.cmake'
                 shutil.copyfile(port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform)

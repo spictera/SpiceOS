@@ -9,7 +9,8 @@
 /* One Workbench producer and one WebCore consumer. Release/acquire on
  * state transfers ownership of the inline request and result buffers. */
 enum WebCoreState {
-	WC_OFFLINE, WC_IDLE, WC_LOAD, WC_HIT, WC_STOP, WC_PAINTED, WC_LINK, WC_MISS, WC_ERROR
+	WC_OFFLINE, WC_IDLE, WC_LOAD, WC_HIT, WC_STOP, WC_PAINTED, WC_LINK, WC_MISS, WC_ERROR,
+	WC_NAVIGATE /* Fetch session.url directly, ignoring the inline HTML buffer. */
 };
 typedef struct WebCoreSession {
 	unsigned state;

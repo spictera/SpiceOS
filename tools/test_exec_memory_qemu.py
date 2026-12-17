@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run Exec allocation/capability/SMP tests in CHERI QEMU on a disposable disk."""
 import argparse
+from contextlib import ExitStack
 import hashlib
 import json
 import math
@@ -26,7 +27,10 @@ def main():
                         help='Check startup and loaded application completion without kernel stress workers')
     parser.add_argument('--fresh-disk', action='store_true',
                         help='Use a fresh disposable filesystem instead of copying --disk')
-    parser.add_argument('--webcore-preview', action='store_true',
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--webcore-http', action='store_true',
+                       help='Verify WebCore CSS and PNG delivery and painting over loopback HTTP')
+    modes.add_argument('--webcore-preview', action='store_true',
                         help='Open about:webkit and verify the displayed Cairo frame')
     args = parser.parse_args()
     if args.webcore_preview and not args.loaded_program_only:
@@ -35,7 +39,12 @@ def main():
         parser.error('--timeout must be finite and positive')
     if args.loaded_program_only and not args.program:
         parser.error('--loaded-program-only requires --program')
-    with tempfile.TemporaryDirectory(prefix='exec-memory-') as temp:
+    if args.webcore_http:
+        if not args.loaded_program_only:
+            parser.error('--webcore-http requires --loaded-program-only')
+        args.require_marker.extend(['WebCore gzip CSS callbacks passed', 'WebCore binary PNG callbacks passed',
+                                    'WebCore HTTP document loaded', 'WebCore external stylesheet and PNG paint passed'])
+    with ExitStack() as stack, tempfile.TemporaryDirectory(prefix='exec-memory-') as temp:
         work = Path(temp)
         if args.output:
             args.output.mkdir(parents=True, exist_ok=False)
@@ -46,7 +55,7 @@ def main():
             payload_size = (ROOT / 'workbench.bin').stat().st_size
             if args.program:
                 payload_size += 2 * args.program.stat().st_size
-            if args.webcore_preview:
+            if args.webcore_preview or args.webcore_http:
                 payload_size += (ROOT / 'assets/fonts/DejaVuSans.ttf').stat().st_size + 320 * 180 * 4
             mib = 1024 * 1024
             with disk.open('wb') as stream:
@@ -59,8 +68,11 @@ def main():
             from install_workbench import install_entries
             program = args.program.read_bytes()
             entries = [('NewlibTest', program), ('NewlibReturn', program)]
-            if args.webcore_preview:
+            if args.webcore_preview or args.webcore_http:
                 entries.append(('DejaVuSans.ttf', (ROOT / 'assets/fonts/DejaVuSans.ttf').read_bytes()))
+            if args.webcore_http:
+                from webcore_http_fixture import serve
+                entries.append(('WebCoreHTTP.txt', stack.enter_context(serve())))
             install_entries(str(disk), entries)
         command = [args.qemu, '-M', 'virt', '-m', '1G', '-smp', '2', '-accel', args.accel, '-cpu', 'any', '-display', 'none',
                    '-monitor', 'none', '-serial', 'file:' + str(serial), '-bios', 'none',

@@ -21,6 +21,14 @@
 #include <pal/SessionID.h>
 #include "Pasteboard.h"
 #include "Settings.h"
+#include "ResourceError.h"
+#include "ResourceHandle.h"
+#include "ResourceHandleClient.h"
+#include "ResourceLoaderOptions.h"
+#include "ResourceRequest.h"
+#include "ResourceResponse.h"
+#include "SecurityOrigin.h"
+#include "SharedBuffer.h"
 #include "WebCoreMainThread.h"
 #include "ThreadGlobalData.h"
 #include "TestPlatformStrategies.h"
@@ -30,6 +38,95 @@
 #include <wtf/URL.h>
 
 using namespace WebCore;
+
+class PayloadClient final : public ResourceHandleClient {
+public:
+    void willSendRequestAsync(ResourceHandle*, ResourceRequest&& request, ResourceResponse&&, CompletionHandler<void(ResourceRequest&&)>&& done) final
+    {
+        done(WTF::move(request));
+    }
+
+    void didReceiveResponseAsync(ResourceHandle*, ResourceResponse&& response, CompletionHandler<void()>&& done) final
+    {
+        valid = valid && !stage && response.httpStatusCode() == 200
+            && response.mimeType() == expectedType && response.expectedContentLength() == expectedSize;
+        stage = 1;
+        // Resume after start() has freed the native network buffer.
+        resume = WTF::move(done);
+    }
+
+    void didReceiveData(ResourceHandle*, const SharedBuffer& buffer, int) final
+    {
+        valid = valid && stage == 1 && buffer.size() == expectedSize;
+        uint32_t hash = 2166136261u;
+        for (auto byte : buffer.span())
+            hash = (hash ^ byte) * 16777619u;
+        valid = valid && hash == expectedHash;
+        stage = 2;
+    }
+
+    void didFinishLoading(ResourceHandle*, const NetworkLoadMetrics&) final
+    {
+        valid = valid && stage == 2;
+        stage = 3;
+    }
+
+    void didFail(ResourceHandle*, const ResourceError&) final { valid = false; }
+
+    bool check(unsigned port, const char* path, const String& type, unsigned size, unsigned hash)
+    {
+        expectedType = type;
+        expectedSize = size;
+        expectedHash = hash;
+        char url[128];
+        snprintf(url, sizeof(url), "http://10.0.2.2:%u/%s", port, path);
+        ResourceRequest request { URL { String::fromUTF8(url) } };
+        auto handle = ResourceHandle::create(nullptr, request, this, false, false,
+            ContentEncodingSniffingPolicy::Disable, nullptr, false);
+        if (resume)
+            resume();
+        if (!handle || !valid || stage != 3) {
+            printf("WebCore HTTP failure for %s at callback stage %u\n", path, stage);
+            return false;
+        }
+        return true;
+    }
+
+private:
+    CompletionHandler<void()> resume;
+    String expectedType;
+    unsigned expectedSize { 0 };
+    unsigned expectedHash { 0 };
+    unsigned stage { 0 };
+    bool valid { true };
+};
+
+static RefPtr<Page> renderPage(WebCoreSession&, bool fetchDocument);
+
+static bool checkNetworkFixture(FILE* file, WebCoreSession& session)
+{
+    unsigned port, cssSize, cssHash, pngSize, pngHash;
+    int fields = fscanf(file, "%u %u %u %u %u", &port, &cssSize, &cssHash, &pngSize, &pngHash);
+    fclose(file);
+    if (fields != 5 || port < 1024 || port > 65535)
+        return false;
+    if (!PayloadClient().check(port, "probe/style.css", "text/css"_s, cssSize, cssHash))
+        return false;
+    puts("WebCore gzip CSS callbacks passed");
+    if (!PayloadClient().check(port, "probe/image.png", "image/png"_s, pngSize, pngHash))
+        return false;
+    puts("WebCore binary PNG callbacks passed");
+    snprintf(session.url, sizeof(session.url), "http://10.0.2.2:%u/start", port);
+    auto page = renderPage(session, true);
+    if (!page || !strstr(session.url, "/page/index.html"))
+        return false;
+    puts("WebCore HTTP document loaded");
+    printf("WebCore background %08x image %08x\n", session.pixels[160][160], session.pixels[0][0]);
+    if (session.pixels[160][160] != 0xff2468ac || session.pixels[0][0] != 0xffda651b)
+        return false;
+    puts("WebCore external stylesheet and PNG paint passed");
+    return true;
+}
 
 static bool paint(LocalFrame& frame, uint32_t* pixels, int height)
 {
@@ -45,16 +142,44 @@ static bool paint(LocalFrame& frame, uint32_t* pixels, int height)
     return status == CAIRO_STATUS_SUCCESS;
 }
 
-static RefPtr<Page> renderPage(WebCoreSession& session)
+static String fetchHTML(URL& url)
 {
-    size_t length = strnlen(session.html, sizeof(session.html));
-    if (!length || length == sizeof(session.html))
-        return nullptr;
-    auto html = String::fromUTF8(std::span(session.html, length));
+    if (!url.protocolIsInHTTPFamily())
+        return { };
+    ResourceError error;
+    ResourceResponse response;
+    Vector<uint8_t> bytes;
+    ResourceHandle::loadResourceSynchronously(nullptr, ResourceRequest { URL { url } },
+        StoredCredentialsPolicy::DoNotUse, nullptr, error, response, bytes);
+    if (!error.isNull() || response.httpStatusCode() != 200
+        || !equalIgnoringASCIICase(response.mimeType(), "text/html"_s) || bytes.isEmpty())
+        return { };
+    url = response.url();
+    return String::fromUTF8(bytes.span());
+}
+
+static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument)
+{
+    URL documentURL;
+    if (session.url[0]) {
+        documentURL = URL { String::fromUTF8(session.url) };
+        if (!documentURL.isValid())
+            return nullptr;
+    }
+    String html;
+    if (fetchDocument)
+        html = fetchHTML(documentURL);
+    else {
+        size_t length = strnlen(session.html, sizeof(session.html));
+        if (!length || length == sizeof(session.html))
+            return nullptr;
+        html = String::fromUTF8(std::span(session.html, length));
+    }
     if (html.isNull())
         return nullptr;
     Ref page = Page::create(pageConfigurationWithEmptyClients(std::nullopt, PAL::SessionID::defaultSessionID()));
     page->settings().setScriptEnabled(true);
+    page->settings().setLoadsImagesAutomatically(true);
     page->settings().setAcceleratedCompositingEnabled(false);
     RefPtr frame = page->localMainFrame();
     if (!frame)
@@ -66,12 +191,9 @@ static RefPtr<Page> renderPage(WebCoreSession& session)
         return nullptr;
     auto& writer = loader->writer();
     writer.setMIMEType("text/html"_s);
-    if (session.url[0]) {
-        URL documentURL(String::fromUTF8(session.url));
-        if (!documentURL.isValid())
-            return nullptr;
+    if (session.url[0])
         writer.begin(documentURL);
-    } else
+    else
         writer.begin();
     writer.insertDataSynchronously(html);
     writer.end();
@@ -81,6 +203,13 @@ static RefPtr<Page> renderPage(WebCoreSession& session)
     document->updateLayoutIgnorePendingStylesheets();
     if (!paint(*frame, &session.pixels[0][0], WEBCORE_PAGE_HEIGHT))
         return nullptr;
+    if (fetchDocument) {
+        auto finalURL = documentURL.string().utf8();
+        if (finalURL.length() >= sizeof(session.url))
+            return nullptr;
+        memcpy(session.url, finalURL.data(), finalURL.length());
+        session.url[finalURL.length()] = 0;
+    }
     return page;
 }
 
@@ -111,16 +240,18 @@ static void serve(WebCoreSession& session)
     puts("WebCore live session ready");
     for (;;) {
         unsigned result;
-        switch (__atomic_load_n(&session.state, __ATOMIC_ACQUIRE)) {
+        unsigned state = __atomic_load_n(&session.state, __ATOMIC_ACQUIRE);
+        switch (state) {
         case WC_STOP:
             __atomic_store_n(&session.state, WC_OFFLINE, __ATOMIC_RELEASE);
             return;
+        case WC_NAVIGATE:
         case WC_LOAD:
             if (session.url[0])
                 puts("WebCore ordinary HTML route passed");
-            if (strstr(session.html, "<link") || strstr(session.html, "<img") || strstr(session.html, "url("))
+            if (state == WC_LOAD && (strstr(session.html, "<link") || strstr(session.html, "<img") || strstr(session.html, "url(")))
                 puts("WebCore external resource request observed");
-            if (auto next = renderPage(session)) {
+            if (auto next = renderPage(session, state == WC_NAVIGATE)) {
                 page = WTF::move(next);
                 result = WC_PAINTED;
             } else
@@ -231,8 +362,12 @@ static int paintPreview()
 extern "C" int NewlibWebCoreSelfTest(WebCoreSession* session)
 {
     int result = paintPreview();
-    if (result && session)
-        serve(*session);
+    if (result && session) {
+        if (FILE* fixture = fopen("/WebCoreHTTP.txt", "r"))
+            result = checkNetworkFixture(fixture, *session);
+        else
+            serve(*session);
+    }
     WebCore::threadGlobalDataSingleton().destroy();
     return result;
 }

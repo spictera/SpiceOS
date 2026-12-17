@@ -4,6 +4,7 @@
  * (SpiceOSGzip.c) and drives them through network.library, exactly like the
  * browser's fetch worker, so the trust store and TLS rules match. The result
  * is a plain heap block that the caller frees with spiceOSFetchFree. */
+#include "SpiceOSFetch.h"
 #include "SpiceOSHttp.h"
 
 #include "libraries/network_library.h"
@@ -17,7 +18,8 @@ typedef struct FetchTransport {
 	NetworkLibrary_t* network;
 	uint64_t connection;
 	uint32_t deadline;
-	int error;
+	char* body;
+	char* encoded;
 } FetchTransport;
 
 static uint32_t Now(void)
@@ -56,9 +58,9 @@ static int Trust(const char** pem, size_t* length, void** allocation)
 static int Connect(void* context, const HttpURL* url)
 {
 	FetchTransport* transport = context;
-	NetworkingRequest_t request = { 
-		.operation = NET_OP_CONNECT, 
-		.port      = url->port 
+	NetworkingRequest_t request = {
+		.operation = NET_OP_CONNECT,
+		.port      = url->port
 	};
 
 	size_t host_length = strlen(url->host);
@@ -66,7 +68,7 @@ static int Connect(void* context, const HttpURL* url)
 		return HTTP_EURL;
 	memcpy(request.hostname, url->host, host_length + 1);
 	void* ca = 0;
-	if (url->tls) 
+	if (url->tls)
 	{
 		const char* pem;
 		size_t length;
@@ -127,14 +129,13 @@ static void Close(void* context)
 }
 
 /* Grow the body buffer on demand. Returns 0 on success. */
-static int ReserveBuffer(void* unused, int compressed, char** buffer, size_t* capacity, size_t minimum)
+static int ReserveBuffer(void* context, int compressed, char** buffer, size_t* capacity, size_t minimum)
 {
-	(void)unused;
-	(void)compressed;
-	size_t next = *capacity ? *capacity : HTTP_BODY_LIMIT;
-	while (next < minimum) 
+	FetchTransport* transport = context;
+	size_t next = *capacity ? *capacity : (compressed ? HTTP_ENCODED_LIMIT : HTTP_BODY_LIMIT);
+	while (next < minimum)
 	{
-		if (next > (SIZE_MAX - 1) / 2) 
+		if (next > (SIZE_MAX - 1) / 2)
 		{
 			next = minimum;
 			break;
@@ -146,11 +147,17 @@ static int ReserveBuffer(void* unused, int compressed, char** buffer, size_t* ca
 	char* copy = AllocVec(next + 1, MEMF_ANY);
 	if (!copy)
 		return HTTP_ELIMIT;
-	if (*buffer) 
+	if (*buffer)
 	{
 		memcpy(copy, *buffer, *capacity);
 		FreeVec(*buffer);
 	}
+	// HttpFetch grows local copies of both pointers. Track the final
+	// allocations even on a failed read or decompression.
+	if (compressed)
+		transport->encoded = copy;
+	else
+		transport->body = copy;
 	*buffer = copy;
 	*capacity = next;
 	return 0;
@@ -159,62 +166,49 @@ static int ReserveBuffer(void* unused, int compressed, char** buffer, size_t* ca
 /* Fetch one URL. On success returns 0 and fills *body (AllocVec'd, NUL
  * terminated, caller frees with spiceOSFetchFree), *length, *status and the
  * NUL-terminated content type. Returns an HTTP_E* error on failure. */
-int spiceOSFetchURL(const char* url, char** body, size_t* length, unsigned* status, char* content_type, size_t content_type_capacity)
+int spiceOSFetchURL(const char* url, char** body, HttpResult* result)
 {
-	if (!url || !body || !length || !status)
+	if (!url || !body || !result)
 		return HTTP_EURL;
 	*body = 0;
-	*length = 0;
-	*status = 0;
-	if (content_type && content_type_capacity)
-		content_type[0] = 0;
-
 	FetchTransport transport = { 0 };
 	transport.network = (NetworkLibrary_t*)OpenLibrary(NETWORK_LIBRARY_NAME, NETWORK_LIBRARY_VERSION);
 	if (!transport.network)
 		return HTTP_EIO;
 	transport.deadline = Now() + 45000;
 
-	char* buffer = 0;
-	size_t capacity = 0;
-	HttpResult result;
-	int e = ReserveBuffer(0, 0, &buffer, &capacity, HTTP_BODY_LIMIT);
-	if (!e) 
-	§{
+	size_t capacity = 0, encodedCapacity = 0;
+	int e = ReserveBuffer(&transport, 0, &transport.body, &capacity, HTTP_BODY_LIMIT);
+	if (!e)
+		e = ReserveBuffer(&transport, 1, &transport.encoded, &encodedCapacity, HTTP_ENCODED_LIMIT);
+	if (!e)
+	{
 		HttpTransport io = {
-			.context = &transport,
-			.connect = Connect,
-			.read    = Read,
-			.write   = Write,
-			.close   = Close,
-			.reserve = ReserveBuffer,
+			.context          = &transport,
+			.subresource      = 1,
+			.encoded          = (unsigned char*)transport.encoded,
+			.encoded_capacity = encodedCapacity,
+			.connect          = Connect,
+			.read             = Read,
+			.write            = Write,
+			.close            = Close,
+			.reserve          = ReserveBuffer,
 		};
-		HttpFetch(&io, url, buffer, capacity, &result);
-		e = result.error;
-		if (!e) 
-		{
-			*status = result.status;
-			*length = result.length;
-			buffer[result.length] = 0;
-			if (content_type && content_type_capacity) 
-			{
-				size_t n = strlen(result.content_type);
-				if (n >= content_type_capacity)
-					n = content_type_capacity - 1;
-				memcpy(content_type, result.content_type, n);
-				content_type[n] = 0;
-			}
-		}
+		e = HttpFetch(&io, url, transport.body, capacity, result);
+		if (!e)
+			transport.body[result->length] = 0;
 	}
 	Close(&transport);
 	CloseLibrary(&transport.network->library);
-	if (e) 
+	if (transport.encoded)
+		FreeVec(transport.encoded);
+	if (e)
 	{
-		if (buffer)
-			FreeVec(buffer);
+		if (transport.body)
+			FreeVec(transport.body);
 		return e;
 	}
-	*body = buffer;
+	*body = transport.body;
 	return 0;
 }
 

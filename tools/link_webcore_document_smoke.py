@@ -55,7 +55,7 @@ def main():
     strategies = output / 'TestPlatformStrategies.o'
     command.append(f'-I{support}')
     command[command.index('-o') + 1] = str(strategies)
-    command[command.index('-c') + 1] = str(support / 'TestPlatformStrategies.cpp')
+    command[command.index('-c') + 1] = str(build.parent / 'source/Source/WebCore/platform/spiceos/test/TestPlatformStrategies.cpp')
     checked(command, 'compile-strategies', entry['directory'])
     probe = output / 'document.o'
     command[command.index('-o') + 1] = str(probe)

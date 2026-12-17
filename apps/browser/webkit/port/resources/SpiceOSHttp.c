@@ -445,6 +445,7 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 		|| !Append(request,sizeof(request),url->authority) 
 		|| !Append(request,sizeof(request),"\r\nUser-Agent: ApricoteWeb/0.1\r\nAccept: ") 
 		|| !Append(request,sizeof(request),script ? "*/*" : 
+			io->subresource ? "text/css, image/png, image/jpeg, text/html, application/xhtml+xml" :
 			io->script ? "text/javascript, application/javascript" : 
 			io->font ? "font/ttf, font/otf, font/woff2, font/woff, application/font-sfnt, application/font-woff, application/octet-stream" : 
 			io->image ? "image/png, image/jpeg" : 
@@ -499,7 +500,7 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 		.budget = 8192
 	};
 	char line[1024];
-	int chunked = 0,has_length = 0,unsupported = 0;
+	int chunked = 0,has_length = 0,unsupported = 0,binary = 0;
 	size_t length = 0;
 	unsigned origins = 0,headers_allowed = 0;
 	int origin_allowed = 0;
@@ -524,6 +525,7 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 		chunked = 0;
 		has_length = 0;
 		unsupported = 0;
+		binary = 0;
 		length = 0;
 		origins = 0;
 		origin_allowed = headers_allowed = 0;
@@ -590,7 +592,16 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 				char *semi = strchr(colon,';');
 
 				if(semi)*semi = 0;
-				if(io->script)
+				if(io->subresource)
+				{
+					size_t len = strlen(colon);
+					while(len && (colon[len-1]==' ' || colon[len-1]=='\t'))colon[--len]=0;
+					Copy(result->content_type,sizeof(result->content_type),colon,len);
+					binary = !strcasecmp(colon,"image/png") || !strcasecmp(colon,"image/jpeg");
+					if(!binary && strcasecmp(colon,"text/css") && strcasecmp(colon,"text/html") && strcasecmp(colon,"application/xhtml+xml"))
+						unsupported = 1;
+				}
+				else if(io->script)
 				{
 					if(strcasecmp(colon,"text/javascript") 
 						&& strcasecmp(colon,"application/javascript")
@@ -748,7 +759,7 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 
 	/* The current renderer takes NUL-terminated text runs, so reject embedded NUL. */
 
-	if(!script && !io->image && !io->font && memchr(body,0,result->length))
+	if(!script && !binary && !io->image && !io->font && memchr(body,0,result->length))
 		return HTTP_ECONTENT;
 	return 0;
 }
