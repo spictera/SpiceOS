@@ -28,7 +28,7 @@ def serve():
     css = (b'body{background:#2468ac}'
            b'input{position:absolute;left:160px;top:20px;margin:0;width:120px;height:40px;'
            b'border:0;appearance:none;background:#555}'
-           b'.ready input{background:#17b890}.ready input:checked{background:#ef6a35}/*'
+           b'.inline input{background:#17b890}.inline input:checked{background:#ef6a35}/*'
            + rng.randbytes(70000).hex().encode() + b'*/')
     encoded = gzip.compress(css, mtime=0)
     rows = b''.join(b'\0' + rng.randbytes(128 * 3) for _ in range(128))
@@ -45,7 +45,8 @@ def serve():
             b'<body style="margin:0"><img src="image.png">'
             b'<input type="checkbox" aria-label="Toggle color">'
             b'<script src="toggle.js"></script>')
-    script = b'document.body.className="ready";'
+    # A live property read forces JSC bytecode dispatch beyond the literal fast path.
+    script = b'document.body.className=document.title;'
     routes = {
         '/page/toggle.js': ('text/javascript; charset=utf-8', script),
         '/page/index.html': ('text/html; charset=utf-8', html),
