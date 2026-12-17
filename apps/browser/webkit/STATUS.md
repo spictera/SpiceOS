@@ -1329,3 +1329,10 @@ session shutdown also passed. See `build/webcore-network/qemu15/network.ppm`
 and `clicked.ppm`. The outstanding JavaScript task is identifying and
 implementing the unsupported purecap opcode from iteration 7 before claiming
 support for the original listener script.
+
+### Purecap interpreter dispatch (2026-12-17)
+
+Iteration 10. The current error reports an offset and numeric status without
+the opcode. The next probe records the generated instruction sequence for
+the listener and a minimal DOM expression, using an isolated compiler overlay
+so the working checkbox fixture and installed runtime stay unchanged.
