@@ -1283,3 +1283,20 @@ existing frame without committing navigation. The HTTP probe checks the
 script's initial green background and the click handler's orange background.
 The Workbench test also checks these colors in screen captures. Guest
 verification is pending.
+
+Iteration 3. The first QEMU probe rendered the fallback gray button
+(`ff555555`) and made no script request. WebCore's empty client configuration
+sets every frame sandbox flag, so the script setting alone had no effect.
+For directly fetched documents the renderer now removes only the Scripts
+restriction. The opaque origin and other sandbox restrictions remain in
+effect. Inline preview pages continue to run without scripts.
+
+Iteration 4. Both tests now request `/page/toggle.js` and the server returns
+HTTP 200. The button still paints gray. Added document-title checkpoints to
+distinguish script execution from resource delivery, plus parser and pending
+stylesheet diagnostics.
+
+Iteration 5. The inline script set the title, the document finished parsing,
+and stylesheets were ready. The external script still produced no visible
+change. The next probe isolates DOM lookup, style assignment and listener
+registration with separate checkpoints and reports JavaScript exceptions.
