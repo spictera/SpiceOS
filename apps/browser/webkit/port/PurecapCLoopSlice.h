@@ -111,6 +111,14 @@ struct PurecapExceptionHandler {
 	size_t target;
 };
 
+// Only a linked CodeBlock can supply a lexical scope and identifier table.
+struct PurecapPropertyAccess {
+	void* context;
+	size_t scopeLocal;
+	JSCell* scope;
+	JSValue (*access)(void*, size_t, PurecapOpcode, JSValue base, JSValue value);
+};
+
 struct PurecapBytecodeFunction {
 	std::span<const uint8_t> code;
 	std::span<const Register> constants;
@@ -119,6 +127,7 @@ struct PurecapBytecodeFunction {
 	size_t variables { 0 };
 	std::span<const PurecapExceptionHandler> handlers { };
 	size_t formalParametersIncludingThis { 0 };
+	const PurecapPropertyAccess* properties { nullptr };
 };
 
 struct PurecapBytecodeCalls {
@@ -145,7 +154,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 	PurecapSafepoint safepoint, PurecapHostCall hostCall, PurecapBytecodeCalls bytecodeCalls,
 	const PurecapConstantRoots* callerConstants)
 {
-	auto [code, constants, outOfLineJumps, locals, variables, handlers, formalParametersIncludingThis] = function;
+	auto [code, constants, outOfLineJumps, locals, variables, handlers, formalParametersIncludingThis, properties] = function;
 	const PurecapConstantRoots roots { constants, callerConstants };
 	using Status = PurecapExecutionStatus;
 	using Operand = PurecapBytecodeOperand;
@@ -387,11 +396,15 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 
 		if (opcode == Opcode::op_enter) 
 		{
-			// The isolated frame has no scope slot or native callee saves.
 			if (start || width != Width::Narrow)
 				return { Status::UnsupportedOpcode, start, std::nullopt };
 			for (size_t i = 0; i < variables; ++i)
 				frame.setLocal(i, jsUndefined());
+			if (properties) {
+				if (!properties->scope || properties->scopeLocal >= locals)
+					return { Status::FrameUnavailable, start, std::nullopt };
+				frame.setLocal(properties->scopeLocal, JSValue(properties->scope));
+			}
 			continue;
 		}
 		if (opcode == Opcode::op_nop || opcode == Opcode::op_loop_hint)
@@ -420,6 +433,39 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			if (!frame.writeCatchRegisters(*exceptionSlot, *thrownValueSlot, JSValue::decode(*encoded), *pendingException))
 				return { Status::InvalidOperand, start, std::nullopt };
 			pendingException.reset();
+			continue;
+		}
+
+		if (opcode == Opcode::op_resolve_scope || opcode == Opcode::op_get_from_scope
+			|| opcode == Opcode::op_get_by_id || opcode == Opcode::op_put_by_id) {
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_resolve_scope)] == 6);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_get_from_scope)] == 8);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_get_by_id)] == 5);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_put_by_id)] == 5);
+			if (!properties || !properties->access)
+				return { Status::UnsupportedOpcode, start, std::nullopt };
+			auto operand = [&](size_t i) {
+				return Operand::decode(code.subspan(payload + i * operandBytes, operandBytes), width);
+			};
+			bool store = opcode == Opcode::op_put_by_id;
+			auto first = operand(0);
+			auto source = store ? first : operand(1);
+			auto base = source ? source->read(frame, constants) : std::nullopt;
+			if (!isPurecapExecutionValue(base) || (!store && (!first || !first->canWrite(frame))))
+				return { Status::InvalidOperand, start, std::nullopt };
+			JSValue value = jsUndefined();
+			if (store) {
+				auto input = operand(2);
+				auto data = input ? input->read(frame, constants) : std::nullopt;
+				if (!isPurecapExecutionValue(data))
+					return { Status::InvalidOperand, start, std::nullopt };
+				value = *data;
+			}
+			auto result = properties->access(properties->context, start, opcode, *base, value);
+			if (!isPurecapExecutionValue(result))
+				return { Status::CallFailed, start, std::nullopt };
+			if (!store && !first->write(frame, result))
+				return { Status::InvalidOperand, start, std::nullopt };
 			continue;
 		}
 
