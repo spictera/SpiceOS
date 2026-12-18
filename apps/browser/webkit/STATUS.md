@@ -1592,3 +1592,21 @@ Iteration 49. Added op_get_by_val for computed property reads. The
 interpreter validates the key register and uses JSC property-key conversion
 and lookup. The HTTP fixture now reads document["title"] through a helper
 parameter and this["id"] through a key captured by the click listener.
+
+Iteration 50. All 120 patches applied to the pinned source and the
+targeted interpreter build linked. Added a managed call test that reads
+with a numeric key, checks exact CHERI capability preservation through
+the result and rejects a key outside the constant pool before dispatch.
+Both runtime targets now require the computed-read marker.
+
+Iteration 51. After runtime header regeneration completed, the frame
+test rebuilt against a byte-identical copy of the current slice. Both
+application loads passed the computed-read regression and the existing
+checks in CHERI QEMU. Evidence is in build/webcore-network/frames50.
+
+Iteration 52. The direct HTTP guest in build/webcore-network/qemu49
+passed the green page-load pixel, both checkbox repaints and application
+cleanup with computed DOM reads. The focused runtime run verified 45
+markers on each load. The HTTP run linked the rebuilt interpreter with
+existing no-Web-Audio WebCore objects and used the extended-watchdog
+test kernel. Computed writes remain outside this change.

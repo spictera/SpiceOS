@@ -28,7 +28,8 @@ def serve():
     css = (b'body{background:#2468ac}'
            b'input{position:absolute;left:160px;top:20px;margin:0;width:120px;height:40px;'
            b'border:0;appearance:none;background:#555}'
-           b'.inline input{background:#17b890}.inline input.clicked:checked{background:#ef6a35}/*'
+           b'.page-inline input{background:#17b890}.page-inline input.clicked-toggle-7:checked{background:#ef6a35}'
+           b'.page-inline input.clicked-toggle-8:not(:checked){background:#9256db}/*'
            + rng.randbytes(70000).hex().encode() + b'*/')
     encoded = gzip.compress(css, mtime=0)
     rows = b''.join(b'\0' + rng.randbytes(128 * 3) for _ in range(128))
@@ -45,11 +46,13 @@ def serve():
             b'<body id="controls" style="margin:0"><img src="image.png">'
             b'<input id="toggle" type="checkbox" aria-label="Toggle color">'
             b'<script src="toggle.js"></script>')
-    # A live property read forces JSC bytecode dispatch beyond the literal fast path.
-    script = (b'document.getElementById("controls").className=document.title;'
+    # Require binary addition at load and a multi-part string with a number on click.
+    script = (b'var pageClass=function(page,key){return "page-"+page[key];};'
+              b'document.getElementById("controls").className=pageClass(document,"title");'
+              b'var makeListener=function(prefix,count,key){return function(){count++;'
+              b'this.className=prefix+this[key]+"-"+count;};};'
               b'var targetButton=document.getElementById("toggle");'
-              b'targetButton.addEventListener("click",function(){'
-              b'this.className="clicked";});')
+              b'targetButton.addEventListener("click",makeListener("clicked-",6,"id"));')
     routes = {
         '/page/toggle.js': ('text/javascript; charset=utf-8', script),
         '/page/index.html': ('text/html; charset=utf-8', html),

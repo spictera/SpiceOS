@@ -12,6 +12,17 @@ import tempfile
 import time
 ROOT = Path(__file__).resolve().parent.parent
 
+def missing_load_markers(text, markers):
+    """Check each application invocation independently, even if a marker repeats."""
+    _, first, runs = text.partition('Program: loaded /NewlibTest')
+    test, second, returned = runs.partition('Program: loaded /NewlibReturn')
+    if not first or not second:
+        return ['missing or out-of-order NewlibTest and NewlibReturn loads']
+    return [f'{name} missing {marker}' for name, output in
+            [('NewlibTest', test), ('NewlibReturn', returned)]
+            for marker in markers if marker not in output]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--qemu', default='/home/daleto/cheri/output/sdk/bin/qemu-system-riscv64cheri')
@@ -25,6 +36,8 @@ def main():
     parser.add_argument('--program', type=Path, help='Install the loaded newlib acceptance image as NewlibTest')
     parser.add_argument('--loaded-program-only', action='store_true',
                         help='Check startup and loaded application completion without kernel stress workers')
+    parser.add_argument('--check-both-loads', action='store_true',
+                        help='Require each serial marker in both loaded program invocations')
     parser.add_argument('--fresh-disk', action='store_true',
                         help='Use a fresh disposable filesystem instead of copying --disk')
     modes = parser.add_mutually_exclusive_group()
@@ -33,6 +46,8 @@ def main():
     modes.add_argument('--webcore-preview', action='store_true',
                         help='Open about:webkit and verify the displayed Cairo frame')
     args = parser.parse_args()
+    if args.check_both_loads and not args.loaded_program_only:
+        parser.error('--check-both-loads requires --loaded-program-only')
     if args.webcore_preview and not args.loaded_program_only:
         parser.error('--webcore-preview requires --loaded-program-only')
     if not math.isfinite(args.timeout) or args.timeout <= 0:
@@ -44,7 +59,8 @@ def main():
             parser.error('--webcore-http requires --loaded-program-only')
         args.require_marker.extend(['WebCore gzip CSS callbacks passed', 'WebCore binary PNG callbacks passed',
                                     'WebCore HTTP document loaded', 'WebCore external stylesheet and PNG paint passed',
-                                    'WebCore external JavaScript passed', 'WebCore checkbox repaint passed'])
+                                    'WebCore external JavaScript passed', 'WebCore checkbox repaint passed',
+                                    'WebCore mutable click closure passed'])
     with ExitStack() as stack, tempfile.TemporaryDirectory(prefix='exec-memory-') as temp:
         work = Path(temp)
         if args.output:
@@ -111,6 +127,10 @@ def main():
                             text.count('all floating-point registers and rounding state survived preemption') == 2 and
                             'dos.library file, directory, and command tests passed' in text
                         )
+                    if completed and args.check_both_loads:
+                        missing = missing_load_markers(text, args.require_marker)
+                        if missing:
+                            raise AssertionError('\n'.join(missing))
                     if (completed and (not args.webcore_preview or verified) and 'memory API and CHERI bounds tests passed' in text and
                         'LVGL first frame presented' in text and
                         all(marker in text for marker in args.require_marker)):
@@ -120,6 +140,7 @@ def main():
                             'accel': args.accel, 'harts': 2, 'host_timeout': args.timeout,
                             'loaded_program_only': args.loaded_program_only, 'webcore_live': verified,
                             'required_markers': args.require_marker,
+                            'checked_both_loads': args.check_both_loads,
                             'program': str(args.program.resolve()) if args.program else None,
                             'program_sha256': hashlib.sha256(args.program.read_bytes()).hexdigest() if args.program else None,
                             'serial_log': str(serial),

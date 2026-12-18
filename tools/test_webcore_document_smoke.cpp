@@ -143,6 +143,9 @@ static bool checkNetworkFixture(FILE* file, WebCoreSession& session)
     if (activateAtPoint(*page, session) != WC_PAINTED || session.pixels[40][200] != 0xffef6a35)
         return false;
     puts("WebCore checkbox repaint passed");
+    if (activateAtPoint(*page, session) != WC_PAINTED || session.pixels[40][200] != 0xff9256db)
+        return false;
+    puts("WebCore mutable click closure passed");
     return true;
 }
 

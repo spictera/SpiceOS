@@ -1,0 +1,8 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -108,0 +109,5 @@
++            if (opcode == PurecapOpcode::op_get_by_val) {
++                auto key = value.toPropertyKey(global);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                RELEASE_AND_RETURN(scope, base.get(global, key));
++            }

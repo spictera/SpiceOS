@@ -9,6 +9,9 @@
 #include <cstdlib>
 #include <cstring>
 using namespace JSC;
+// The slice's host-call helpers instantiate WTF containers whose destructor
+// releases through WTF::fastFree; the runtime harness links no WTF allocator.
+namespace WTF { void fastFree(void* pointer) { std::free(pointer); } }
 #define CHECK(c) do{if(!(c)){std::fprintf(stderr,"newlib check failed: owned frame %s\n",#c);return 0;}}while(0)
 static void PC(){}
 static int TestBytecodeOperands(JSCell* cell, JSCell* restricted)
@@ -291,6 +294,54 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     CHECK(result.status == Status::Returned && result.value->isUndefined());
     state.function.code = std::span(body).first(2);
     CHECK(run(100).status == Status::Truncated);
+    constexpr auto unsupportedBody = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_strcat), 0xff, 0xff, 1
+    });
+    state.function.code = unsupportedBody;
+    result = run(100);
+    CHECK(result.status == Status::UnsupportedOpcode && result.offset == 0);
+    CHECK(result.unsupportedOpcode == PurecapOpcode::op_strcat);
+    auto savedResolver = resolver;
+    resolver.resolve = nullptr;
+    resolver.prepare = [](void* opaque, JSCell* cell, PurecapLinkedCode& linked, const PurecapBytecodeFunction*& target) {
+        auto& state = *static_cast<State*>(opaque);
+        if (!__builtin_cheri_equal_exact(cell, state.callee))
+            return false;
+        linked.function = state.function;
+        target = &linked.function;
+        return true;
+    };
+    result = run(100);
+    CHECK(result.status == Status::UnsupportedOpcode && result.offset == 0);
+    CHECK(result.unsupportedOpcode == PurecapOpcode::op_strcat);
+    state.function = { body, calleeConstants, {}, 1, 0 };
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->asInt32() == 11);
+    resolver = savedResolver;
+    std::puts("newlib JSC prepared calls preserve child opcode diagnostics");
+
+    auto computedRead = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_get_by_val), 0xff, FirstConstantRegisterIndex8, 6, 0, 0,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    PurecapPropertyAccess properties {
+        &state, 0, nullptr,
+        [](void* context, size_t offset, PurecapOpcode opcode, JSValue base, JSValue key) -> JSValue {
+            auto& state = *static_cast<State*>(context);
+            if (offset || opcode != PurecapOpcode::op_get_by_val || !base.isCell()
+                || !__builtin_cheri_equal_exact(base.asCell(), state.calleeConstant)
+                || !key.isInt32() || key.asInt32() != 4)
+                return { };
+            return base;
+        }
+    };
+    state.function = { computedRead, calleeConstants, {}, 1, 0, {}, 0, &properties };
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    computedRead[3] = FirstConstantRegisterIndex8 + 2;
+    CHECK(run(100).status == Status::InvalidOperand);
+    std::puts("newlib JSC computed reads validate keys and preserve capabilities");
 
     constexpr auto throwingBody = std::to_array<uint8_t>({
         byte(PurecapOpcode::op_wide16), byte(PurecapOpcode::op_throw),

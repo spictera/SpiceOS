@@ -121,6 +121,7 @@ struct PurecapPropertyAccess {
 	JSCell* scope;
 	JSValue (*access)(void*, size_t, PurecapOpcode, JSValue base, JSValue value);
 	JSValue (*concatenate)(void*, const CallFrame&, int firstSlot, unsigned count) { nullptr };
+	bool (*putByVal)(void*, size_t, JSValue base, JSValue key, JSValue value) { nullptr };
 };
 
 struct PurecapBytecodeFunction {
@@ -469,6 +470,24 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 				return { Status::CallFailed, start, std::nullopt };
 			if (!dst->write(frame, result))
 				return { Status::InvalidOperand, start, std::nullopt };
+			continue;
+		}
+
+		if (opcode == Opcode::op_put_by_val) {
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_put_by_val)] == 5);
+			if (!properties || !properties->putByVal)
+				return { Status::UnsupportedOpcode, start, std::nullopt, opcode };
+			auto read = [&](size_t i) {
+				auto operand = Operand::decode(code.subspan(payload + i * operandBytes, operandBytes), width);
+				return operand ? operand->read(frame, constants) : std::nullopt;
+			};
+			auto base = read(0);
+			auto key = read(1);
+			auto value = read(2);
+			if (!isPurecapExecutionValue(base) || !isPurecapExecutionValue(key) || !isPurecapExecutionValue(value))
+				return { Status::InvalidOperand, start, std::nullopt };
+			if (!properties->putByVal(properties->context, start, *base, *key, *value))
+				return { Status::CallFailed, start, std::nullopt };
 			continue;
 		}
 

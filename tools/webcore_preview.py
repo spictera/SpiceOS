@@ -121,13 +121,16 @@ def verify_preview(process, work, serial, deadline):
         if offset < 0 or offset % 3:
             raise AssertionError('Script-styled checkbox missing from Workbench')
         y, x = divmod(offset // 3, 640)
-        click(x + 40 - cursor[0], y + 20 - cursor[1])
-        wait_for('Browser: WebCore interaction repainted')
-        clicked = work / 'clicked.ppm'
-        command(f'screendump "{clicked}"', 1)
-        updated = clicked.read_bytes().split(b'\n', 3)[-1]
-        if updated[offset:offset + 240] != bytes.fromhex('ef6a35') * 80:
-            raise AssertionError('Click did not repaint the checkbox')
+        repaint = 'Browser: WebCore interaction repainted'
+        previous = serial.read_text(errors='replace').splitlines().count(repaint)
+        for index, (name, color) in enumerate([('clicked', 'ef6a35'), ('unclicked', '9256db')], 1):
+            click(x + 40 - cursor[0], y + 20 - cursor[1])
+            wait_for(repaint, previous + index)
+            screenshot = work / f'{name}.ppm'
+            command(f'screendump "{screenshot}"', 1)
+            updated = screenshot.read_bytes().split(b'\n', 3)[-1]
+            if updated[offset:offset + 240] != bytes.fromhex(color) * 80:
+                raise AssertionError(f'Checkbox click {index} did not paint #{color}')
         navigate(final, 'about:webkit/stop')
     wait_for('Browser: closed WebCore session')
     print('PASS: WebCore live rendering, hit testing, history, scrolling, HTTP navigation and checkbox clicks')
