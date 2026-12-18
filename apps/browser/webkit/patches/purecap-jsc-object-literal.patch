@@ -1,0 +1,23 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -42,0 +43 @@
++#include "ObjectConstructor.h"
+@@ -230,0 +232,7 @@
++            if (opcode == PurecapOpcode::op_new_object) {
++                auto& profile = pc->as<OpNewObject>().metadata(block).m_objectAllocationProfile;
++                auto* structure = profile.structure();
++                if (!structure)
++                    return { };
++                RELEASE_AND_RETURN(scope, JSValue(constructEmptyObject(vm, structure)));
++            }
+@@ -360,2 +367,0 @@
+-            if (flags.isDirect())
+-                return { };
+@@ -363 +369,6 @@
+-            base.putInline(global, name, value, slot);
++            if (flags.isDirect()) {
++                if (!base.isObject())
++                    return { };
++                CommonSlowPaths::putDirectWithReify(vm, global, asObject(base), name, value, slot);
++            } else
++                base.putInline(global, name, value, slot);

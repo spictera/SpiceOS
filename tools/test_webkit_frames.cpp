@@ -510,6 +510,39 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     CHECK(runSpread().status == Status::InvalidOperand);
     std::puts("newlib JSC spread calls preserve receivers and argument capabilities");
 
+    auto objectBody = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_new_object), 0xff, 2, 0,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    state.function.code = objectBody;
+    state.function.properties = nullptr;
+    result = run(100);
+    CHECK(result.status == Status::UnsupportedOpcode && result.unsupportedOpcode == PurecapOpcode::op_new_object);
+    struct ObjectState {
+        JSCell* object;
+        unsigned allocations { 0 };
+    } objectState { calleeConstant };
+    PurecapPropertyAccess objectAccess {
+        &objectState, 0, nullptr,
+        [](void* context, size_t offset, PurecapOpcode opcode, JSValue base, JSValue value) -> JSValue {
+            auto& state = *static_cast<ObjectState*>(context);
+            ++state.allocations;
+            if (offset || opcode != PurecapOpcode::op_new_object || !base.isUndefined() || !value.isUndefined())
+                return { };
+            return state.object ? JSValue(state.object) : jsUndefined();
+        }
+    };
+    state.function.properties = &objectAccess;
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    objectBody[1] = FirstConstantRegisterIndex8;
+    CHECK(run(100).status == Status::InvalidOperand && objectState.allocations == 1);
+    objectBody[1] = 0xff;
+    objectState.object = nullptr;
+    CHECK(run(100).status == Status::CallFailed && objectState.allocations == 2);
+    std::puts("newlib JSC object literals validate destinations before allocation");
+
     constexpr auto throwingBody = std::to_array<uint8_t>({
         byte(PurecapOpcode::op_wide16), byte(PurecapOpcode::op_throw),
         FirstConstantRegisterIndex16, 0

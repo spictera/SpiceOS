@@ -52,14 +52,17 @@ def serve():
               b'var pageKeys=keys();var inputKeys=keys();inputKeys[0]="id";'
               b'var counts=[6,7];var empty=[];'
               b'var args=["clicked-",...empty,...counts,...inputKeys];counts[0]=0;'
-              b'var pageClass=function(page,key){return "page-"+page[key];};'
+              b'var config=function(key){return {key:key,base:"page-"};};'
+              b'var pageConfig=config(pageKeys[0]);var clickConfig=config(pageKeys[0]);'
+              b'clickConfig.key=args[3];'
+              b'var pageClass=function(page,options){return options.base+page[options.key];};'
               b'var setClass=function(node,key,value){var classes=[];classes[0]=value;node[key]=classes[0];};'
-              b'var titleArgs=[document,pageKeys[0]];'
+              b'var titleArgs=[document,pageConfig];'
               b'setClass(document.getElementById("controls"),pageKeys[1],pageClass(...titleArgs));'
-              b'var makeListener=function(prefix,count,key,styleKey){var state=[prefix,count];return function(){state[1]++;'
-              b'this[styleKey]=state[0]+this[key]+"-"+state[1];};};'
+              b'var makeListener=function(prefix,count,key,styleKey){var state={prefix:prefix,count:count};return function(){state.count++;'
+              b'this[styleKey]=state.prefix+this[key]+"-"+state.count;};};'
               b'var targetButton=document.getElementById("toggle");'
-              b'targetButton.addEventListener("click",makeListener(args[0],...empty,args[1],...[args[3],args[4]]));')
+              b'targetButton.addEventListener("click",makeListener(args[0],...empty,args[1],...[clickConfig.key,args[4]]));')
     routes = {
         '/page/toggle.js': ('text/javascript; charset=utf-8', script),
         '/page/index.html': ('text/html; charset=utf-8', html),

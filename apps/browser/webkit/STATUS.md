@@ -1724,3 +1724,34 @@ Iteration 72. All 125 patches applied. Added frame tests for both call
 forms, the receiver, argument order, exact cell capabilities, nonzero
 offsets and invalid register ranges. The test now uses the public WTF
 vector initializer after the compiler rejected a private append method.
+
+Iteration 73. The direct HTTP test passed in build/webcore-network/qemu70.
+The green page depended on pageClass(...titleArgs). Orange and purple
+click repaints depended on mixed listener arguments including an empty
+spread. Application cleanup passed. The run linked a rebuilt interpreter
+with existing no-Web-Audio WebCore objects and the extended-watchdog
+kernel. The separate runtime guest emitted the spread marker twice
+and is still awaiting thread and cleanup checks.
+
+Iteration 74. The frames72-retry guest timed out after both spread
+checks but before the second thread and cleanup markers. Repeating the
+same focused runtime command with a fresh disk and unchanged timeout
+passed all 50 markers on each application load, including receiver and
+argument capability checks. Evidence is in build/webcore-network/frames74.
+The cause of the earlier stall remains unknown.
+
+Iteration 75. Added op_new_object using the linked JSC allocation
+profile and direct named property initialization via putDirectWithReify.
+The HTTP fixture creates two configuration objects from one literal,
+changes only the second key and captures an object with a mutable count
+in the click listener. Computed literal keys and accessors use separate
+instructions and are outside this change.
+
+Iteration 76. All 126 patches applied to the pinned source. Added
+managed-frame checks for missing object allocation support, an exact
+capability return, a read-only destination rejected before allocation
+and a non-cell result. Both runtime targets require the new marker.
+
+Iteration 77. The interpreter compile identified a missing declaration
+for constructEmptyObject. Added the ObjectConstructor.h include used by
+the upstream low-level interpreter and regenerated the port patch.

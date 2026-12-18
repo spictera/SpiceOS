@@ -464,6 +464,22 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			return value;
 		};
 
+		if (opcode == Opcode::op_new_object) {
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_new_object)] == 3);
+			if (!properties || !properties->access)
+				return { Status::UnsupportedOpcode, start, std::nullopt, opcode };
+			auto dst = Operand::decode(operandAt(0), width);
+			if (!dst || !dst->canWrite(frame))
+				return { Status::InvalidOperand, start, std::nullopt };
+			// The linked allocation profile supplies the structure and inline capacity.
+			auto object = properties->access(properties->context, start, opcode, jsUndefined(), jsUndefined());
+			if (!object.isCell())
+				return { Status::CallFailed, start, std::nullopt };
+			if (!dst->write(frame, object))
+				return { Status::InvalidOperand, start, std::nullopt };
+			continue;
+		}
+
 		if (opcode == Opcode::op_new_array || opcode == Opcode::op_new_array_with_spread) {
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_new_array_with_spread)] == 4);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_new_array)] == 5);
