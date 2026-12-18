@@ -47,12 +47,17 @@ def serve():
             b'<input id="toggle" type="checkbox" aria-label="Toggle color">'
             b'<script src="toggle.js"></script>')
     # Require binary addition at load and a multi-part string with a number on click.
-    script = (b'var pageClass=function(page,key){return "page-"+page[key];};'
-              b'document.getElementById("controls").className=pageClass(document,"title");'
-              b'var makeListener=function(prefix,count,key){return function(){count++;'
-              b'this.className=prefix+this[key]+"-"+count;};};'
+    # Mutating one instance must leave the other instance of the same literal intact.
+    script = (b'var keys=function(){return ["title","className"];};'
+              b'var pageKeys=keys();var inputKeys=keys();inputKeys[0]="id";'
+              b'var counts=[6,7];'
+              b'var pageClass=function(page,key){return "page-"+page[key];};'
+              b'var setClass=function(node,key,value){var classes=[];classes[0]=value;node[key]=classes[0];};'
+              b'setClass(document.getElementById("controls"),pageKeys[1],pageClass(document,pageKeys[0]));'
+              b'var makeListener=function(prefix,count,key,styleKey){var state=[prefix,count];return function(){state[1]++;'
+              b'this[styleKey]=state[0]+this[key]+"-"+state[1];};};'
               b'var targetButton=document.getElementById("toggle");'
-              b'targetButton.addEventListener("click",makeListener("clicked-",6,"id"));')
+              b'targetButton.addEventListener("click",makeListener("clicked-",counts[0],inputKeys[0],inputKeys[1]));')
     routes = {
         '/page/toggle.js': ('text/javascript; charset=utf-8', script),
         '/page/index.html': ('text/html; charset=utf-8', html),

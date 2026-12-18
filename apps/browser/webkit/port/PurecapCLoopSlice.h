@@ -122,6 +122,7 @@ struct PurecapPropertyAccess {
 	JSValue (*access)(void*, size_t, PurecapOpcode, JSValue base, JSValue value);
 	JSValue (*concatenate)(void*, const CallFrame&, int firstSlot, unsigned count) { nullptr };
 	bool (*putByVal)(void*, size_t, JSValue base, JSValue key, JSValue value) { nullptr };
+	JSValue (*newArray)(void*, size_t, const CallFrame&, size_t firstLocal, unsigned count) { nullptr };
 };
 
 struct PurecapBytecodeFunction {
@@ -452,6 +453,41 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			continue;
 		}
 
+		auto operandAt = [&](size_t index) { return code.subspan(payload + index * operandBytes, operandBytes); };
+		auto unsignedOperand = [&](size_t index) {
+			uint32_t value = 0;
+			for (size_t i = 0; i < operandBytes; ++i)
+				value |= static_cast<uint32_t>(operandAt(index)[i]) << (i * 8);
+			return value;
+		};
+
+		if (opcode == Opcode::op_new_array) {
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_new_array)] == 5);
+			if (!properties || !properties->newArray)
+				return { Status::UnsupportedOpcode, start, std::nullopt, opcode };
+			auto dst = Operand::decode(operandAt(0), width);
+			if (!dst || !dst->canWrite(frame))
+				return { Status::InvalidOperand, start, std::nullopt };
+			unsigned count = unsignedOperand(2);
+			size_t firstLocal = 0;
+			// Empty literals carry a placeholder argv and read no registers.
+			if (count) {
+				auto src = Operand::decode(operandAt(1), width);
+				auto slot = src ? src->frameSlot() : std::nullopt;
+				if (!slot || *slot >= 0)
+					return { Status::InvalidOperand, start, std::nullopt };
+				firstLocal = static_cast<size_t>(-1 - *slot);
+				if (firstLocal >= frame.localCount() || count > frame.localCount() - firstLocal)
+					return { Status::InvalidOperand, start, std::nullopt };
+			}
+			auto result = properties->newArray(properties->context, start, frame, firstLocal, count);
+			if (!result.isCell())
+				return { Status::CallFailed, start, std::nullopt };
+			if (!dst->write(frame, result))
+				return { Status::InvalidOperand, start, std::nullopt };
+			continue;
+		}
+
 		if (opcode == Opcode::op_strcat) {
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_strcat)] == 3);
 			if (!properties || !properties->concatenate)
@@ -496,7 +532,8 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			|| opcode == Opcode::op_new_func_exp || opcode == Opcode::op_to_this
 			|| opcode == Opcode::op_put_to_scope || opcode == Opcode::op_to_string
 			|| opcode == Opcode::op_to_primitive || opcode == Opcode::op_create_lexical_environment
-			|| opcode == Opcode::op_get_parent_scope) {
+			|| opcode == Opcode::op_get_parent_scope || opcode == Opcode::op_new_array_buffer) {
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_new_array_buffer)] == 4);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_create_lexical_environment)] == 4);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_get_parent_scope)] == 2);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_to_string)] == 2);
@@ -520,6 +557,8 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			auto base = source ? source->read(frame, constants) : std::nullopt;
 			if (!isPurecapExecutionValue(base) || (!store && (!first || !first->canWrite(frame))))
 				return { Status::InvalidOperand, start, std::nullopt };
+			if (opcode == Opcode::op_new_array_buffer && (source->frameSlot() || !base->isCell()))
+				return { Status::InvalidOperand, start, std::nullopt };
 			JSValue value = jsUndefined();
 			if (store || opcode == Opcode::op_get_by_val) {
 				auto input = operand(2);
@@ -539,13 +578,6 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 		if (opcode == Opcode::op_call) {
 			if (!hostCall.callback && !bytecodeCalls.resolve && !bytecodeCalls.prepare)
 				return { Status::UnsupportedOpcode, start, std::nullopt, opcode };
-			auto operandAt = [&](size_t index) { return code.subspan(payload + index * operandBytes, operandBytes); };
-			auto unsignedOperand = [&](size_t index) {
-				uint32_t value = 0;
-				for (size_t i = 0; i < operandBytes; ++i)
-					value |= static_cast<uint32_t>(operandAt(index)[i]) << (i * 8);
-				return value;
-			};
 			auto destination = Operand::decode(operandAt(0), width);
 			auto source = Operand::decode(operandAt(1), width);
 			auto callee = source ? source->read(frame, constants) : std::nullopt;

@@ -343,6 +343,96 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     CHECK(run(100).status == Status::InvalidOperand);
     std::puts("newlib JSC computed reads validate keys and preserve capabilities");
 
+    auto computedWrite = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_put_by_val), FirstConstantRegisterIndex8, 6, 5, 0, 0,
+        byte(PurecapOpcode::op_ret), 5
+    });
+    state.function.code = computedWrite;
+    result = run(100);
+    CHECK(result.status == Status::UnsupportedOpcode && result.unsupportedOpcode == PurecapOpcode::op_put_by_val);
+    struct WriteState {
+        JSCell* expectedBase;
+        unsigned writes { 0 };
+    } writeState { calleeConstant };
+    properties.context = &writeState;
+    properties.putByVal = [](void* context, size_t offset, JSValue base, JSValue key, JSValue value) {
+        auto& state = *static_cast<WriteState*>(context);
+        ++state.writes;
+        return !offset && base.isCell() && __builtin_cheri_equal_exact(base.asCell(), state.expectedBase)
+            && key.isInt32() && key.asInt32() == 4 && value.isInt32() && value.asInt32() == 19;
+    };
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->asInt32() == 19);
+    for (unsigned index = 1; index <= 3; ++index) {
+        auto original = computedWrite[index];
+        computedWrite[index] = FirstConstantRegisterIndex8 + 2;
+        CHECK(run(100).status == Status::InvalidOperand);
+        computedWrite[index] = original;
+    }
+    CHECK(writeState.writes == 1);
+    computedWrite[3] = 6;
+    CHECK(run(100).status == Status::CallFailed && writeState.writes == 2);
+    std::puts("newlib JSC computed writes validate operands before dispatch");
+
+    auto arrayBody = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_mov), 0xff, 5,
+        byte(PurecapOpcode::op_mov), 0xfe, 6,
+        byte(PurecapOpcode::op_new_array), 0xff, 0xff, 2, 0, 0,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    state.function = { arrayBody, calleeConstants, {}, 2, 0, {}, 0, &properties };
+    result = run(100);
+    CHECK(result.status == Status::UnsupportedOpcode && result.unsupportedOpcode == PurecapOpcode::op_new_array);
+    properties.context = &state;
+    properties.newArray = [](void* context, size_t offset, const CallFrame& frame, size_t first, unsigned count) -> JSValue {
+        auto& state = *static_cast<State*>(context);
+        if (offset != 6 || first || (count && count != 2))
+            return { };
+        if (count) {
+            auto a = frame.local(first);
+            auto b = frame.local(first + 1);
+            if (!a || !a->isInt32() || a->asInt32() != 19 || !b || !b->isInt32() || b->asInt32() != 4)
+                return { };
+        }
+        return JSValue(state.calleeConstant);
+    };
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    arrayBody[9] = 3;
+    CHECK(run(100).status == Status::InvalidOperand);
+    arrayBody[8] = 0;
+    arrayBody[9] = 1;
+    CHECK(run(100).status == Status::InvalidOperand);
+    arrayBody[9] = 0;
+    CHECK(run(100).status == Status::Returned);
+    std::puts("newlib JSC array literals validate local ranges and preserve element order");
+
+    auto bufferedBody = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_mov), 0xff, FirstConstantRegisterIndex8,
+        byte(PurecapOpcode::op_new_array_buffer), 0xff, FirstConstantRegisterIndex8, 0, 0,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    properties.access = [](void* context, size_t offset, PurecapOpcode opcode, JSValue buffer, JSValue) -> JSValue {
+        auto& state = *static_cast<State*>(context);
+        if (offset != 3 || opcode != PurecapOpcode::op_new_array_buffer || !buffer.isCell()
+            || !__builtin_cheri_equal_exact(buffer.asCell(), state.calleeConstant))
+            return { };
+        return JSValue(state.callee);
+    };
+    state.function.code = bufferedBody;
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), callee));
+    // A local holding the same cell is not a valid immutable constant operand.
+    bufferedBody[5] = 0xff;
+    CHECK(run(100).status == Status::InvalidOperand);
+    bufferedBody[5] = FirstConstantRegisterIndex8 + 1;
+    CHECK(run(100).status == Status::InvalidOperand);
+    bufferedBody[5] = FirstConstantRegisterIndex8 + 2;
+    CHECK(run(100).status == Status::InvalidOperand);
+    std::puts("newlib JSC buffered arrays require constant cell operands");
+
     constexpr auto throwingBody = std::to_array<uint8_t>({
         byte(PurecapOpcode::op_wide16), byte(PurecapOpcode::op_throw),
         FirstConstantRegisterIndex16, 0

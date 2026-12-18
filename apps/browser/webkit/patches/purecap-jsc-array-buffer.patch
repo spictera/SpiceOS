@@ -1,0 +1,20 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -39,0 +40,2 @@
++#include "CommonSlowPaths.h"
++#include "JSCellButterfly.h"
+@@ -154,0 +157,14 @@
++            if (opcode == PurecapOpcode::op_new_array_buffer) {
++                if (!base.isCell() || base.asCell()->type() != JSCellButterflyType)
++                    return { };
++                auto* buffer = static_cast<JSCellButterfly*>(base.asCell());
++                auto mode = buffer->indexingMode();
++                if (!isCopyOnWrite(mode))
++                    return { };
++                auto* structure = global->arrayStructureForIndexingTypeDuringAllocation(mode);
++                auto* array = CommonSlowPaths::allocateNewArrayBuffer(vm, structure, buffer);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                auto& profile = pc->as<OpNewArrayBuffer>().metadata(block).m_arrayAllocationProfile;
++                ArrayAllocationProfile::updateLastAllocationFor(&profile, array);
++                return JSValue(array);
++            }

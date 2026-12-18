@@ -1,0 +1,22 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -101,0 +102,19 @@
++        properties.newArray = [](void* context, size_t offset, const CallFrame& frame, size_t firstLocal, unsigned count) -> JSValue {
++            auto* block = static_cast<CodeBlock*>(context);
++            auto* global = block->globalObject();
++            auto scope = DECLARE_THROW_SCOPE(block->vm());
++            auto pc = block->instructions().at(BytecodeIndex(static_cast<unsigned>(offset)));
++            auto& profile = pc->as<OpNewArray>().metadata(block).m_arrayAllocationProfile;
++            Vector<JSValue, 8> elements;
++            if (!elements.tryGrow(count))
++                return throwOutOfMemoryError(global, scope);
++            for (unsigned i = 0; i < count; ++i) {
++                auto value = frame.local(firstLocal + i);
++                if (!isPurecapExecutionValue(value))
++                    return { };
++                elements[i] = *value;
++            }
++            auto* array = constructArray(global, &profile, elements.span().data(), count);
++            RETURN_IF_EXCEPTION(scope, JSValue());
++            return JSValue(array);
++        };

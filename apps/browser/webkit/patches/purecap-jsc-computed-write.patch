@@ -1,0 +1,20 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -101,0 +102,17 @@
++        properties.putByVal = [](void* context, size_t offset, JSValue base, JSValue key, JSValue value) {
++            auto* block = static_cast<CodeBlock*>(context);
++            auto* global = block->globalObject();
++            auto scope = DECLARE_THROW_SCOPE(block->vm());
++            auto pc = block->instructions().at(BytecodeIndex(static_cast<unsigned>(offset)));
++            bool strict = pc->as<OpPutByVal>().m_ecmaMode.isStrict();
++            if (auto index = key.tryGetAsUint32Index())
++                base.putByIndex(global, *index, value, strict);
++            else {
++                auto name = key.toPropertyKey(global);
++                RETURN_IF_EXCEPTION(scope, false);
++                PutPropertySlot slot(base, strict);
++                base.put(global, name, value, slot);
++            }
++            RETURN_IF_EXCEPTION(scope, false);
++            return true;
++        };

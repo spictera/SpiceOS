@@ -1610,3 +1610,72 @@ cleanup with computed DOM reads. The focused runtime run verified 45
 markers on each load. The HTTP run linked the rebuilt interpreter with
 existing no-Web-Audio WebCore objects and used the extended-watchdog
 test kernel. Computed writes remain outside this change.
+
+Iteration 53. Added op_put_by_val dispatch. The interpreter checks the
+base, key and value before handing the write to JSC. Integer indices use
+putByIndex and other keys use toPropertyKey and put with the bytecode's
+strictness. The HTTP fixture assigns className through a helper parameter
+at page load and a captured property key on both clicks.
+
+Iteration 54. All 121 patches applied to the pinned source. Added
+computed-write frame checks for a missing callback, successful argument
+delivery, invalid base/key/value registers with no callback side effects
+and callback failure. The runtime suites require the new marker.
+
+Iteration 55. The focused CHERI QEMU test passed 46 markers on each
+of the two application loads. The computed-write checks passed twice.
+Evidence is in build/webcore-network/frames54/result.json. The run
+linked a rebuilt frame object against the existing runtime objects.
+
+Iteration 56. The direct WebCore HTTP test passed with computed DOM
+writes at page load and on both clicks. The green, orange and purple
+pixel checks and application cleanup passed in build/webcore-network/qemu53.
+This run used the rebuilt interpreter, existing no-Web-Audio WebCore
+objects and the extended-watchdog test kernel. Integer-index writes
+were checked at the frame boundary only. The HTTP test used string keys.
+
+Iteration 57. Added op_new_array for empty literals and literals built
+from runtime values. Checked the local register range before passing
+elements in source order to JSC's array constructor. The HTTP fixture
+now stores and retrieves the page class through index 0 and increments
+a captured array element across clicks. Constant-buffer literals and
+spread syntax use separate bytecodes and remain outside this change.
+
+Iteration 58. All 122 patches applied to the pinned source. Added
+managed-frame checks for element order, overlapping destination and
+source registers, empty array creation, invalid source ranges and a
+missing allocation callback. Both runtime targets require the new marker.
+
+Iteration 59. Both CHERI QEMU application loads passed all 47 checks,
+including the new array register tests. The targeted frame rebuild used
+the existing runtime objects. Evidence is in build/webcore-network/frames58.
+
+Iteration 60. The direct HTTP test in build/webcore-network/qemu57
+passed application cleanup and all three rendered colors. The green
+page required a write and read at index 0 of an initially empty array.
+Orange and purple required the captured counter at index 1 to advance
+from 6 to 7 to 8. This targeted interpreter rebuild used the existing
+no-Web-Audio WebCore objects and extended-watchdog test kernel.
+
+Iteration 61. Added op_new_array_buffer for constant literals using
+JSC's copy-on-write array allocator. The HTTP fixture creates two arrays
+from the same string literal and changes only the second array's first
+key. Page load needs the original title key and clicks need the updated
+id key. A numeric literal supplies the initial counter.
+
+Iteration 62. All 123 patches applied to the pinned source. Added
+managed-frame checks for exact capability delivery and rejection of
+a local holding the same cell, a numeric constant and an out-of-range
+constant. Both runtime targets now require the buffered array marker.
+
+Iteration 63. Both application loads passed all 48 required markers in
+CHERI QEMU, including the new constant-cell checks. The frame object was
+rebuilt against the current slice and linked with existing runtime objects.
+Evidence is in build/webcore-network/frames62/result.json.
+
+Iteration 64. The direct HTTP test in build/webcore-network/qemu61
+passed the initial green pixel, both checkbox repaints and application
+cleanup. Changing one literal instance left the other intact, and the
+numeric literal supplied the expected click count. This was a targeted
+interpreter rebuild with existing no-Web-Audio WebCore objects and the
+extended-watchdog kernel. Array spread remains unimplemented.
