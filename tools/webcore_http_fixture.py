@@ -50,14 +50,16 @@ def serve():
     # Mutating one instance must leave the other instance of the same literal intact.
     script = (b'var keys=function(){return ["title","className"];};'
               b'var pageKeys=keys();var inputKeys=keys();inputKeys[0]="id";'
-              b'var counts=[6,7];'
+              b'var counts=[6,7];var empty=[];'
+              b'var args=["clicked-",...empty,...counts,...inputKeys];counts[0]=0;'
               b'var pageClass=function(page,key){return "page-"+page[key];};'
               b'var setClass=function(node,key,value){var classes=[];classes[0]=value;node[key]=classes[0];};'
-              b'setClass(document.getElementById("controls"),pageKeys[1],pageClass(document,pageKeys[0]));'
+              b'var titleArgs=[document,pageKeys[0]];'
+              b'setClass(document.getElementById("controls"),pageKeys[1],pageClass(...titleArgs));'
               b'var makeListener=function(prefix,count,key,styleKey){var state=[prefix,count];return function(){state[1]++;'
               b'this[styleKey]=state[0]+this[key]+"-"+state[1];};};'
               b'var targetButton=document.getElementById("toggle");'
-              b'targetButton.addEventListener("click",makeListener("clicked-",counts[0],inputKeys[0],inputKeys[1]));')
+              b'targetButton.addEventListener("click",makeListener(args[0],...empty,args[1],...[args[3],args[4]]));')
     routes = {
         '/page/toggle.js': ('text/javascript; charset=utf-8', script),
         '/page/index.html': ('text/html; charset=utf-8', html),

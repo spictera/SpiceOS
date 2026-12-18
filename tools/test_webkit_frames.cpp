@@ -433,6 +433,83 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     CHECK(run(100).status == Status::InvalidOperand);
     std::puts("newlib JSC buffered arrays require constant cell operands");
 
+    auto spreadBody = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_spread), 0xff, FirstConstantRegisterIndex8,
+        byte(PurecapOpcode::op_new_array_with_spread), 0xff, 0xff, 1, 0,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    state.function.code = spreadBody;
+    properties.access = [](void* context, size_t offset, PurecapOpcode opcode, JSValue input, JSValue) -> JSValue {
+        auto& state = *static_cast<State*>(context);
+        if (offset || opcode != PurecapOpcode::op_spread || !input.isCell()
+            || !__builtin_cheri_equal_exact(input.asCell(), state.calleeConstant))
+            return { };
+        return JSValue(state.callee);
+    };
+    result = run(100);
+    CHECK(result.status == Status::UnsupportedOpcode && result.unsupportedOpcode == PurecapOpcode::op_new_array_with_spread);
+    properties.newArrayWithSpread = [](void* context, size_t offset, const CallFrame& frame, size_t first, unsigned count) -> JSValue {
+        auto& state = *static_cast<State*>(context);
+        auto buffer = frame.local(first);
+        if (offset != 3 || first || count != 1 || !buffer || !buffer->isCell()
+            || !__builtin_cheri_equal_exact(buffer->asCell(), state.callee))
+            return { };
+        return JSValue(state.calleeConstant);
+    };
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    spreadBody[6] = 0;
+    CHECK(run(100).status == Status::InvalidOperand);
+    spreadBody[6] = 3;
+    CHECK(run(100).status == Status::InvalidOperand);
+    std::puts("newlib JSC spread preserves the buffer and checks source ranges");
+
+    auto singleCall = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_call_varargs), 0xff, FirstConstantRegisterIndex8, 5, FirstConstantRegisterIndex8, 0xfe, 0, 0, 0,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    state.function.code = singleCall;
+    PurecapHostCall spreadHost {
+        [](void* context, const CallFrame& child) -> std::optional<JSValue> {
+            auto& state = *static_cast<State*>(context);
+            if (child.argumentCountIncludingThis() != 3 || !child.thisValue().isInt32() || child.thisValue().asInt32() != 19
+                || !child.argument(0).isInt32() || child.argument(0).asInt32() != 4 || !child.argument(1).isCell()
+                || !__builtin_cheri_equal_exact(child.argument(1).asCell(), state.callee))
+                return std::nullopt;
+            return child.argument(1);
+        }, &state
+    };
+    auto runSpread = [&] {
+        return executePurecapSlice(caller, arguments, 3, callerConstants, 0, 100, {}, safepoint, spreadHost, resolver);
+    };
+    CHECK(runSpread().status == Status::UnsupportedOpcode);
+    properties.spreadArguments = [](void* context, size_t offset, const CallFrame& frame, size_t first,
+        unsigned count, JSValue buffer, Vector<JSValue, 8>& values) {
+        auto& state = *static_cast<State*>(context);
+        if (count) {
+            auto local = frame.local(first);
+            if (offset != 3 || first || count != 1 || !local || !local->isInt32() || local->asInt32() != 4)
+                return false;
+        } else if (offset || !buffer.isCell() || !__builtin_cheri_equal_exact(buffer.asCell(), state.calleeConstant))
+            return false;
+        values = Vector<JSValue, 8> { JSValue(4), JSValue(state.callee) };
+        return true;
+    };
+    CHECK(runSpread().status == Status::Returned);
+    singleCall[6] = 1;
+    CHECK(runSpread().status == Status::InvalidOperand);
+    auto mixedCall = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_mov), 0xff, 6,
+        byte(PurecapOpcode::op_call_varargs_with_spread), 0xff, FirstConstantRegisterIndex8, 5, 0xfe, 0xff, 1, 0, 0, 0,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    state.function.code = mixedCall;
+    CHECK(runSpread().status == Status::Returned);
+    mixedCall[9] = 3;
+    CHECK(runSpread().status == Status::InvalidOperand);
+    std::puts("newlib JSC spread calls preserve receivers and argument capabilities");
+
     constexpr auto throwingBody = std::to_array<uint8_t>({
         byte(PurecapOpcode::op_wide16), byte(PurecapOpcode::op_throw),
         FirstConstantRegisterIndex16, 0
