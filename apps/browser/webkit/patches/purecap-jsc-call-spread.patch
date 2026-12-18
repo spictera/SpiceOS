@@ -1,0 +1,78 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -51,0 +52,28 @@
++inline bool collectPurecapSpread(JSGlobalObject* global, const CallFrame& frame, size_t firstLocal, unsigned count,
++    const BitVector& spread, unsigned limit, Vector<JSValue, 8>& elements)
++{
++    auto scope = DECLARE_THROW_SCOPE(global->vm());
++    if (count > spread.size())
++        return false;
++    for (unsigned i = 0; i < count; ++i) {
++        auto value = frame.local(firstLocal + i);
++        if (!isPurecapExecutionValue(value))
++            return false;
++        JSCellButterfly* buffer = nullptr;
++        if (spread.get(i)) {
++            if (!value->isCell() || value->asCell()->type() != JSCellButterflyType)
++                return false;
++            buffer = static_cast<JSCellButterfly*>(value->asCell());
++        }
++        unsigned length = buffer ? buffer->publicLength() : 1;
++        size_t start = elements.size();
++        if (length > limit - start || !elements.tryGrow(start + length)) {
++            throwOutOfMemoryError(global, scope);
++            return false;
++        }
++        for (unsigned j = 0; j < length; ++j)
++            elements[start + j] = buffer ? buffer->get(j) : *value;
++    }
++    return true;
++}
++
+@@ -104,0 +133,23 @@
++        properties.spreadArguments = [](void* context, size_t offset, const CallFrame& frame, size_t firstLocal,
++            unsigned count, JSValue singleBuffer, Vector<JSValue, 8>& arguments) {
++            auto* block = static_cast<CodeBlock*>(context);
++            auto* global = block->globalObject();
++            if (count) {
++                auto pc = block->instructions().at(BytecodeIndex(static_cast<unsigned>(offset)));
++                auto instruction = pc->as<OpCallVarargsWithSpread>();
++                const auto& spread = block->unlinkedCodeBlock()->bitVector(instruction.m_bitVector);
++                return count == instruction.m_argc && collectPurecapSpread(global, frame, firstLocal, count, spread, JSC::maxArguments, arguments);
++            }
++            if (!singleBuffer.isCell() || singleBuffer.asCell()->type() != JSCellButterflyType)
++                return false;
++            auto* buffer = static_cast<JSCellButterfly*>(singleBuffer.asCell());
++            unsigned length = buffer->publicLength();
++            if (length > JSC::maxArguments || !arguments.tryGrow(length)) {
++                auto scope = DECLARE_THROW_SCOPE(global->vm());
++                throwOutOfMemoryError(global, scope);
++                return false;
++            }
++            for (unsigned i = 0; i < length; ++i)
++                arguments[i] = buffer->get(i);
++            return true;
++        };
+@@ -112,2 +162,0 @@
+-            if (count != instruction.m_argc || count > spread.size())
+-                return { };
+@@ -115,17 +164,2 @@
+-            for (unsigned i = 0; i < count; ++i) {
+-                auto value = frame.local(firstLocal + i);
+-                if (!isPurecapExecutionValue(value))
+-                    return { };
+-                JSCellButterfly* buffer = nullptr;
+-                if (spread.get(i)) {
+-                    if (!value->isCell() || value->asCell()->type() != JSCellButterflyType)
+-                        return { };
+-                    buffer = static_cast<JSCellButterfly*>(value->asCell());
+-                }
+-                unsigned length = buffer ? buffer->publicLength() : 1;
+-                size_t start = elements.size();
+-                if (length >= MIN_ARRAY_STORAGE_CONSTRUCTION_LENGTH - start || !elements.tryGrow(start + length))
+-                    return throwOutOfMemoryError(global, scope);
+-                for (unsigned j = 0; j < length; ++j)
+-                    elements[start + j] = buffer ? buffer->get(j) : *value;
+-            }
++            if (count != instruction.m_argc || !collectPurecapSpread(global, frame, firstLocal, count, spread, MIN_ARRAY_STORAGE_CONSTRUCTION_LENGTH - 1, elements))
++                return { };

@@ -1679,3 +1679,48 @@ cleanup. Changing one literal instance left the other intact, and the
 numeric literal supplied the expected click count. This was a targeted
 interpreter rebuild with existing no-Web-Audio WebCore objects and the
 extended-watchdog kernel. Array spread remains unimplemented.
+
+Iteration 65. Added op_spread and op_new_array_with_spread for JSC's
+fast built-in iteration path. The HTTP fixture combines an ordinary
+element, an empty spread, numeric values and string keys, then mutates
+the source counter. The listener must use the earlier snapshot in source
+order. Custom iterator fallback and spread in calls remain out of scope.
+
+Iteration 66. The first compile caught a missing ordinary array callback
+and an ambiguous constructArray overload. Restored the ordinary callback
+alongside the spread callback and selected the contiguous array structure
+used by the upstream spread path.
+
+Iteration 67. All 124 patches applied to the pinned source. Added
+managed-frame coverage for op_spread handing an exact cell capability
+to op_new_array_with_spread, a missing spread allocator, and rejection
+of zero and oversized operand counts. The focused frame build linked.
+
+Iteration 68. Both CHERI QEMU application loads passed all 49 required
+markers, including the spread frame checks. This run linked the rebuilt
+frame test with existing runtime objects. Evidence is in
+build/webcore-network/frames67/result.json.
+
+Iteration 69. The direct WebCore HTTP test passed in
+build/webcore-network/qemu65. The green page and orange and purple
+click repaints verified mixed spread order, empty array expansion and
+independence from later source writes. Application cleanup passed. The
+test used a rebuilt interpreter with existing no-Web-Audio WebCore
+objects and the extended-watchdog kernel.
+
+Iteration 70. Added managed dispatch for calls with one spread buffer
+and calls mixing ordinary and spread arguments. Both reuse the bounded
+callee stack and preserve the receiver. The HTTP fixture now spreads
+title arguments at load and mixes ordinary and spread arguments when
+creating the listener. Nonzero vararg offsets and generic array-like
+apply calls remain unsupported.
+
+Iteration 71. The initial compile exposed an incorrect namespace for
+the argument limit. The spread collector now uses JSC::maxArguments
+for both single-buffer and mixed calls. Array literals retain their
+existing array storage limit.
+
+Iteration 72. All 125 patches applied. Added frame tests for both call
+forms, the receiver, argument order, exact cell capabilities, nonzero
+offsets and invalid register ranges. The test now uses the public WTF
+vector initializer after the compiler rejected a private append method.

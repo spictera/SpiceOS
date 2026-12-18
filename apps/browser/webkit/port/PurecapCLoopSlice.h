@@ -123,6 +123,9 @@ struct PurecapPropertyAccess {
 	JSValue (*concatenate)(void*, const CallFrame&, int firstSlot, unsigned count) { nullptr };
 	bool (*putByVal)(void*, size_t, JSValue base, JSValue key, JSValue value) { nullptr };
 	JSValue (*newArray)(void*, size_t, const CallFrame&, size_t firstLocal, unsigned count) { nullptr };
+	JSValue (*newArrayWithSpread)(void*, size_t, const CallFrame&, size_t firstLocal, unsigned count) { nullptr };
+	bool (*spreadArguments)(void*, size_t, const CallFrame&, size_t firstLocal, unsigned count,
+		JSValue singleBuffer, Vector<JSValue, 8>&) { nullptr };
 };
 
 struct PurecapBytecodeFunction {
@@ -461,14 +464,19 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			return value;
 		};
 
-		if (opcode == Opcode::op_new_array) {
+		if (opcode == Opcode::op_new_array || opcode == Opcode::op_new_array_with_spread) {
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_new_array_with_spread)] == 4);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_new_array)] == 5);
-			if (!properties || !properties->newArray)
+			bool spread = opcode == Opcode::op_new_array_with_spread;
+			auto allocate = properties ? (spread ? properties->newArrayWithSpread : properties->newArray) : nullptr;
+			if (!allocate)
 				return { Status::UnsupportedOpcode, start, std::nullopt, opcode };
 			auto dst = Operand::decode(operandAt(0), width);
 			if (!dst || !dst->canWrite(frame))
 				return { Status::InvalidOperand, start, std::nullopt };
 			unsigned count = unsignedOperand(2);
+			if (spread && !count)
+				return { Status::InvalidOperand, start, std::nullopt };
 			size_t firstLocal = 0;
 			// Empty literals carry a placeholder argv and read no registers.
 			if (count) {
@@ -480,7 +488,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 				if (firstLocal >= frame.localCount() || count > frame.localCount() - firstLocal)
 					return { Status::InvalidOperand, start, std::nullopt };
 			}
-			auto result = properties->newArray(properties->context, start, frame, firstLocal, count);
+			auto result = allocate(properties->context, start, frame, firstLocal, count);
 			if (!result.isCell())
 				return { Status::CallFailed, start, std::nullopt };
 			if (!dst->write(frame, result))
@@ -532,7 +540,8 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			|| opcode == Opcode::op_new_func_exp || opcode == Opcode::op_to_this
 			|| opcode == Opcode::op_put_to_scope || opcode == Opcode::op_to_string
 			|| opcode == Opcode::op_to_primitive || opcode == Opcode::op_create_lexical_environment
-			|| opcode == Opcode::op_get_parent_scope || opcode == Opcode::op_new_array_buffer) {
+			|| opcode == Opcode::op_get_parent_scope || opcode == Opcode::op_new_array_buffer || opcode == Opcode::op_spread) {
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_spread)] == 2);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_new_array_buffer)] == 4);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_create_lexical_environment)] == 4);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_get_parent_scope)] == 2);
@@ -575,19 +584,58 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			continue;
 		}
 
-		if (opcode == Opcode::op_call) {
+		if (opcode == Opcode::op_call || opcode == Opcode::op_call_varargs || opcode == Opcode::op_call_varargs_with_spread) {
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_call_varargs)] == 8);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_call_varargs_with_spread)] == 9);
 			if (!hostCall.callback && !bytecodeCalls.resolve && !bytecodeCalls.prepare)
 				return { Status::UnsupportedOpcode, start, std::nullopt, opcode };
 			auto destination = Operand::decode(operandAt(0), width);
 			auto source = Operand::decode(operandAt(1), width);
 			auto callee = source ? source->read(frame, constants) : std::nullopt;
-			uint32_t argc = unsignedOperand(2);
-			uint32_t argv = unsignedOperand(3);
-			int64_t thisSlot = CallFrame::thisArgumentOffset() - static_cast<int64_t>(argv);
-			if (!destination || !destination->canWrite(frame) || !isPurecapExecutionValue(callee)
-				|| !argc || thisSlot < INT32_MIN || thisSlot >= 0
-				|| thisSlot + argc > 0 || static_cast<uint64_t>(-thisSlot) > frame.localCount())
+			if (!destination || !destination->canWrite(frame) || !isPurecapExecutionValue(callee))
 				return { Status::InvalidOperand, start, std::nullopt };
+			uint32_t argc;
+			int64_t thisSlot = 0;
+			std::optional<JSValue> receiver;
+			Vector<JSValue, 8> arguments;
+			if (opcode == Opcode::op_call) {
+				argc = unsignedOperand(2);
+				thisSlot = CallFrame::thisArgumentOffset() - static_cast<int64_t>(unsignedOperand(3));
+				if (!argc || thisSlot < INT32_MIN || thisSlot >= 0
+					|| thisSlot + argc > 0 || static_cast<uint64_t>(-thisSlot) > frame.localCount())
+					return { Status::InvalidOperand, start, std::nullopt };
+			} else {
+				if (!properties || !properties->spreadArguments)
+					return { Status::UnsupportedOpcode, start, std::nullopt, opcode };
+				auto thisOperand = Operand::decode(operandAt(2), width);
+				receiver = thisOperand ? thisOperand->read(frame, constants) : std::nullopt;
+				if (!isPurecapExecutionValue(receiver))
+					return { Status::InvalidOperand, start, std::nullopt };
+				// firstFree describes the native stack. Managed callees reserve their own storage.
+				size_t firstLocal = 0;
+				unsigned count = 0;
+				JSValue buffer;
+				if (opcode == Opcode::op_call_varargs) {
+					auto input = Operand::decode(operandAt(3), width);
+					auto value = input ? input->read(frame, constants) : std::nullopt;
+					if (!isPurecapExecutionValue(value) || !value->isCell() || unsignedOperand(5))
+						return { Status::InvalidOperand, start, std::nullopt };
+					buffer = *value;
+				} else {
+					auto input = Operand::decode(operandAt(4), width);
+					auto slot = input ? input->frameSlot() : std::nullopt;
+					count = unsignedOperand(5);
+					if (!slot || *slot >= 0 || !count)
+						return { Status::InvalidOperand, start, std::nullopt };
+					firstLocal = static_cast<size_t>(-1 - *slot);
+					if (firstLocal >= frame.localCount() || count > frame.localCount() - firstLocal)
+						return { Status::InvalidOperand, start, std::nullopt };
+				}
+				if (!properties->spreadArguments(properties->context, start, frame, firstLocal, count, buffer, arguments)
+					|| arguments.size() >= UINT32_MAX)
+					return { Status::CallFailed, start, std::nullopt };
+				argc = static_cast<uint32_t>(arguments.size()) + 1;
+			}
 			if (!callee->isCell())
 				return { Status::UnsupportedValueType, start, std::nullopt };
 
@@ -607,7 +655,8 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 				return { Status::FrameUnavailable, start, std::nullopt };
 			pending->setArgumentCountIncludingThis(argc);
 			for (uint32_t i = 0; i < argc; ++i) {
-				auto value = frame.readValueRegister(static_cast<int>(thisSlot + i));
+				auto value = receiver ? (i ? std::optional<JSValue>(arguments[i - 1]) : receiver)
+					: frame.readValueRegister(static_cast<int>(thisSlot + i));
 				if (!isPurecapExecutionValue(value)) {
 					stack.discardCallee();
 					return { Status::InvalidOperand, start, std::nullopt };

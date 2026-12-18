@@ -1,0 +1,45 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -40,0 +41 @@
++#include "CommonSlowPathsInlines.h"
+@@ -103,0 +105,32 @@
++        properties.newArrayWithSpread = [](void* context, size_t offset, const CallFrame& frame, size_t firstLocal, unsigned count) -> JSValue {
++            auto* block = static_cast<CodeBlock*>(context);
++            auto* global = block->globalObject();
++            auto scope = DECLARE_THROW_SCOPE(block->vm());
++            auto pc = block->instructions().at(BytecodeIndex(static_cast<unsigned>(offset)));
++            auto instruction = pc->as<OpNewArrayWithSpread>();
++            const auto& spread = block->unlinkedCodeBlock()->bitVector(instruction.m_bitVector);
++            if (count != instruction.m_argc || count > spread.size())
++                return { };
++            Vector<JSValue, 8> elements;
++            for (unsigned i = 0; i < count; ++i) {
++                auto value = frame.local(firstLocal + i);
++                if (!isPurecapExecutionValue(value))
++                    return { };
++                JSCellButterfly* buffer = nullptr;
++                if (spread.get(i)) {
++                    if (!value->isCell() || value->asCell()->type() != JSCellButterflyType)
++                        return { };
++                    buffer = static_cast<JSCellButterfly*>(value->asCell());
++                }
++                unsigned length = buffer ? buffer->publicLength() : 1;
++                size_t start = elements.size();
++                if (length >= MIN_ARRAY_STORAGE_CONSTRUCTION_LENGTH - start || !elements.tryGrow(start + length))
++                    return throwOutOfMemoryError(global, scope);
++                for (unsigned j = 0; j < length; ++j)
++                    elements[start + j] = buffer ? buffer->get(j) : *value;
++            }
++            auto* structure = global->arrayStructureForIndexingTypeDuringAllocation(ArrayWithContiguous);
++            auto* array = constructArray(global, structure, elements.span().data(), static_cast<unsigned>(elements.size()));
++            RETURN_IF_EXCEPTION(scope, JSValue());
++            return JSValue(array);
++        };
+@@ -156,0 +190,7 @@
++            if (opcode == PurecapOpcode::op_spread) {
++                if (!base.isCell())
++                    return { };
++                auto* buffer = CommonSlowPaths::trySpreadFast(global, base.asCell());
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return buffer ? JSValue(buffer) : JSValue();
++            }
