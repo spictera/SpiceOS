@@ -4,6 +4,7 @@
 #include "PurecapStackVisitor.h"
 #include "ProtoCallFrame.h"
 #include <wtf/SpiceOSStackSnapshot.h>
+#include <wtf/Vector.h>
 #include "Bytecodes.h"
 #include <algorithm>
 #include <array>
@@ -44,6 +45,8 @@ struct PurecapExecutionResult {
 	size_t offset;
 	// Returned values and uncaught thrown values share the payload field.
 	std::optional<JSValue> value;
+	// The offset belongs to the failing frame, which may be a nested call.
+	std::optional<PurecapOpcode> unsupportedOpcode { };
 };
 
 struct PurecapOutOfLineJump {
@@ -131,12 +134,23 @@ struct PurecapBytecodeFunction {
 	const PurecapPropertyAccess* properties { nullptr };
 };
 
+// Own the storage behind the function's spans until the child frame returns.
+struct PurecapLinkedCode {
+	Vector<Register> constants;
+	Vector<PurecapOutOfLineJump> jumps;
+	Vector<PurecapExceptionHandler> handlers;
+	PurecapPropertyAccess properties { };
+	PurecapBytecodeFunction function { };
+};
+
 struct PurecapBytecodeCalls {
 	// Bodies and constant pools must remain alive for the whole dispatch.
 	const PurecapBytecodeFunction* (*resolve)(void* context, JSCell*) { nullptr };
 	void* context { nullptr };
 	// Optional probe-side provider for the opaque cell consumed by op_catch.
 	JSCell* (*makeException)(void* context, JSValue thrownValue) { nullptr };
+	// A successful native lookup leaves the bytecode target empty.
+	bool (*prepare)(void*, JSCell*, PurecapLinkedCode&, const PurecapBytecodeFunction*&) { nullptr };
 };
 
 inline bool isPurecapExecutionValue(const std::optional<JSValue>& value)
@@ -398,7 +412,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 		if (opcode == Opcode::op_enter) 
 		{
 			if (start || width != Width::Narrow)
-				return { Status::UnsupportedOpcode, start, std::nullopt };
+				return { Status::UnsupportedOpcode, start, std::nullopt, opcode };
 			for (size_t i = 0; i < variables; ++i)
 				frame.setLocal(i, jsUndefined());
 			if (properties) {
@@ -440,7 +454,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 		if (opcode == Opcode::op_strcat) {
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_strcat)] == 3);
 			if (!properties || !properties->concatenate)
-				return { Status::UnsupportedOpcode, start, std::nullopt };
+				return { Status::UnsupportedOpcode, start, std::nullopt, opcode };
 			auto dst = Operand::decode(code.subspan(payload, operandBytes), width);
 			auto src = Operand::decode(code.subspan(payload + operandBytes, operandBytes), width);
 			auto slot = src ? src->frameSlot() : std::nullopt;
@@ -459,10 +473,13 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 		}
 
 		if (opcode == Opcode::op_resolve_scope || opcode == Opcode::op_get_from_scope
-			|| opcode == Opcode::op_get_by_id || opcode == Opcode::op_put_by_id
+			|| opcode == Opcode::op_get_by_val || opcode == Opcode::op_get_by_id || opcode == Opcode::op_put_by_id
 			|| opcode == Opcode::op_new_func_exp || opcode == Opcode::op_to_this
 			|| opcode == Opcode::op_put_to_scope || opcode == Opcode::op_to_string
-			|| opcode == Opcode::op_to_primitive) {
+			|| opcode == Opcode::op_to_primitive || opcode == Opcode::op_create_lexical_environment
+			|| opcode == Opcode::op_get_parent_scope) {
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_create_lexical_environment)] == 4);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_get_parent_scope)] == 2);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_to_string)] == 2);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_to_primitive)] == 2);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_put_to_scope)] == 7);
@@ -470,10 +487,11 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_to_this)] == 4);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_resolve_scope)] == 6);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_get_from_scope)] == 8);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_get_by_val)] == 5);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_get_by_id)] == 5);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_put_by_id)] == 5);
 			if (!properties || !properties->access)
-				return { Status::UnsupportedOpcode, start, std::nullopt };
+				return { Status::UnsupportedOpcode, start, std::nullopt, opcode };
 			auto operand = [&](size_t i) {
 				return Operand::decode(code.subspan(payload + i * operandBytes, operandBytes), width);
 			};
@@ -484,7 +502,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			if (!isPurecapExecutionValue(base) || (!store && (!first || !first->canWrite(frame))))
 				return { Status::InvalidOperand, start, std::nullopt };
 			JSValue value = jsUndefined();
-			if (store) {
+			if (store || opcode == Opcode::op_get_by_val) {
 				auto input = operand(2);
 				auto data = input ? input->read(frame, constants) : std::nullopt;
 				if (!isPurecapExecutionValue(data))
@@ -500,8 +518,8 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 		}
 
 		if (opcode == Opcode::op_call) {
-			if (!hostCall.callback && !bytecodeCalls.resolve)
-				return { Status::UnsupportedOpcode, start, std::nullopt };
+			if (!hostCall.callback && !bytecodeCalls.resolve && !bytecodeCalls.prepare)
+				return { Status::UnsupportedOpcode, start, std::nullopt, opcode };
 			auto operandAt = [&](size_t index) { return code.subspan(payload + index * operandBytes, operandBytes); };
 			auto unsignedOperand = [&](size_t index) {
 				uint32_t value = 0;
@@ -527,6 +545,9 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 				return { Status::CallDepthLimit, start, std::nullopt };
 
 			auto* target = bytecodeCalls.resolve ? bytecodeCalls.resolve(bytecodeCalls.context, callee->asCell()) : nullptr;
+			PurecapLinkedCode linked;
+			if (!target && bytecodeCalls.prepare && !bytecodeCalls.prepare(bytecodeCalls.context, callee->asCell(), linked, target))
+				return { Status::CallFailed, start, std::nullopt };
 			if (!target && !hostCall.callback)
 				return { Status::CallFailed, start, std::nullopt };
 			size_t capacity = target ? std::max<size_t>(argc, target->formalParametersIncludingThis) : argc;
@@ -763,7 +784,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			case Opcode::op_greatereq:
 				break;
 			default:
-				return { Status::UnsupportedOpcode, start, std::nullopt };
+				return { Status::UnsupportedOpcode, start, std::nullopt, opcode };
 		}
 
 		auto first = Operand::decode(code.subspan(payload, operandBytes), width);
@@ -943,7 +964,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 						value = jsNumber(static_cast<double>(static_cast<uint32_t>(numberToInt32(*leftNumber)) >> (numberToInt32(*rightNumber) & 31)));
 						break;
 					default:
-						return { Status::UnsupportedOpcode, start, std::nullopt };
+						return { Status::UnsupportedOpcode, start, std::nullopt, opcode };
 				}
 				break;
 			}

@@ -1437,3 +1437,158 @@ strings. The managed dispatch only converted primitive numeric operands.
 The new probe will require concatenation during page load and again in a
 click callback, including a numeric suffix. JSC also emits op_strcat for
 multi-part expressions, which needs a checked range of managed locals.
+
+Iteration 25. The tracing interpreter compiled and linked. The fixture
+now requires a page class made from the document title and a click class
+made from the control ID and the number 7. Both colors depend on the exact
+concatenation result. The next build applies the LLIntCLoop header patches
+in repository order against the pinned source.
+
+Iteration 26. Replaying the pinned LLIntCLoop.h patches exposed an ordering
+problem. The typed entry patch depended on the interpreter entry that was
+scheduled later. Moved the typed entry after that dependency and refreshed
+the interpreter patch context for JSObjectInlines.h. All five header patches
+now apply with zero fuzz. The uninstrumented build uses this staged header.
+
+Iteration 27. All 118 runtime patches applied in order to a temporary
+extraction of the pinned Git blobs. The resulting LLIntCLoop.h matched the
+header used for the uninstrumented interpreter build. This verifies patch
+staging, not a full clean WebKit rebuild. The targeted interpreter compiled.
+
+Iteration 28. Both host C-loop tests passed. The first QEMU run (qemu29)
+passed the initial DOM and Cairo checks but the guest task cleanup watchdog
+expired during the second application startup, before any HTTP request.
+Retrying the same trace with the original watchdog.
+
+Iteration 29. The retry (qemu30) again hit the 300-second guest watchdog
+before the HTTP test. The next Workbench and trace runs use a disposable
+test kernel with the guest cleanup deadline extended to 900 seconds and
+the host deadline to 960 seconds. No repository timeout or test assertion
+was changed.
+
+Iteration 30. The uninstrumented Workbench test passed with the extended
+test watchdog (qemu31). The page-load expression produced the CSS class
+`page-inline`. Clicking the control produced `clicked-toggle-7` and the
+expected orange pixels. History, link hit testing, scrolling, redirected
+HTTP navigation and shutdown passed. Screenshots are in
+`build/webcore-network/qemu31/network.ppm` and `clicked.ppm`.
+
+Iteration 31. The HTTP trace passed with the extended test watchdog.
+`build/webcore-network/qemu32/serial.log` shows op_add at offset 61
+during load and two op_to_primitive instructions followed by a four-part
+op_strcat at offset 27 in the click callback. The expected pixels and
+application cleanup checks passed. The fixture did not emit op_to_string,
+so its standalone execution remains unverified. These runs used targeted
+interpreter rebuilds. The default 300-second watchdog expired before the
+HTTP phase on both earlier attempts.
+
+### Nested JavaScript calls and closures (2026-12-18)
+
+Iteration 32. The managed dispatcher already supports child frames and a
+shared instruction budget, but VM entry only supplies native calls. The
+next probe prepares a same-realm JavaScript function and keeps its constants,
+jump targets and exception table alive for the lifetime of the child frame.
+
+Iteration 33. The nested-call implementation compiled and linked. The
+staged LLIntCLoop header now factors out CodeBlock linking for both top-level
+and child frames. The HTTP trace tests a helper returning the CSS class,
+then a function that returns a listener capturing a prefix.
+
+Iteration 34. Added lexical environment allocation and captured binding
+stores with scope-slot bounds checking and JSC write barriers. The first
+compile used a header path absent from the exported private headers.
+The retry uses the runtime's internal include path.
+
+Iteration 35. The internal lexical environment header resolved the build
+failure. The uninstrumented application linked. The compiler also reported
+CHERI provenance warnings in upstream InferredValue.h. The guest test must
+verify that a captured argument survives the factory frame returning.
+
+Iteration 36. The initial call-only build in qemu33 returned the correct
+page class from a nested function. The factory reached the then-unsupported
+op_create_lexical_environment. The error incorrectly named op_mov because
+it decoded the child offset against the caller's bytecode. The next change
+carries the decoded opcode with the failure as frames unwind. All 119
+runtime patches applied to the pinned source extraction.
+
+Iteration 37. The diagnostic change compiled and linked in the targeted
+WebCore build. Added a managed frame regression where the child needs
+op_strcat without a concatenation callback. The result must identify
+op_strcat at offset zero even though the caller starts with op_mov.
+
+Iteration 38. Both CHERI QEMU runs passed with the nested call and
+closure fixture. Workbench qemu34 navigated over HTTP, clicked the checkbox
+and repainted. The qemu35 trace recorded the helper's green pixel
+(ff17b890), then the listener read its captured prefix after the factory
+returned and passed the checkbox repaint check. Both used targeted JSC
+rebuilds against the existing no-Web-Audio WebCore and a test kernel
+with an extended cleanup watchdog. These runs precede the diagnostic
+change. The updated frame regression cross-compiled with the current
+slice mapped into the runtime overlay but has not run in the guest.
+Both host C-loop indexing tests passed.
+
+Iteration 39. Extended the frame regression to exercise both the static
+resolver and WebCore's dynamic prepare path. It checks the child opcode
+and offset, then verifies a successful prepared call. The runtime QEMU
+target now requires a dedicated serial marker for these checks.
+
+Iteration 40. Recompiled the CHERI frame test with the current C-loop
+header and linked it with the existing runtime objects. In
+build/webcore-network/frames39/serial.log both /NewlibTest and
+/NewlibReturn completed. All 37 required JSC and WTF markers appeared
+twice, including the prepared-call diagnostic. The combined QEMU run
+timed out at 300 seconds without the kernel SMP and scheduler stress
+markers. The full runtime target remains unverified. No timeout or
+kernel assertions were changed.
+
+Iteration 41. The kernel declares ExecMemoryStressTest but has no call
+site, and the QEMU runner expects a DOS completion message absent from
+the source. Added test-webkit-application to verify loaded application
+markers independently for /NewlibTest and /NewlibReturn. The combined
+test-webkit-runtime target retains all of its original requirements.
+
+Iteration 42. Four host regressions passed for the two-load serial
+checker, covering duplicate results, boot chatter, missing or reversed
+loads and success. Compared the generated combined command with the
+iteration 40 command. All 54 required markers are preserved.
+
+Iteration 43. The focused CHERI QEMU run passed all 44 application
+checks independently on both loads, including nested-call diagnostics.
+Evidence is in build/webcore-network/frames41/result.json. This run used
+the generated test-webkit-application command with the previously linked
+frames.bin and a fresh disk. A clean runtime rebuild and the combined
+kernel stress suite remain unverified.
+
+Iteration 44. Extended the HTTP listener to increment a captured argument
+on each click. Workbench now checks two distinct repaints at the same
+location. Orange requires count 7 and a checked input. Purple requires
+count 8 and an unchecked input, proving that the callback kept its state.
+
+Iteration 45. Added the second activation to the direct WebCore HTTP
+smoke test. The runner now requires the mutable closure marker after
+the second pixel check, in addition to the first repaint marker.
+
+Iteration 46. Workbench qemu44 passed both mouse clicks and closed
+the live WebCore session normally. The screenshots in
+build/webcore-network/qemu44 show the initial green input in network.ppm,
+orange in clicked.ppm and purple in unclicked.ppm. The existing nested-call
+interpreter handled the captured counter without additional opcode work.
+
+Iteration 47. The direct HTTP test in qemu45 passed the new mutable
+click closure marker and completed application cleanup. Both runs used
+the extended-watchdog test kernel and existing no-Web-Audio WebCore
+libraries. The direct test rebuilt the smoke application and linked
+the current interpreter object. Four host load-marker tests and
+git diff --check also passed.
+
+Iteration 48. Rebuilt the runtime overlay from the op_strcat slice. The
+host-call helpers instantiate WTF containers whose destructor calls
+`WTF::fastFree`, which the runtime harness does not link, so
+`frame-acceptance.o` failed to link. `test_webkit_frames.cpp` now provides
+that allocator shim. `make test-webkit-application` then passed in CHERI
+QEMU (exit 0): the focused run verifies the current slice in the guest.
+
+Iteration 49. Added op_get_by_val for computed property reads. The
+interpreter validates the key register and uses JSC property-key conversion
+and lookup. The HTTP fixture now reads document["title"] through a helper
+parameter and this["id"] through a key captured by the click listener.

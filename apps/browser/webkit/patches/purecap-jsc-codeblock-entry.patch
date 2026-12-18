@@ -1,12 +1,13 @@
 --- a/Source/JavaScriptCore/llint/LLIntCLoop.h
 +++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
-@@ -33,4 +33,78 @@
+@@ -33,4 +33,79 @@
  #if defined(JSC_PURECAP_CLOOP_DISPATCH_EXPERIMENT)
  #include <PurecapCLoopSlice.h>
 +#if defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT)
 +#include <JavaScriptCore/CodeBlock.h>
 +#include <JavaScriptCore/DeferGCInlines.h>
 +#include <JavaScriptCore/JSGlobalObject.h>
++#include <JavaScriptCore/JSObjectInlines.h>
 +
 +namespace JSC::LLInt {
 +
@@ -81,7 +82,7 @@
  #else
 --- a/Source/JavaScriptCore/bytecode/UnlinkedCodeBlock.h
 +++ b/Source/JavaScriptCore/bytecode/UnlinkedCodeBlock.h
-@@ -460,4 +460,7 @@
+@@ -460,4 +461,7 @@
      };
  
 +#if CPU(CHERI_PURECAP) && defined(JSC_PURECAP_CODEBLOCK_ENTRY_EXPERIMENT)

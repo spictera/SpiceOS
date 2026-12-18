@@ -1,0 +1,129 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -38,0 +39 @@
++#include "JSLexicalEnvironmentInlines.h"
+@@ -48,4 +49 @@
+-// The embedding caller keeps the CodeBlock and its instruction stream alive during dispatch.
+-inline PurecapExecutionResult executePurecapCodeBlock(const ProtoCallFrame& proto,
+-    size_t instructionBudget = 100'000, PurecapSafepoint safepoint = {},
+-    PurecapHostCall hostCall = {}, PurecapBytecodeCalls bytecodeCalls = {}, CallFrame** publishedTop = nullptr)
++inline bool linkPurecapCodeBlock(CodeBlock* codeBlock, JSCallee* callee, PurecapLinkedCode& linked)
+@@ -53,2 +50,0 @@
+-    constexpr PurecapExecutionResult unavailable { PurecapExecutionStatus::FrameUnavailable, 0, std::nullopt };
+-    auto* codeBlock = proto.codeBlock();
+@@ -56 +52 @@
+-        return unavailable;
++        return false;
+@@ -62,3 +58 @@
+-    Vector<Register> constants;
+-    Vector<PurecapOutOfLineJump> jumps;
+-    Vector<PurecapExceptionHandler> handlers;
++    auto& [constants, jumps, handlers, properties, function] = linked;
+@@ -69 +63 @@
+-        return unavailable;
++        return false;
+@@ -85 +79 @@
+-    PurecapBytecodeFunction function {
++    function = PurecapBytecodeFunction {
+@@ -90,3 +84 @@
+-    PurecapPropertyAccess properties { };
+-    auto* callee = dynamicDowncast<JSCallee>(proto.calleeValueForEntry());
+-    if (proto.globalObject && callee && codeBlock->scopeRegister().isLocal()) {
++    if (callee && codeBlock->scopeRegister().isLocal()) {
+@@ -123,0 +116,22 @@
++            if (opcode == PurecapOpcode::op_get_parent_scope) {
++                auto* lexical = dynamicDowncast<JSScope>(base);
++                if (!lexical || !lexical->next())
++                    return { };
++                return JSValue(lexical->next());
++            }
++            if (opcode == PurecapOpcode::op_create_lexical_environment) {
++                auto instruction = pc->as<OpCreateLexicalEnvironment>();
++                auto* parent = dynamicDowncast<JSScope>(base);
++                auto validConstant = [&](VirtualRegister reg) {
++                    return reg.isConstant() && static_cast<size_t>(reg.toConstantIndex()) < block->constantRegisters().size();
++                };
++                if (!parent || !validConstant(instruction.m_symbolTable) || !validConstant(instruction.m_initialValue))
++                    return { };
++                auto* table = dynamicDowncast<SymbolTable>(block->getConstant(instruction.m_symbolTable));
++                auto initial = block->getConstant(instruction.m_initialValue);
++                if (!table || (!initial.isUndefined() && initial != jsTDZValue()))
++                    return { };
++                auto* environment = JSLexicalEnvironment::create(vm, global, parent, table, initial);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return JSValue(environment);
++            }
+@@ -141,2 +155,14 @@
+-            case PurecapOpcode::op_put_to_scope:
+-                index = pc->as<OpPutToScope>().m_var;
++            case PurecapOpcode::op_put_to_scope: {
++                auto instruction = pc->as<OpPutToScope>();
++                auto& metadata = instruction.metadata(block);
++                if (metadata.m_getPutInfo.resolveType() == ResolvedClosureVar) {
++                    auto* environment = dynamicDowncast<JSLexicalEnvironment>(base);
++                    ScopeOffset slot(metadata.m_operand);
++                    if (!environment || !environment->isValidScopeOffset(slot))
++                        return { };
++                    environment->variableAt(slot).set(vm, environment, value);
++                    if (metadata.m_watchpointSet)
++                        metadata.m_watchpointSet->touch(vm, "Purecap closure binding store");
++                    return value;
++                }
++                index = instruction.m_var;
+@@ -143,0 +170 @@
++            }
+@@ -165,2 +191,0 @@
+-                // Global var bindings only. Lexical initialization and closure
+-                // writes require separate TDZ and watchpoint handling.
+@@ -168 +193,2 @@
+-                if (base != JSValue(global))
++                auto* object = dynamicDowncast<JSScope>(base);
++                if (!object || (object != global && !is<JSLexicalEnvironment>(*object)))
+@@ -170 +196 @@
+-                bool found = global->hasProperty(global, name);
++                bool found = object->hasProperty(global, name);
+@@ -174 +200 @@
+-                PutPropertySlot slot(global, info.ecmaMode().isStrict(), PutPropertySlot::UnknownContext,
++                PutPropertySlot slot(object, info.ecmaMode().isStrict(), PutPropertySlot::UnknownContext,
+@@ -176 +202 @@
+-                global->methodTable()->put(global, global, name, value, slot);
++                object->methodTable()->put(object, global, name, value, slot);
+@@ -212 +238,11 @@
+-    return executePurecapProtoCall(proto, function, instructionBudget, safepoint, hostCall, bytecodeCalls, publishedTop);
++    return true;
++}
++
++inline PurecapExecutionResult executePurecapCodeBlock(const ProtoCallFrame& proto,
++    size_t instructionBudget = 100'000, PurecapSafepoint safepoint = {},
++    PurecapHostCall hostCall = {}, PurecapBytecodeCalls bytecodeCalls = {}, CallFrame** publishedTop = nullptr)
++{
++    PurecapLinkedCode linked;
++    if (!linkPurecapCodeBlock(proto.codeBlock(), dynamicDowncast<JSCallee>(proto.calleeValueForEntry()), linked))
++        return { PurecapExecutionStatus::FrameUnavailable, 0, std::nullopt };
++    return executePurecapProtoCall(proto, linked.function, instructionBudget, safepoint, hostCall, bytecodeCalls, publishedTop);
+@@ -254 +290,24 @@
+-    return executePurecapCodeBlock(proto, instructionBudget, safepoint, hostCall, {}, &vm.topCallFrame);
++    PurecapBytecodeCalls calls;
++    calls.context = proto.globalObject;
++    calls.prepare = [](void* context, JSCell* cell, PurecapLinkedCode& linked, const PurecapBytecodeFunction*& target) {
++        auto* global = static_cast<JSGlobalObject*>(context);
++        auto& vm = global->vm();
++        auto data = getCallData(cell);
++        if (data.type == CallData::Type::Native)
++            return true;
++        if (data.type != CallData::Type::JS || data.js.scope->realm() != global || !vm.isSafeToRecurseSoft())
++            return false;
++        auto* function = dynamicDowncast<JSFunction>(cell);
++        if (!function)
++            return false;
++        auto scope = DECLARE_THROW_SCOPE(vm);
++        DeferTraps deferTraps(vm);
++        CodeBlock* block = nullptr;
++        data.js.functionExecutable->prepareForExecution<FunctionExecutable>(vm, function, data.js.scope, CodeSpecializationKind::CodeForCall, block);
++        RETURN_IF_EXCEPTION_WITH_TRAPS_DEFERRED(scope, false);
++        if (!linkPurecapCodeBlock(block, function, linked))
++            return false;
++        target = &linked.function;
++        return true;
++    };
++    return executePurecapCodeBlock(proto, instructionBudget, safepoint, hostCall, calls, &vm.topCallFrame);
