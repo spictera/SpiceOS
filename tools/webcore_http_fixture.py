@@ -28,8 +28,8 @@ def serve():
     css = (b'body{background:#2468ac}'
            b'input{position:absolute;left:160px;top:20px;margin:0;width:120px;height:40px;'
            b'border:0;appearance:none;background:#555}'
-           b'.page-inline-TypeError-TypeError-cleaned-RangeError input{background:#17b890}.page-inline-TypeError-TypeError-cleaned-RangeError input.clicked-toggle-7:checked{background:#ef6a35}'
-           b'.page-inline-TypeError-TypeError-cleaned-RangeError input.clicked-toggle-8:not(:checked){background:#9256db}/*'
+           b'.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol input{background:#17b890}.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol input.clicked-toggle-7:checked{background:#ef6a35}'
+           b'.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol input.clicked-toggle-8:not(:checked){background:#9256db}/*'
            + rng.randbytes(70000).hex().encode() + b'*/')
     encoded = gzip.compress(css, mtime=0)
     rows = b''.join(b'\0' + rng.randbytes(128 * 3) for _ in range(128))
@@ -68,10 +68,21 @@ def serve():
               b'var nativeName=function(){var record={suffix:"-missing"};'
               b'try{return nativeFail(record);}catch(error){return error.name+record.suffix;}};'
               b'var writeName=function(array,key){try{array[key]=-1;return "wrong";}catch(error){return error.name;}};'
+              # A local read before its let declaration must throw, then a fresh call must succeed.
+              b'var readLocal=function(early){try{if(early)return local;let local="ready";return local;}'
+              b'catch(error){return error.name;}};'
+              # Exercise both optimized typeof comparisons and type strings from live cells.
+              b'var types=function(obj,fn,text,num,token){'
+              b'if(typeof obj!=="object"||typeof fn!=="function"||typeof text==="undefined")return "wrong";'
+              # JSC optimizes these comparisons to is_cell_with_type.
+              b'if(typeof text!=="string"||typeof num==="string"||typeof obj==="string")return "wrong";'
+              b'if(typeof token!=="symbol"||typeof text==="symbol"||typeof token==="bigint")return "wrong";'
+              b'return typeof obj+"-"+typeof fn+"-"+typeof text+"-"+typeof num+"-"+typeof token;};'
               b'var pageClass=function(page,options){'
               b'if(!(delete options.prefix))return "delete-failed";'
               b'if(!("prefix" in options))return "missing-getter";'
-              b'return options.prefix+page[options.key]+"-"+deletionName(counts)+"-"+nativeName()+"-"+writeName(counts,"length");};'
+              b'return options.prefix+page[options.key]+"-"+deletionName(counts)+"-"+nativeName()+"-"+writeName(counts,"length")'
+              b'+"-"+readLocal(true)+"-"+readLocal(false)+"-"+types(page,readLocal,page.title,removed,Symbol("probe"));};'
               b'var setClass=function(node,key,value){var classes=[];classes[0]=value;node[key]=classes[0];};'
               b'var titleArgs=[document,pageConfig];'
               b'setClass(document.getElementById("controls"),pageKeys[1],pageClass(...titleArgs));'

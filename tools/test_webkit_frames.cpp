@@ -574,6 +574,37 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     const std::array accessorConstants { Register(JSValue(calleeConstant)), Register(JSValue(7)), Register(JSValue(callee)) };
     constexpr uint8_t receiverIndex = FirstConstantRegisterIndex8 + 2;
     state.function.constants = accessorConstants;
+    auto typeBody = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_typeof), 0xff, receiverIndex,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    state.function.code = typeBody;
+    PurecapPropertyAccess typeAccess {
+        &state, 0, nullptr,
+        [](void* context, size_t offset, PurecapOpcode opcode, JSValue base, JSValue) -> JSValue {
+            auto& state = *static_cast<State*>(context);
+            if (offset || !base.isCell() || !__builtin_cheri_equal_exact(base.asCell(), state.callee))
+                return { };
+            if (opcode == PurecapOpcode::op_typeof)
+                return JSValue(state.calleeConstant);
+            return jsBoolean(opcode == PurecapOpcode::op_typeof_is_function);
+        }
+    };
+    state.function.properties = &typeAccess;
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    for (auto opcode : { PurecapOpcode::op_typeof_is_function, PurecapOpcode::op_typeof_is_object,
+             PurecapOpcode::op_typeof_is_undefined }) {
+        typeBody[0] = byte(opcode);
+        result = run(100);
+        CHECK(result.status == Status::Returned && result.value && result.value->isBoolean());
+        CHECK(result.value->asBoolean() == (opcode == PurecapOpcode::op_typeof_is_function));
+    }
+    typeBody[1] = FirstConstantRegisterIndex8;
+    CHECK(run(100).status == Status::InvalidOperand);
+    state.function.properties = &objectAccess;
+    std::puts("newlib JSC linked typeof preserves cell and type string capabilities");
     auto accessorBody = std::to_array<uint8_t>({
         byte(PurecapOpcode::op_put_getter_setter_by_id), receiverIndex, 0, 0, FirstConstantRegisterIndex8, FirstConstantRegisterIndex8,
         byte(PurecapOpcode::op_get_by_id), 0xff, receiverIndex, 0, 0, 0,
@@ -722,6 +753,32 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     CHECK(runCatch(invalid).status == Status::InvalidExceptionHandler);
     const std::array exclusiveEnd { PurecapExceptionHandler { 0, 6, caller.size() } };
     CHECK(runCatch(exclusiveEnd).status == Status::Threw);
+
+    auto checkLocal = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_enter),
+        byte(PurecapOpcode::op_check_tdz), 0xff,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    state.function = { checkLocal, {}, {}, 1, 0 };
+    CHECK(runCatch(handlers).status == Status::ExceptionUnavailable);
+    resolver.createTDZError = [](void* opaque) -> JSCell* {
+        return static_cast<JSCell*>(__builtin_cheri_tag_clear(opaque));
+    };
+    CHECK(runCatch(handlers).status == Status::ExceptionUnavailable);
+    resolver.createTDZError = [](void* opaque) -> JSCell* {
+        return static_cast<State*>(opaque)->calleeConstant;
+    };
+    result = runCatch(exclusiveEnd);
+    CHECK(result.status == Status::Threw && result.offset == 1);
+    result = runCatch(handlers);
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    state.function = { checkLocal, {}, {}, 1, 1 };
+    result = runCatch(handlers);
+    CHECK(result.status == Status::Returned && result.value && result.value->isUndefined());
+    checkLocal[2] = 0xfe;
+    CHECK(runCatch(handlers).status == Status::InvalidOperand);
+    std::puts("newlib JSC temporal dead zone checks distinguish Empty from undefined");
 
     constexpr auto strictDelete = std::to_array<uint8_t>({
         byte(PurecapOpcode::op_del_by_val), 0xff, FirstConstantRegisterIndex8, 6, 1,
@@ -1293,6 +1350,23 @@ static int TestCLoopValuePredicates(JSCell* cell)
     CHECK(matches(run(PurecapOpcode::op_is_empty, 0xff, jsUndefined(), 1), false));
     CHECK(run(PurecapOpcode::op_is_empty, 0xfd, jsUndefined()).status == Status::InvalidOperand);
     CHECK(run(PurecapOpcode::op_is_number, 0xfe, jsUndefined()).status == Status::InvalidOperand);
+
+    // Reset an initialized completion register to Empty, as finally does.
+    const std::array arguments { jsUndefined(), jsUndefined() };
+    const std::array constants { Register(JSValue()) };
+    uint8_t initialize[] {
+        byte(PurecapOpcode::op_enter),
+        byte(PurecapOpcode::op_mov), 0xff, FirstConstantRegisterIndex8,
+        byte(PurecapOpcode::op_is_empty), 0xfe, 0xff,
+        byte(PurecapOpcode::op_ret), 0xfe
+    };
+    CHECK(matches(executePurecapSlice(initialize, arguments, 2, constants, 1), true));
+    initialize[2] = 6;
+    CHECK(executePurecapSlice(initialize, arguments, 2, constants, 1).status == Status::InvalidOperand);
+    initialize[2] = 0xff;
+    initialize[8] = 0xff;
+    auto emptyReturn = executePurecapSlice(initialize, arguments, 2, constants, 1);
+    CHECK(emptyReturn.status == Status::InvalidOperand && emptyReturn.offset == 7);
 
     constexpr std::array primitivePredicates {
         PurecapOpcode::op_typeof_is_undefined, PurecapOpcode::op_typeof_is_object,
