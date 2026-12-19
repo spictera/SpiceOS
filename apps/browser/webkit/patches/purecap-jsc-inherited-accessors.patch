@@ -1,0 +1,34 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -229 +229 @@
+-        properties.ownAccessor = [](void* context, size_t offset, PurecapOpcode opcode, JSValue base, JSValue* key, JSCell*& target) {
++        properties.resolveAccessor = [](void* context, size_t offset, PurecapOpcode opcode, JSValue base, JSValue* key, JSCell*& target) {
+@@ -254,9 +254,19 @@
+-            PropertySlot slot(base, PropertySlot::InternalMethodType::GetOwnProperty);
+-            bool found = JSObject::getOwnPropertySlot(asObject(base), global, name, slot);
+-            RETURN_IF_EXCEPTION(scope, false);
+-            if (!found || !slot.isAccessor())
+-                return true;
+-            auto* pair = slot.getterSetter();
+-            if (store ? pair->isSetterNull() : pair->isGetterNull())
+-                return true;
+-            target = dynamicDowncast<JSFunction>(store ? pair->setter() : pair->getter());
++            // Keep the receiver separate from the holder. Stop at the first
++            // descriptor, including a data property that shadows an accessor.
++            for (JSValue holder = base; holder.isCell() && holder.asCell()->type() == FinalObjectType; ) {
++                auto* object = asObject(holder);
++                PropertySlot slot(base, PropertySlot::InternalMethodType::GetOwnProperty);
++                bool found = JSObject::getOwnPropertySlot(object, global, name, slot);
++                RETURN_IF_EXCEPTION(scope, false);
++                if (found) {
++                    if (!slot.isAccessor())
++                        return true;
++                    auto* pair = slot.getterSetter();
++                    if (store ? pair->isSetterNull() : pair->isGetterNull())
++                        return true;
++                    target = dynamicDowncast<JSFunction>(store ? pair->setter() : pair->getter());
++                    return true;
++                }
++                // Leave proxies and other exotic prototypes to ordinary JSC lookup.
++                holder = object->getPrototypeDirect();
++            }

@@ -570,10 +570,14 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     CHECK(run(100).status == Status::CallFailed && objectState.allocations == 2);
     std::puts("newlib JSC object literals validate destinations before allocation");
 
+    // The receiver and the resolved function must retain distinct capabilities.
+    const std::array accessorConstants { Register(JSValue(calleeConstant)), Register(JSValue(7)), Register(JSValue(callee)) };
+    constexpr uint8_t receiverIndex = FirstConstantRegisterIndex8 + 2;
+    state.function.constants = accessorConstants;
     auto accessorBody = std::to_array<uint8_t>({
-        byte(PurecapOpcode::op_put_getter_setter_by_id), FirstConstantRegisterIndex8, 0, 0, FirstConstantRegisterIndex8, FirstConstantRegisterIndex8,
-        byte(PurecapOpcode::op_get_by_id), 0xff, FirstConstantRegisterIndex8, 0, 0, 0,
-        byte(PurecapOpcode::op_put_by_id), FirstConstantRegisterIndex8, 0, 0xff, 0, 0,
+        byte(PurecapOpcode::op_put_getter_setter_by_id), receiverIndex, 0, 0, FirstConstantRegisterIndex8, FirstConstantRegisterIndex8,
+        byte(PurecapOpcode::op_get_by_id), 0xff, receiverIndex, 0, 0, 0,
+        byte(PurecapOpcode::op_put_by_id), receiverIndex, 0, 0xff, 0, 0,
         byte(PurecapOpcode::op_ret), 0xff
     });
     state.function.code = accessorBody;
@@ -598,11 +602,17 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
         target = static_cast<ObjectState*>(context)->object;
         return true;
     };
-    unsigned accessorCalls = 0;
+    struct AccessorCalls {
+        JSCell* receiver;
+        JSCell* function;
+        unsigned count { 0 };
+    } accessorCalls { callee, calleeConstant };
     PurecapHostCall accessorHost {
         [](void* context, const CallFrame& child) -> std::optional<JSValue> {
-            auto& calls = *static_cast<unsigned*>(context);
-            if (!child.thisValue().isCell() || !__builtin_cheri_equal_exact(child.thisValue().asCell(), child.callee().asCell()))
+            auto& expected = *static_cast<AccessorCalls*>(context);
+            auto& calls = expected.count;
+            if (!child.thisValue().isCell() || !__builtin_cheri_equal_exact(child.thisValue().asCell(), expected.receiver)
+                || !__builtin_cheri_equal_exact(child.callee().asCell(), expected.function))
                 return std::nullopt;
             if (++calls == 1 && child.argumentCountIncludingThis() == 1)
                 return JSValue(23);
@@ -613,25 +623,25 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     };
     result = executePurecapSlice(caller, arguments, 3, callerConstants, 0, 100, {}, safepoint, accessorHost, resolver);
     CHECK(result.status == Status::Returned && result.value && result.value->isInt32() && result.value->asInt32() == 23);
-    CHECK(accessorCalls == 2);
+    CHECK(accessorCalls.count == 2);
     accessorBody[5] = FirstConstantRegisterIndex8 + 1;
     CHECK(run(100).status == Status::InvalidOperand);
     std::puts("newlib JSC named accessors preserve receivers and setter arguments");
 
     auto computedAccessors = std::to_array<uint8_t>({
-        byte(PurecapOpcode::op_put_getter_by_val), FirstConstantRegisterIndex8, 6, 0, FirstConstantRegisterIndex8,
-        byte(PurecapOpcode::op_put_setter_by_val), FirstConstantRegisterIndex8, 6, 0, FirstConstantRegisterIndex8,
-        byte(PurecapOpcode::op_get_by_val), 0xff, FirstConstantRegisterIndex8, 6, 0, 0,
-        byte(PurecapOpcode::op_put_by_val), FirstConstantRegisterIndex8, 6, 0xff, 0, 0,
+        byte(PurecapOpcode::op_put_getter_by_val), receiverIndex, 6, 0, FirstConstantRegisterIndex8,
+        byte(PurecapOpcode::op_put_setter_by_val), receiverIndex, 6, 0, FirstConstantRegisterIndex8,
+        byte(PurecapOpcode::op_get_by_val), 0xff, receiverIndex, 6, 0, 0,
+        byte(PurecapOpcode::op_put_by_val), receiverIndex, 6, 0xff, 0, 0,
         byte(PurecapOpcode::op_ret), 0xff
     });
     objectAccess.putByVal = [](void*, size_t, PurecapOpcode, JSValue, JSValue, JSValue) { return false; };
     state.function.code = computedAccessors;
-    accessorCalls = 0;
+    accessorCalls.count = 0;
     result = executePurecapSlice(caller, arguments, 3, callerConstants, 0, 100, {}, safepoint, accessorHost, resolver);
     CHECK(result.status == Status::Returned && result.value && result.value->isInt32() && result.value->asInt32() == 23);
-    CHECK(accessorCalls == 2);
-    computedAccessors[2] = FirstConstantRegisterIndex8 + 2;
+    CHECK(accessorCalls.count == 2);
+    computedAccessors[2] = FirstConstantRegisterIndex8 + 3;
     CHECK(run(100).status == Status::InvalidOperand);
     std::puts("newlib JSC computed accessors preserve keys and route setter arguments");
 

@@ -1846,3 +1846,21 @@ property. The HTTP fixture reads a parent getter, shadows another with
 an own key and exercises a computed getter and setter two levels up.
 Only the child has the backing count, so using the holder as this
 would fail the repaint checks.
+
+Iteration 93. All 130 patches applied to the pinned source. Strengthened
+the named and computed accessor frame checks by using distinct CHERI
+capabilities for the original receiver and resolved function. Both are
+checked independently on getter and setter entry.
+
+Iteration 94. Both CHERI QEMU application loads passed all 54 required
+markers with the stronger receiver checks. The targeted frame build
+linked against existing runtime objects. Evidence is in
+build/webcore-network/frames93-inherited/result.json.
+
+Iteration 95. The direct HTTP test passed in build/webcore-network/qemu92-inherited.
+The green page verified the inherited prefix getter and child key
+shadowing. Orange and purple verified the grandparent accessor pair
+reading and writing the child counter. Cleanup passed. This run used
+a rebuilt interpreter, existing no-Web-Audio WebCore objects and the
+extended-watchdog kernel. Managed lookup covers plain-object chains
+and leaves proxies and other exotic prototypes to JSC.
