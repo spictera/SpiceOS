@@ -756,6 +756,118 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
         }
     }
     std::puts("newlib JSC linked cell truthiness drives negation and conditional jumps");
+    struct RelationalState {
+        State* owner;
+        PurecapOpcode expectedOp;
+        JSValue result;
+        JSCell* thrown { nullptr };
+        size_t calls { 0 };
+        JSCell* left { nullptr };
+        JSCell* right { nullptr };
+    } relState { &state, PurecapOpcode::op_less, jsBoolean(true), nullptr, 0, callee, calleeConstant };
+    PurecapPropertyAccess relAccess {
+        &relState, 0, nullptr,
+        [](void* context, size_t offset, PurecapOpcode opcode, JSValue left, JSValue right) -> JSValue {
+            auto& s = *static_cast<RelationalState*>(context);
+            ++s.calls;
+            if (offset || opcode != s.expectedOp || !left.isCell() || !right.isCell()
+                || !__builtin_cheri_equal_exact(left.asCell(), s.left)
+                || !__builtin_cheri_equal_exact(right.asCell(), s.right))
+                return { };
+            return s.result;
+        }
+    };
+    state.function.properties = &relAccess;
+    auto relBody = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_less), 0xff, receiverIndex, FirstConstantRegisterIndex8,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    state.function.code = relBody;
+    for (auto opcode : { PurecapOpcode::op_less, PurecapOpcode::op_lesseq, PurecapOpcode::op_greater, PurecapOpcode::op_greatereq }) {
+        relBody[0] = byte(opcode);
+        relState.expectedOp = opcode;
+        relState.result = jsBoolean(true);
+        result = run(100);
+        CHECK(result.status == Status::Returned && result.value && result.value->isTrue());
+        relState.result = jsBoolean(false);
+        result = run(100);
+        CHECK(result.status == Status::Returned && result.value && result.value->isFalse());
+    }
+    relState.expectedOp = PurecapOpcode::op_less;
+    relState.result = jsUndefined();
+    relBody[0] = byte(PurecapOpcode::op_less);
+    CHECK(run(100).status == Status::CallFailed);
+    auto relJump = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_jless), receiverIndex, FirstConstantRegisterIndex8, 6,
+        byte(PurecapOpcode::op_ret), receiverIndex,
+        byte(PurecapOpcode::op_ret), FirstConstantRegisterIndex8
+    });
+    state.function.code = relJump;
+    const struct { PurecapOpcode op; PurecapOpcode expected; bool negated; } relCases[] = {
+        { PurecapOpcode::op_jless, PurecapOpcode::op_less, false },
+        { PurecapOpcode::op_jnless, PurecapOpcode::op_less, true },
+        { PurecapOpcode::op_jlesseq, PurecapOpcode::op_lesseq, false },
+        { PurecapOpcode::op_jnlesseq, PurecapOpcode::op_lesseq, true },
+        { PurecapOpcode::op_jgreater, PurecapOpcode::op_greater, false },
+        { PurecapOpcode::op_jngreater, PurecapOpcode::op_greater, true },
+        { PurecapOpcode::op_jgreatereq, PurecapOpcode::op_greatereq, false },
+        { PurecapOpcode::op_jngreatereq, PurecapOpcode::op_greatereq, true },
+    };
+    for (const auto& tc : relCases) {
+        relJump[0] = byte(tc.op);
+        relState.expectedOp = tc.expected;
+        for (bool ordered : { false, true }) {
+            relState.result = jsBoolean(ordered);
+            result = run(100);
+            bool taken = tc.negated ? !ordered : ordered;
+            CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+            CHECK(__builtin_cheri_equal_exact(result.value->asCell(), taken ? calleeConstant : callee));
+        }
+    }
+    // Missing callback returns UnsupportedValueType for cell relational ops.
+    relAccess.access = nullptr;
+    CHECK(run(100).status == Status::UnsupportedValueType);
+    // Pending exception routes to op_catch on negated relational branches.
+    relAccess.access = [](void* context, size_t, PurecapOpcode, JSValue, JSValue) -> JSValue {
+        auto& s = *static_cast<RelationalState*>(context);
+        s.thrown = s.right;
+        return { };
+    };
+    auto relCatch = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_jnless), receiverIndex, FirstConstantRegisterIndex8, 6,
+        byte(PurecapOpcode::op_ret), receiverIndex,
+        byte(PurecapOpcode::op_catch), 0xff, 0xfe, 0,
+        byte(PurecapOpcode::op_ret), 0xfe
+    });
+    const auto relHandlers = std::to_array<PurecapExceptionHandler>({ { 0, 6, 6 } });
+    state.function.code = relCatch;
+    state.function.handlers = relHandlers;
+    state.function.locals = 2;
+    PurecapBytecodeCalls relResolver {
+        [](void* context, JSCell* cell) -> const PurecapBytecodeFunction* {
+            auto* owner = static_cast<RelationalState*>(context)->owner;
+            return __builtin_cheri_equal_exact(cell, owner->callee) ? &owner->function : nullptr;
+        },
+        &relState,
+        [](void* context, JSValue& value) -> JSCell* {
+            auto* thrown = static_cast<RelationalState*>(context)->thrown;
+            static_cast<RelationalState*>(context)->thrown = nullptr;
+            value = JSValue(thrown);
+            return thrown;
+        },
+        nullptr,
+        [](void* context) -> std::optional<JSValue> {
+            auto* thrown = static_cast<RelationalState*>(context)->thrown;
+            return thrown ? std::optional<JSValue>(JSValue(thrown)) : std::nullopt;
+        },
+        nullptr
+    };
+    result = executePurecapSlice(caller, arguments, 3, callerConstants, 0, 100, {}, safepoint, {}, relResolver);
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    state.function.handlers = { };
+    state.function.locals = 1;
+    std::puts("newlib JSC linked relational comparisons handle cell values, branches and exceptions");
     state.function.properties = &objectAccess;
     std::puts("newlib JSC linked typeof preserves cell and type string capabilities");
     auto accessorBody = std::to_array<uint8_t>({

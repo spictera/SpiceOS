@@ -928,6 +928,7 @@ WEBKIT_APPLICATION_CHECKS = --require-marker 'newlib WTF CompactVariant preserve
 	--require-marker 'newlib JSC linked strict equality handles cell results and branches' \
 	--require-marker 'newlib JSC abstract equality dispatches cell and null comparisons' \
 	--require-marker 'newlib JSC linked cell truthiness drives negation and conditional jumps' \
+	--require-marker 'newlib JSC linked relational comparisons handle cell values, branches and exceptions' \
 	--require-marker 'newlib JSC C-loop host calls activate and release typed callee frames' \
 	--require-marker 'newlib JSC native callees preserve capabilities without becoming GC roots' \
 	--require-marker 'newlib JSC pending callee frames support commit discard and root tracing' \

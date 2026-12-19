@@ -1,0 +1,12 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -323,0 +324,9 @@
++            if (opcode == PurecapOpcode::op_less || opcode == PurecapOpcode::op_lesseq
++                || opcode == PurecapOpcode::op_greater || opcode == PurecapOpcode::op_greatereq) {
++                bool ordered = opcode == PurecapOpcode::op_less ? jsLess<true>(global, base, value)
++                    : opcode == PurecapOpcode::op_lesseq ? jsLessEq<true>(global, base, value)
++                    : opcode == PurecapOpcode::op_greater ? jsLess<false>(global, value, base)
++                    : jsLessEq<false>(global, value, base);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return jsBoolean(ordered);
++            }

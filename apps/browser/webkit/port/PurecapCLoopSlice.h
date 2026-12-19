@@ -867,42 +867,56 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 		}
 
 		bool (*compareNumbers)(double, double) = nullptr;
+		Opcode relationalOp = Opcode::op_less;
+		bool negatedRelational = false;
 		bool relationalBranch = true;
 		switch (opcode) {
 		case Opcode::op_less:
 			relationalBranch = false;
 			[[fallthrough]];
 		case Opcode::op_jless:
+			relationalOp = Opcode::op_less;
 			compareNumbers = [](double left, double right) { return left < right; };
 			break;
 		case Opcode::op_lesseq:
 			relationalBranch = false;
 			[[fallthrough]];
 		case Opcode::op_jlesseq:
+			relationalOp = Opcode::op_lesseq;
 			compareNumbers = [](double left, double right) { return left <= right; };
 			break;
 		case Opcode::op_greater:
 			relationalBranch = false;
 			[[fallthrough]];
 		case Opcode::op_jgreater:
+			relationalOp = Opcode::op_greater;
 			compareNumbers = [](double left, double right) { return left > right; };
 			break;
 		case Opcode::op_greatereq:
 			relationalBranch = false;
 			[[fallthrough]];
 		case Opcode::op_jgreatereq:
+			relationalOp = Opcode::op_greatereq;
 			compareNumbers = [](double left, double right) { return left >= right; };
 			break;
 		case Opcode::op_jnless:
+			relationalOp = Opcode::op_less;
+			negatedRelational = true;
 			compareNumbers = [](double left, double right) { return !(left < right); };
 			break;
 		case Opcode::op_jnlesseq:
+			relationalOp = Opcode::op_lesseq;
+			negatedRelational = true;
 			compareNumbers = [](double left, double right) { return !(left <= right); };
 			break;
 		case Opcode::op_jngreater:
+			relationalOp = Opcode::op_greater;
+			negatedRelational = true;
 			compareNumbers = [](double left, double right) { return !(left > right); };
 			break;
 		case Opcode::op_jngreatereq:
+			relationalOp = Opcode::op_greatereq;
+			negatedRelational = true;
 			compareNumbers = [](double left, double right) { return !(left >= right); };
 			break;
 		default:
@@ -910,7 +924,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 		}
 		bool unsignedBranch = opcode == Opcode::op_jbelow || opcode == Opcode::op_jbeloweq;
 		bool unsignedComparison = unsignedBranch || opcode == Opcode::op_below || opcode == Opcode::op_beloweq;
-		auto compare = [&](JSValue left, JSValue right) -> std::optional<bool> {
+		auto compare = [&](size_t offset, JSValue left, JSValue right) -> std::optional<bool> {
 			if (unsignedComparison) {
 				if (!left.isInt32() || !right.isInt32())
 					return std::nullopt;
@@ -918,6 +932,16 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 				auto rhs = static_cast<uint32_t>(right.asInt32());
 				bool inclusive = opcode == Opcode::op_beloweq || opcode == Opcode::op_jbeloweq;
 				return inclusive ? lhs <= rhs : lhs < rhs;
+			}
+			// Cell operands need the VM for string ordering, BigInt comparison
+			// and left-to-right primitive coercion.
+			if (left.isCell() || right.isCell()) {
+				if (!properties || !properties->access)
+					return std::nullopt;
+				auto result = properties->access(properties->context, offset, relationalOp, left, right);
+				if (!result.isBoolean())
+					return std::nullopt;
+				return negatedRelational ? !result.asBoolean() : result.asBoolean();
 			}
 			auto lhs = primitiveNumber(left);
 			auto rhs = primitiveNumber(right);
@@ -964,9 +988,15 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 				auto right = readOperand(payload + operandBytes);
 				if (!isPurecapExecutionValue(left) || !isPurecapExecutionValue(right))
 					return { Status::InvalidOperand, start, std::nullopt };
-				auto comparison = compare(*left, *right);
-				if (!comparison)
+				auto comparison = compare(start, *left, *right);
+				if (!comparison) {
+					if (!unsignedBranch && (left->isCell() || right->isCell())) {
+						if (auto failure = equalityFailure(start))
+							return *failure;
+						continue;
+					}
 					return { Status::UnsupportedValueType, start, std::nullopt };
+				}
 				if (!*comparison)
 					continue;
 				labelOffset += 2 * operandBytes;
@@ -1192,9 +1222,15 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 					break;
 				}
 				if (compareNumbers || unsignedComparison) {
-					auto comparison = compare(*value, *right);
-					if (!comparison)
+					auto comparison = compare(start, *value, *right);
+					if (!comparison) {
+						if (!unsignedComparison && (value->isCell() || right->isCell())) {
+							if (auto failure = equalityFailure(start))
+								return *failure;
+							continue;
+						}
 						return { Status::UnsupportedValueType, start, std::nullopt };
+					}
 					value = jsBoolean(*comparison);
 					break;
 				}
