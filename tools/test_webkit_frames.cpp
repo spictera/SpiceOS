@@ -649,6 +649,79 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     regexpState.object = nullptr;
     CHECK(run(100).status == Status::CallFailed && regexpState.allocations == 2);
     std::puts("newlib JSC regexp literals validate constants and allocation results");
+    // These capabilities share an address but have different permissions.
+    JSValue comparison = jsBoolean(true);
+    PurecapPropertyAccess equalityAccess {
+        &comparison, 0, nullptr,
+        [](void* context, size_t offset, PurecapOpcode opcode, JSValue left, JSValue right) -> JSValue {
+            if (offset || opcode != PurecapOpcode::op_stricteq || !left.isCell() || !right.isCell()
+                || __builtin_cheri_equal_exact(left.asCell(), right.asCell()))
+                return { };
+            return *static_cast<JSValue*>(context);
+        }
+    };
+    state.function.properties = &equalityAccess;
+    auto equalityBody = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_stricteq), 0xff, receiverIndex, FirstConstantRegisterIndex8,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    state.function.code = equalityBody;
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->isBoolean() && result.value->asBoolean());
+    equalityBody[0] = byte(PurecapOpcode::op_nstricteq);
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->isBoolean() && !result.value->asBoolean());
+    comparison = jsUndefined();
+    CHECK(run(100).status == Status::CallFailed);
+    auto equalityJump = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_jstricteq), receiverIndex, FirstConstantRegisterIndex8, 6,
+        byte(PurecapOpcode::op_ret), receiverIndex,
+        byte(PurecapOpcode::op_ret), FirstConstantRegisterIndex8
+    });
+    state.function.code = equalityJump;
+    CHECK(run(100).status == Status::CallFailed);
+    comparison = jsBoolean(false);
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), callee));
+    equalityJump[0] = byte(PurecapOpcode::op_jnstricteq);
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    std::puts("newlib JSC linked strict equality handles cell results and branches");
+    equalityAccess.access = [](void*, size_t offset, PurecapOpcode opcode, JSValue left, JSValue right) -> JSValue {
+        if (offset || opcode != PurecapOpcode::op_eq || !left.isCell())
+            return { };
+        if (right.isNull())
+            return jsBoolean(false);
+        if (right.isInt32() && right.asInt32() == 7)
+            return jsBoolean(true);
+        return { };
+    };
+    equalityBody[0] = byte(PurecapOpcode::op_eq);
+    equalityBody[3] = FirstConstantRegisterIndex8 + 1;
+    state.function.code = equalityBody;
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->isBoolean() && result.value->asBoolean());
+    equalityBody[0] = byte(PurecapOpcode::op_neq);
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->isBoolean() && !result.value->asBoolean());
+    equalityJump[0] = byte(PurecapOpcode::op_jeq);
+    equalityJump[2] = FirstConstantRegisterIndex8 + 1;
+    state.function.code = equalityJump;
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    auto nullBody = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_neq_null), 0xff, receiverIndex,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    state.function.code = nullBody;
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->isBoolean() && result.value->asBoolean());
+    equalityAccess.access = nullptr;
+    CHECK(run(100).status == Status::UnsupportedValueType);
+    std::puts("newlib JSC abstract equality dispatches cell and null comparisons");
     state.function.properties = &objectAccess;
     std::puts("newlib JSC linked typeof preserves cell and type string capabilities");
     auto accessorBody = std::to_array<uint8_t>({

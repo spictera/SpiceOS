@@ -128,6 +128,7 @@ struct PurecapPropertyAccess {
 	JSValue (*newArrayWithSpread)(void*, size_t, const CallFrame&, size_t firstLocal, unsigned count) { nullptr };
 	bool (*spreadArguments)(void*, size_t, const CallFrame&, size_t firstLocal, unsigned count,
 		JSValue singleBuffer, Vector<JSValue, 8>&) { nullptr };
+	bool (*cellToBoolean)(void*, JSValue) { nullptr };
 };
 
 struct PurecapBytecodeFunction {
@@ -295,9 +296,13 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 	if (!code.empty() && instructionBudget && !pollSafepoint(0))
 		return { Status::Interrupted, 0, std::nullopt };
 
-	auto primitiveTruthiness = [](JSValue value) -> std::optional<bool> {
-		if (value.isCell())
-			return std::nullopt;
+	auto truthiness = [&](JSValue value) -> std::optional<bool> {
+		if (value.isCell()) {
+			// Empty strings, zero BigInts and host objects need live VM metadata.
+			if (!properties || !properties->cellToBoolean)
+				return std::nullopt;
+			return properties->cellToBoolean(properties->context, value);
+		}
 		if (value.isNumber()) {
 			double number = value.asNumber();
 			return number != 0.0 && !__builtin_isnan(number);
@@ -331,9 +336,18 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 		return std::nullopt;
 	};
 
-	auto primitiveEqual = [&](JSValue left, JSValue right, bool loose) -> std::optional<bool> {
-		if (left.isCell() || right.isCell())
-			return std::nullopt;
+	auto equalValues = [&](size_t offset, JSValue left, JSValue right, bool loose) -> std::optional<bool> {
+		// Cell comparisons need the VM for string contents, object identity
+		// and the conversions performed by abstract equality.
+		if (left.isCell() || right.isCell()) {
+			if (!properties || !properties->access)
+				return std::nullopt;
+			auto operation = loose ? Opcode::op_eq : Opcode::op_stricteq;
+			auto result = properties->access(properties->context, offset, operation, left, right);
+			if (!result.isBoolean())
+				return std::nullopt;
+			return result.asBoolean();
+		}
 		if (left.isNumber() && right.isNumber())
 			return left.asNumber() == right.asNumber();
 		if (loose) {
@@ -413,6 +427,12 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 				return routeException({ Status::Threw, offset, thrown }, offset);
 		}
 		return PurecapExecutionResult { Status::CallFailed, offset, std::nullopt };
+	};
+
+	auto equalityFailure = [&](size_t offset) -> std::optional<PurecapExecutionResult> {
+		if (!properties || !properties->access)
+			return PurecapExecutionResult { Status::UnsupportedValueType, offset, std::nullopt };
+		return callbackFailure(offset);
 	};
 
 	while (pc < code.size()) 
@@ -928,9 +948,12 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 				auto right = nullEqualityBranch ? std::optional<JSValue>(jsNull()) : readOperand(payload + operandBytes);
 				if (!isPurecapExecutionValue(left) || !isPurecapExecutionValue(right))
 					return { Status::InvalidOperand, start, std::nullopt };
-				auto equal = primitiveEqual(*left, *right, !strictEqualityBranch);
-				if (!equal)
-					return { Status::UnsupportedValueType, start, std::nullopt };
+				auto equal = equalValues(start, *left, *right, !strictEqualityBranch);
+				if (!equal) {
+					if (auto failure = equalityFailure(start))
+						return *failure;
+					continue;
+				}
 				bool branchOnEquality = opcode == Opcode::op_jeq || opcode == Opcode::op_jeq_null
 					|| opcode == Opcode::op_jstricteq;
 				if (*equal != branchOnEquality)
@@ -951,7 +974,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 				auto condition = readOperand(payload);
 				if (!isPurecapExecutionValue(condition))
 					return { Status::InvalidOperand, start, std::nullopt };
-				auto truthy = primitiveTruthiness(*condition);
+				auto truthy = truthiness(*condition);
 				if (!truthy)
 					return { Status::UnsupportedValueType, start, std::nullopt };
 				if (*truthy != (opcode == Opcode::op_jtrue))
@@ -1114,14 +1137,17 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 				break;
 			case Opcode::op_eq_null:
 			case Opcode::op_neq_null: {
-				auto equal = primitiveEqual(*value, jsNull(), true);
-				if (!equal)
-					return { Status::UnsupportedValueType, start, std::nullopt };
+				auto equal = equalValues(start, *value, jsNull(), true);
+				if (!equal) {
+					if (auto failure = equalityFailure(start))
+						return *failure;
+					continue;
+				}
 				value = jsBoolean(*equal == (opcode == Opcode::op_eq_null));
 				break;
 			}
 			case Opcode::op_not: {
-				auto truthy = primitiveTruthiness(*value);
+				auto truthy = truthiness(*value);
 				if (!truthy)
 					return { Status::UnsupportedValueType, start, std::nullopt };
 				value = jsBoolean(!*truthy);
@@ -1156,9 +1182,12 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 					return { Status::InvalidOperand, start, std::nullopt };
 				bool looseEquality = opcode == Opcode::op_eq || opcode == Opcode::op_neq;
 				if (looseEquality || opcode == Opcode::op_stricteq || opcode == Opcode::op_nstricteq) {
-					auto equal = primitiveEqual(*value, *right, looseEquality);
-					if (!equal)
-						return { Status::UnsupportedValueType, start, std::nullopt };
+					auto equal = equalValues(start, *value, *right, looseEquality);
+					if (!equal) {
+						if (auto failure = equalityFailure(start))
+							return *failure;
+						continue;
+					}
 					value = jsBoolean(*equal == (opcode == Opcode::op_eq || opcode == Opcode::op_stricteq));
 					break;
 				}

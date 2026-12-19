@@ -1,0 +1,10 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -313,0 +314,7 @@
++            if (opcode == PurecapOpcode::op_eq || opcode == PurecapOpcode::op_stricteq) {
++                bool equal = opcode == PurecapOpcode::op_eq
++                    ? JSValue::equal(global, base, value)
++                    : JSValue::strictEqual(global, base, value);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return jsBoolean(equal);
++            }

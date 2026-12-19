@@ -2075,3 +2075,49 @@ on both application loads with the same binary. The regexp marker
 appears twice in build/webcore-network/frames130-retry/serial.log.
 The first stall remains unexplained. This test covers literal allocation
 and independent state. Pattern matching is still unverified.
+
+Iteration 133. Linked strict comparisons now call JavaScriptCore's
+JSValue::strictEqual for cell operands. Both Boolean results and
+conditional jumps use the same comparison. The HTTP fixture now checks
+distinct RegExp objects, exec capture text and match index, advancement
+of lastIndex and reset on an unsuccessful test call.
+
+Iteration 134. All 135 patches applied to the pinned source. Added
+a required frame test for strict equality and inequality, both jump
+directions and invalid results from the linked comparison callback.
+
+Iteration 135. The first frame run exposed an incorrect assertion in
+the new mock. Its read-only and writable capabilities share an address.
+The mock now checks exact capability equality so it can distinguish
+them before returning the simulated JavaScript comparison result.
+
+Iteration 136. CHERI QEMU passed all 63 required frame suite checks on
+both application loads. See build/webcore-network/frames135-match.
+
+Iteration 137. WebCore HTTP passed in build/webcore-network/qemu133-match.
+The green script pixel ff17b890 requires exec to match inline at offset
+2, capture line, advance lastIndex to 8 and reset it to zero after a
+failed test. Checkbox repaint, click closure and cleanup also passed.
+This targeted interpreter build reused the existing WebCore objects
+with Web Audio disabled and the extended-watchdog test kernel.
+
+Iteration 138. Linked abstract equality now calls JSValue::equal for
+cell operands. Value instructions, jumps and null comparisons share
+error handling. The HTTP fixture compares "07" with 7 in both orders,
+checks strict inequality and requires a caught TypeError when neither
+object conversion method is callable.
+
+Iteration 139. All 135 patches applied to the pinned source. Added
+a required frame test for abstract equality and inequality, the taken
+equality branch, optimized null comparison and an absent VM callback.
+
+Iteration 140. All 64 required checks passed on both application loads
+in CHERI QEMU. The new abstract equality marker appears twice in
+build/webcore-network/frames139-equality/serial.log.
+
+Iteration 141. WebCore HTTP passed in build/webcore-network/qemu138-equality.
+The green ff17b890 script pixel requires numeric string conversion,
+strict inequality, non-null checks and recovery from the conversion
+TypeError. Checkbox repaint, mutable click closure and cleanup passed.
+This targeted interpreter build reused WebCore objects with Web Audio
+disabled and the extended-watchdog test kernel.
