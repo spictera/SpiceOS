@@ -1,0 +1,54 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -43,0 +44 @@
++#include "GetterSetter.h"
+@@ -189,0 +191,49 @@
++        };
++        properties.defineAccessor = [](void* context, size_t offset, PurecapOpcode opcode, JSValue base, JSValue getter, JSValue setter) {
++            auto* block = static_cast<CodeBlock*>(context);
++            auto* global = block->globalObject();
++            auto& vm = block->vm();
++            auto scope = DECLARE_THROW_SCOPE(vm);
++            if (!base.isObject() || (!getter.isUndefined() && !dynamicDowncast<JSFunction>(getter))
++                || (!setter.isUndefined() && !dynamicDowncast<JSFunction>(setter)))
++                return false;
++            auto pc = block->instructions().at(BytecodeIndex(static_cast<unsigned>(offset)));
++            auto* object = asObject(base);
++            if (opcode == PurecapOpcode::op_put_getter_setter_by_id) {
++                auto op = pc->as<OpPutGetterSetterById>();
++                if (op.m_property >= block->numberOfIdentifiers())
++                    return false;
++                auto* pair = GetterSetter::create(vm, global, getter, setter);
++                CommonSlowPaths::putDirectAccessorWithReify(vm, global, object, block->identifier(op.m_property), pair, op.m_attributes);
++            } else if (opcode == PurecapOpcode::op_put_getter_by_id) {
++                auto op = pc->as<OpPutGetterById>();
++                if (!getter.isObject() || op.m_property >= block->numberOfIdentifiers())
++                    return false;
++                object->putGetter(global, block->identifier(op.m_property), asObject(getter), op.m_attributes);
++            } else {
++                auto op = pc->as<OpPutSetterById>();
++                if (!setter.isObject() || op.m_property >= block->numberOfIdentifiers())
++                    return false;
++                object->putSetter(global, block->identifier(op.m_property), asObject(setter), op.m_attributes);
++            }
++            RETURN_IF_EXCEPTION(scope, false);
++            return true;
++        };
++        properties.ownAccessor = [](void* context, size_t offset, PurecapOpcode opcode, JSValue base) -> JSCell* {
++            if (!base.isCell() || base.asCell()->type() != FinalObjectType)
++                return nullptr;
++            auto* block = static_cast<CodeBlock*>(context);
++            auto pc = block->instructions().at(BytecodeIndex(static_cast<unsigned>(offset)));
++            bool store = opcode == PurecapOpcode::op_put_by_id;
++            if (store && pc->as<OpPutById>().m_flags.isDirect())
++                return nullptr;
++            unsigned index = store ? pc->as<OpPutById>().m_property : pc->as<OpGetById>().m_property;
++            if (index >= block->numberOfIdentifiers())
++                return nullptr;
++            auto value = asObject(base)->getDirect(block->vm(), block->identifier(index));
++            if (!value || !value.isGetterSetter())
++                return nullptr;
++            auto* pair = static_cast<GetterSetter*>(value.asCell());
++            if (store ? pair->isSetterNull() : pair->isGetterNull())
++                return nullptr;
++            return dynamicDowncast<JSFunction>(store ? pair->setter() : pair->getter());

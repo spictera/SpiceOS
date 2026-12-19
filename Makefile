@@ -909,11 +909,14 @@ WEBKIT_APPLICATION_CHECKS = --require-marker 'newlib WTF CompactVariant preserve
 	--require-marker 'newlib JSC prepared calls preserve child opcode diagnostics' \
 	--require-marker 'newlib JSC computed reads validate keys and preserve capabilities' \
 	--require-marker 'newlib JSC computed writes validate operands before dispatch' \
+	--require-marker 'newlib JSC computed literal keys use direct property definitions' \
 	--require-marker 'newlib JSC array literals validate local ranges and preserve element order' \
 	--require-marker 'newlib JSC buffered arrays require constant cell operands' \
 	--require-marker 'newlib JSC spread preserves the buffer and checks source ranges' \
 	--require-marker 'newlib JSC spread calls preserve receivers and argument capabilities' \
 	--require-marker 'newlib JSC object literals validate destinations before allocation' \
+	--require-marker 'newlib JSC named accessors preserve receivers and setter arguments' \
+	--require-marker 'newlib JSC computed accessors preserve keys and route setter arguments' \
 	--require-marker 'newlib JSC C-loop host calls activate and release typed callee frames' \
 	--require-marker 'newlib JSC native callees preserve capabilities without becoming GC roots' \
 	--require-marker 'newlib JSC pending callee frames support commit discard and root tracing' \

@@ -121,7 +121,9 @@ struct PurecapPropertyAccess {
 	JSCell* scope;
 	JSValue (*access)(void*, size_t, PurecapOpcode, JSValue base, JSValue value);
 	JSValue (*concatenate)(void*, const CallFrame&, int firstSlot, unsigned count) { nullptr };
-	bool (*putByVal)(void*, size_t, JSValue base, JSValue key, JSValue value) { nullptr };
+	bool (*defineAccessor)(void*, size_t, PurecapOpcode, JSValue base, JSValue key, JSValue getter, JSValue setter) { nullptr };
+	bool (*resolveAccessor)(void*, size_t, PurecapOpcode, JSValue base, JSValue* key, JSCell*& target) { nullptr };
+	bool (*putByVal)(void*, size_t, PurecapOpcode, JSValue base, JSValue key, JSValue value) { nullptr };
 	JSValue (*newArray)(void*, size_t, const CallFrame&, size_t firstLocal, unsigned count) { nullptr };
 	JSValue (*newArrayWithSpread)(void*, size_t, const CallFrame&, size_t firstLocal, unsigned count) { nullptr };
 	bool (*spreadArguments)(void*, size_t, const CallFrame&, size_t firstLocal, unsigned count,
@@ -533,7 +535,11 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			continue;
 		}
 
-		if (opcode == Opcode::op_put_by_val) {
+		JSCell* accessor = nullptr;
+		JSValue accessorBase;
+		JSValue setterValue;
+		if (opcode == Opcode::op_put_by_val || opcode == Opcode::op_put_by_val_direct) {
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_put_by_val_direct)] == 5);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_put_by_val)] == 5);
 			if (!properties || !properties->putByVal)
 				return { Status::UnsupportedOpcode, start, std::nullopt, opcode };
@@ -546,7 +552,60 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			auto value = read(2);
 			if (!isPurecapExecutionValue(base) || !isPurecapExecutionValue(key) || !isPurecapExecutionValue(value))
 				return { Status::InvalidOperand, start, std::nullopt };
-			if (!properties->putByVal(properties->context, start, *base, *key, *value))
+			if (opcode == Opcode::op_put_by_val && properties->resolveAccessor
+				&& !properties->resolveAccessor(properties->context, start, opcode, *base, &*key, accessor))
+				return { Status::CallFailed, start, std::nullopt };
+			if (!accessor) {
+				if (!properties->putByVal(properties->context, start, opcode, *base, *key, *value))
+					return { Status::CallFailed, start, std::nullopt };
+				continue;
+			}
+			accessorBase = *base;
+			setterValue = *value;
+		}
+
+		if (opcode == Opcode::op_set_function_name) {
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_set_function_name)] == 2);
+			if (!properties || !properties->access)
+				return { Status::UnsupportedOpcode, start, std::nullopt, opcode };
+			auto dst = Operand::decode(operandAt(0), width);
+			auto src = Operand::decode(operandAt(1), width);
+			auto function = dst ? dst->read(frame, constants) : std::nullopt;
+			auto name = src ? src->read(frame, constants) : std::nullopt;
+			if (!isPurecapExecutionValue(function) || !function->isCell() || !isPurecapExecutionValue(name))
+				return { Status::InvalidOperand, start, std::nullopt };
+			if (!isPurecapExecutionValue(properties->access(properties->context, start, opcode, *function, *name)))
+				return { Status::CallFailed, start, std::nullopt };
+			continue;
+		}
+
+		bool computedAccessor = opcode == Opcode::op_put_getter_by_val || opcode == Opcode::op_put_setter_by_val;
+		if (computedAccessor || opcode == Opcode::op_put_getter_by_id || opcode == Opcode::op_put_setter_by_id || opcode == Opcode::op_put_getter_setter_by_id) {
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_put_getter_by_val)] == 4);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_put_setter_by_val)] == 4);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_put_getter_by_id)] == 4);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_put_setter_by_id)] == 4);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_put_getter_setter_by_id)] == 5);
+			if (!properties || !properties->defineAccessor)
+				return { Status::UnsupportedOpcode, start, std::nullopt, opcode };
+			auto read = [&](size_t index) {
+				auto operand = Operand::decode(operandAt(index), width);
+				return operand ? operand->read(frame, constants) : std::nullopt;
+			};
+			auto base = read(0);
+			auto key = computedAccessor ? read(1) : std::optional<JSValue>(jsUndefined());
+			if (!isPurecapExecutionValue(key))
+				return { Status::InvalidOperand, start, std::nullopt };
+			auto first = read(3);
+			auto second = opcode == Opcode::op_put_getter_setter_by_id ? read(4) : std::optional<JSValue>(jsUndefined());
+			if (!isPurecapExecutionValue(base) || !base->isCell() || !isPurecapExecutionValue(first) || !isPurecapExecutionValue(second))
+				return { Status::InvalidOperand, start, std::nullopt };
+			if (opcode == Opcode::op_put_setter_by_id || opcode == Opcode::op_put_setter_by_val)
+				std::swap(first, second);
+			if ((!first->isCell() && !first->isUndefined()) || (!second->isCell() && !second->isUndefined())
+				|| (first->isUndefined() && second->isUndefined()))
+				return { Status::InvalidOperand, start, std::nullopt };
+			if (!properties->defineAccessor(properties->context, start, opcode, *base, *key, *first, *second))
 				return { Status::CallFailed, start, std::nullopt };
 			continue;
 		}
@@ -555,6 +614,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			|| opcode == Opcode::op_get_by_val || opcode == Opcode::op_get_by_id || opcode == Opcode::op_put_by_id
 			|| opcode == Opcode::op_new_func_exp || opcode == Opcode::op_to_this
 			|| opcode == Opcode::op_put_to_scope || opcode == Opcode::op_to_string
+			|| opcode == Opcode::op_to_property_key || opcode == Opcode::op_to_property_key_or_number
 			|| opcode == Opcode::op_to_primitive || opcode == Opcode::op_create_lexical_environment
 			|| opcode == Opcode::op_get_parent_scope || opcode == Opcode::op_new_array_buffer || opcode == Opcode::op_spread) {
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_spread)] == 2);
@@ -563,6 +623,8 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_get_parent_scope)] == 2);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_to_string)] == 2);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_to_primitive)] == 2);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_to_property_key)] == 2);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_to_property_key_or_number)] == 2);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_put_to_scope)] == 7);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_new_func_exp)] == 3);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_to_this)] == 4);
@@ -592,29 +654,41 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 					return { Status::InvalidOperand, start, std::nullopt };
 				value = *data;
 			}
-			auto result = properties->access(properties->context, start, opcode, *base, value);
-			if (!isPurecapExecutionValue(result))
+			// A JavaScript accessor must share the caller's stack and instruction budget.
+			if (properties->resolveAccessor && (opcode == Opcode::op_get_by_id || opcode == Opcode::op_put_by_id || opcode == Opcode::op_get_by_val)
+				&& !properties->resolveAccessor(properties->context, start, opcode, *base, opcode == Opcode::op_get_by_val ? &value : nullptr, accessor))
 				return { Status::CallFailed, start, std::nullopt };
-			if (!store && !first->write(frame, result))
-				return { Status::InvalidOperand, start, std::nullopt };
-			continue;
+			if (!accessor) {
+				auto result = properties->access(properties->context, start, opcode, *base, value);
+				if (!isPurecapExecutionValue(result))
+					return { Status::CallFailed, start, std::nullopt };
+				if (!store && !first->write(frame, result))
+					return { Status::InvalidOperand, start, std::nullopt };
+				continue;
+			}
+			accessorBase = *base;
+			setterValue = value;
 		}
 
-		if (opcode == Opcode::op_call || opcode == Opcode::op_call_varargs || opcode == Opcode::op_call_varargs_with_spread) {
+		if (accessor || opcode == Opcode::op_call || opcode == Opcode::op_call_varargs || opcode == Opcode::op_call_varargs_with_spread) {
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_call_varargs)] == 8);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_call_varargs_with_spread)] == 9);
 			if (!hostCall.callback && !bytecodeCalls.resolve && !bytecodeCalls.prepare)
 				return { Status::UnsupportedOpcode, start, std::nullopt, opcode };
 			auto destination = Operand::decode(operandAt(0), width);
 			auto source = Operand::decode(operandAt(1), width);
-			auto callee = source ? source->read(frame, constants) : std::nullopt;
-			if (!destination || !destination->canWrite(frame) || !isPurecapExecutionValue(callee))
+			auto callee = accessor ? std::optional<JSValue>(JSValue(accessor)) : (source ? source->read(frame, constants) : std::nullopt);
+			bool setter = accessor && (opcode == Opcode::op_put_by_id || opcode == Opcode::op_put_by_val);
+			if ((!setter && (!destination || !destination->canWrite(frame))) || !isPurecapExecutionValue(callee))
 				return { Status::InvalidOperand, start, std::nullopt };
 			uint32_t argc;
 			int64_t thisSlot = 0;
 			std::optional<JSValue> receiver;
 			Vector<JSValue, 8> arguments;
-			if (opcode == Opcode::op_call) {
+			if (accessor) {
+				receiver = accessorBase;
+				argc = setter ? 2 : 1;
+			} else if (opcode == Opcode::op_call) {
 				argc = unsignedOperand(2);
 				thisSlot = CallFrame::thisArgumentOffset() - static_cast<int64_t>(unsignedOperand(3));
 				if (!argc || thisSlot < INT32_MIN || thisSlot >= 0
@@ -671,7 +745,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 				return { Status::FrameUnavailable, start, std::nullopt };
 			pending->setArgumentCountIncludingThis(argc);
 			for (uint32_t i = 0; i < argc; ++i) {
-				auto value = receiver ? (i ? std::optional<JSValue>(arguments[i - 1]) : receiver)
+				auto value = receiver ? (i ? std::optional<JSValue>(setter ? setterValue : arguments[i - 1]) : receiver)
 					: frame.readValueRegister(static_cast<int>(thisSlot + i));
 				if (!isPurecapExecutionValue(value)) {
 					stack.discardCallee();
@@ -701,7 +775,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 				return result;
 			if (!isPurecapExecutionValue(result.value))
 				return { Status::CallFailed, start, std::nullopt };
-			if (!destination->write(frame, *result.value))
+			if (!setter && !destination->write(frame, *result.value))
 				return { Status::InvalidOperand, start, std::nullopt };
 			continue;
 		}

@@ -353,12 +353,13 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     struct WriteState {
         JSCell* expectedBase;
         unsigned writes { 0 };
+        PurecapOpcode expectedOpcode { PurecapOpcode::op_put_by_val };
     } writeState { calleeConstant };
     properties.context = &writeState;
-    properties.putByVal = [](void* context, size_t offset, JSValue base, JSValue key, JSValue value) {
+    properties.putByVal = [](void* context, size_t offset, PurecapOpcode opcode, JSValue base, JSValue key, JSValue value) {
         auto& state = *static_cast<WriteState*>(context);
         ++state.writes;
-        return !offset && base.isCell() && __builtin_cheri_equal_exact(base.asCell(), state.expectedBase)
+        return !offset && opcode == state.expectedOpcode && base.isCell() && __builtin_cheri_equal_exact(base.asCell(), state.expectedBase)
             && key.isInt32() && key.asInt32() == 4 && value.isInt32() && value.asInt32() == 19;
     };
     result = run(100);
@@ -373,6 +374,32 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     computedWrite[3] = 6;
     CHECK(run(100).status == Status::CallFailed && writeState.writes == 2);
     std::puts("newlib JSC computed writes validate operands before dispatch");
+
+    computedWrite[0] = byte(PurecapOpcode::op_put_by_val_direct);
+    computedWrite[3] = 5;
+    writeState.expectedOpcode = PurecapOpcode::op_put_by_val_direct;
+    CHECK(run(100).status == Status::Returned && writeState.writes == 3);
+    computedWrite[2] = FirstConstantRegisterIndex8 + 2;
+    CHECK(run(100).status == Status::InvalidOperand && writeState.writes == 3);
+    auto keyBody = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_to_property_key), 0xff, 6,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    state.function.code = keyBody;
+    properties.access = [](void* context, size_t offset, PurecapOpcode opcode, JSValue input, JSValue) -> JSValue {
+        if (offset || !input.isInt32() || input.asInt32() != 4)
+            return { };
+        if (opcode == PurecapOpcode::op_to_property_key)
+            return JSValue(static_cast<WriteState*>(context)->expectedBase);
+        return opcode == PurecapOpcode::op_to_property_key_or_number ? input : JSValue();
+    };
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    keyBody[0] = byte(PurecapOpcode::op_to_property_key_or_number);
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->isInt32() && result.value->asInt32() == 4);
+    std::puts("newlib JSC computed literal keys use direct property definitions");
 
     auto arrayBody = std::to_array<uint8_t>({
         byte(PurecapOpcode::op_mov), 0xff, 5,
@@ -542,6 +569,71 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     objectState.object = nullptr;
     CHECK(run(100).status == Status::CallFailed && objectState.allocations == 2);
     std::puts("newlib JSC object literals validate destinations before allocation");
+
+    auto accessorBody = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_put_getter_setter_by_id), FirstConstantRegisterIndex8, 0, 0, FirstConstantRegisterIndex8, FirstConstantRegisterIndex8,
+        byte(PurecapOpcode::op_get_by_id), 0xff, FirstConstantRegisterIndex8, 0, 0, 0,
+        byte(PurecapOpcode::op_put_by_id), FirstConstantRegisterIndex8, 0, 0xff, 0, 0,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    state.function.code = accessorBody;
+    CHECK(run(100).status == Status::UnsupportedOpcode);
+    objectState = { calleeConstant };
+    objectAccess.defineAccessor = [](void*, size_t offset, PurecapOpcode opcode, JSValue base, JSValue key, JSValue getter, JSValue setter) {
+        if (!base.isCell())
+            return false;
+        if (opcode == PurecapOpcode::op_put_getter_setter_by_id)
+            return !offset && key.isUndefined() && getter.isCell() && setter.isCell();
+        if (!key.isInt32() || key.asInt32() != 4)
+            return false;
+        return (!offset && opcode == PurecapOpcode::op_put_getter_by_val && getter.isCell() && setter.isUndefined())
+            || (offset == 5 && opcode == PurecapOpcode::op_put_setter_by_val && getter.isUndefined() && setter.isCell());
+    };
+    objectAccess.resolveAccessor = [](void* context, size_t, PurecapOpcode opcode, JSValue, JSValue* key, JSCell*& target) {
+        if (opcode == PurecapOpcode::op_get_by_val || opcode == PurecapOpcode::op_put_by_val) {
+            if (!key || !key->isInt32() || key->asInt32() != 4)
+                return false;
+        } else if (key)
+            return false;
+        target = static_cast<ObjectState*>(context)->object;
+        return true;
+    };
+    unsigned accessorCalls = 0;
+    PurecapHostCall accessorHost {
+        [](void* context, const CallFrame& child) -> std::optional<JSValue> {
+            auto& calls = *static_cast<unsigned*>(context);
+            if (!child.thisValue().isCell() || !__builtin_cheri_equal_exact(child.thisValue().asCell(), child.callee().asCell()))
+                return std::nullopt;
+            if (++calls == 1 && child.argumentCountIncludingThis() == 1)
+                return JSValue(23);
+            if (calls == 2 && child.argumentCountIncludingThis() == 2 && child.argument(0).isInt32() && child.argument(0).asInt32() == 23)
+                return jsUndefined();
+            return std::nullopt;
+        }, &accessorCalls
+    };
+    result = executePurecapSlice(caller, arguments, 3, callerConstants, 0, 100, {}, safepoint, accessorHost, resolver);
+    CHECK(result.status == Status::Returned && result.value && result.value->isInt32() && result.value->asInt32() == 23);
+    CHECK(accessorCalls == 2);
+    accessorBody[5] = FirstConstantRegisterIndex8 + 1;
+    CHECK(run(100).status == Status::InvalidOperand);
+    std::puts("newlib JSC named accessors preserve receivers and setter arguments");
+
+    auto computedAccessors = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_put_getter_by_val), FirstConstantRegisterIndex8, 6, 0, FirstConstantRegisterIndex8,
+        byte(PurecapOpcode::op_put_setter_by_val), FirstConstantRegisterIndex8, 6, 0, FirstConstantRegisterIndex8,
+        byte(PurecapOpcode::op_get_by_val), 0xff, FirstConstantRegisterIndex8, 6, 0, 0,
+        byte(PurecapOpcode::op_put_by_val), FirstConstantRegisterIndex8, 6, 0xff, 0, 0,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    objectAccess.putByVal = [](void*, size_t, PurecapOpcode, JSValue, JSValue, JSValue) { return false; };
+    state.function.code = computedAccessors;
+    accessorCalls = 0;
+    result = executePurecapSlice(caller, arguments, 3, callerConstants, 0, 100, {}, safepoint, accessorHost, resolver);
+    CHECK(result.status == Status::Returned && result.value && result.value->isInt32() && result.value->asInt32() == 23);
+    CHECK(accessorCalls == 2);
+    computedAccessors[2] = FirstConstantRegisterIndex8 + 2;
+    CHECK(run(100).status == Status::InvalidOperand);
+    std::puts("newlib JSC computed accessors preserve keys and route setter arguments");
 
     constexpr auto throwingBody = std::to_array<uint8_t>({
         byte(PurecapOpcode::op_wide16), byte(PurecapOpcode::op_throw),

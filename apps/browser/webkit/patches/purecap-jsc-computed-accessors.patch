@@ -1,0 +1,75 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -192 +192 @@
+-        properties.defineAccessor = [](void* context, size_t offset, PurecapOpcode opcode, JSValue base, JSValue getter, JSValue setter) {
++        properties.defineAccessor = [](void* context, size_t offset, PurecapOpcode opcode, JSValue base, JSValue key, JSValue getter, JSValue setter) {
+@@ -202 +202,8 @@
+-            if (opcode == PurecapOpcode::op_put_getter_setter_by_id) {
++            if (opcode == PurecapOpcode::op_put_getter_by_val || opcode == PurecapOpcode::op_put_setter_by_val) {
++                auto name = key.toPropertyKey(global);
++                RETURN_IF_EXCEPTION(scope, false);
++                if (opcode == PurecapOpcode::op_put_getter_by_val)
++                    object->putGetter(global, name, asObject(getter), pc->as<OpPutGetterByVal>().m_attributes);
++                else
++                    object->putSetter(global, name, asObject(setter), pc->as<OpPutSetterByVal>().m_attributes);
++            } else if (opcode == PurecapOpcode::op_put_getter_setter_by_id) {
+@@ -222 +229 @@
+-        properties.ownAccessor = [](void* context, size_t offset, PurecapOpcode opcode, JSValue base) -> JSCell* {
++        properties.ownAccessor = [](void* context, size_t offset, PurecapOpcode opcode, JSValue base, JSValue* key, JSCell*& target) {
+@@ -224 +231 @@
+-                return nullptr;
++                return true;
+@@ -226,11 +233,27 @@
+-            auto pc = block->instructions().at(BytecodeIndex(static_cast<unsigned>(offset)));
+-            bool store = opcode == PurecapOpcode::op_put_by_id;
+-            if (store && pc->as<OpPutById>().m_flags.isDirect())
+-                return nullptr;
+-            unsigned index = store ? pc->as<OpPutById>().m_property : pc->as<OpGetById>().m_property;
+-            if (index >= block->numberOfIdentifiers())
+-                return nullptr;
+-            auto value = asObject(base)->getDirect(block->vm(), block->identifier(index));
+-            if (!value || !value.isGetterSetter())
+-                return nullptr;
+-            auto* pair = static_cast<GetterSetter*>(value.asCell());
++            auto* global = block->globalObject();
++            auto scope = DECLARE_THROW_SCOPE(block->vm());
++            bool store = opcode == PurecapOpcode::op_put_by_id || opcode == PurecapOpcode::op_put_by_val;
++            Identifier name;
++            if (key) {
++                // Keep the converted key for ordinary access so conversion runs only once.
++                if (key->isObject()) {
++                    *key = key->toPropertyKeyValue(global);
++                    RETURN_IF_EXCEPTION(scope, false);
++                }
++                name = key->toPropertyKey(global);
++                RETURN_IF_EXCEPTION(scope, false);
++            } else {
++                auto pc = block->instructions().at(BytecodeIndex(static_cast<unsigned>(offset)));
++                if (store && pc->as<OpPutById>().m_flags.isDirect())
++                    return true;
++                unsigned index = store ? pc->as<OpPutById>().m_property : pc->as<OpGetById>().m_property;
++                if (index >= block->numberOfIdentifiers())
++                    return false;
++                name = block->identifier(index);
++            }
++            PropertySlot slot(base, PropertySlot::InternalMethodType::GetOwnProperty);
++            bool found = JSObject::getOwnPropertySlot(asObject(base), global, name, slot);
++            RETURN_IF_EXCEPTION(scope, false);
++            if (!found || !slot.isAccessor())
++                return true;
++            auto* pair = slot.getterSetter();
+@@ -238,2 +261,3 @@
+-                return nullptr;
+-            return dynamicDowncast<JSFunction>(store ? pair->setter() : pair->getter());
++                return true;
++            target = dynamicDowncast<JSFunction>(store ? pair->setter() : pair->getter());
++            return true;
+@@ -289,0 +314,8 @@
++            if (opcode == PurecapOpcode::op_set_function_name) {
++                auto* function = dynamicDowncast<JSFunction>(base);
++                if (!function)
++                    return { };
++                function->setFunctionName(global, value);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return base;
++            }

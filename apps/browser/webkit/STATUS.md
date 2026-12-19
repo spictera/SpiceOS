@@ -1755,3 +1755,94 @@ and a non-cell result. Both runtime targets require the new marker.
 Iteration 77. The interpreter compile identified a missing declaration
 for constructEmptyObject. Added the ObjectConstructor.h include used by
 the upstream low-level interpreter and regenerated the port patch.
+
+Iteration 78. The interpreter rebuilt and linked after the header fix.
+The focused CHERI QEMU test passed all 51 required checks on each of
+two application loads, including object allocation and cleanup. The
+frame test used the rebuilt frame object with existing runtime objects.
+Evidence is in build/webcore-network/frames76-object/result.json.
+
+Iteration 79. The WebCore HTTP guest passed the initial green pixel
+and orange and purple click repaints. The page and listener used
+independent configuration objects and the listener updated its captured
+count on both clicks. Cleanup passed in build/webcore-network/qemu75-object.
+This run used the rebuilt interpreter, existing no-Web-Audio WebCore
+objects and the extended-watchdog test kernel.
+
+Iteration 80. Added computed property definitions for object literals
+and both property-key conversion instructions. Direct definitions use
+JSC's own-property path for names and indices. The HTTP fixture uses a
+computed __proto__ data property for the page prefix and a numeric
+property for the captured click count.
+
+Iteration 81. All 127 patches applied to the pinned source. Added
+managed-frame tests distinguishing direct definitions from assignments,
+rejecting an invalid key before dispatch and routing both conversion
+opcodes. Both runtime targets now require the computed literal marker.
+
+Iteration 82. The focused CHERI QEMU test passed all 52 markers on
+both application loads, including computed keys and application cleanup.
+The test linked a rebuilt frame object with existing runtime objects.
+Evidence is in build/webcore-network/frames81-key/result.json.
+
+Iteration 83. The direct WebCore HTTP test passed in
+build/webcore-network/qemu80-key. Green required the computed __proto__
+property to return the page prefix. Orange and purple required the
+numeric key to retain the counter across both clicks. Cleanup passed.
+The test used a rebuilt interpreter, existing no-Web-Audio WebCore
+objects and the extended-watchdog test kernel. Getter and setter
+definitions remain pending.
+
+Iteration 84. Added named getter, setter and paired accessor definitions.
+Own named accessors on plain objects enter the bounded managed call
+stack with the original receiver and shared instruction budget. The HTTP
+fixture uses a page prefix getter and a click counter with a paired
+getter and setter backed by a separate numeric property.
+
+Iteration 85. All 128 patches applied to the pinned source. Added
+managed-frame checks for accessor definition, invalid setter operands,
+receiver preservation, the setter argument and the getter result.
+Both runtime targets now require the accessor marker.
+
+Iteration 86. Both CHERI QEMU application loads passed all 53 runtime
+checks including accessor dispatch and cleanup. This test linked a
+rebuilt frame object against the existing runtime objects. Evidence is
+in build/webcore-network/frames85-accessors/result.json.
+
+Iteration 87. The WebCore HTTP test passed in
+build/webcore-network/qemu84-accessors. The prefix getter produced the
+green page. Two clicks updated the backing property via the setter,
+producing orange and purple repaints. Application cleanup passed. The
+run used a rebuilt interpreter, existing no-Web-Audio WebCore objects
+and the extended-watchdog kernel. Managed accessor calls currently cover
+own named properties on plain objects. Computed and inherited accessor
+calls remain unverified.
+
+Iteration 88. Added computed getter and setter definitions, function
+naming and managed bracket access for own accessors on plain objects.
+The HTTP listener uses a runtime key for both definitions and both
+calls. It still reads the separate numeric backing property to paint.
+
+Iteration 89. All 129 patches applied to the pinned source. Added
+managed-frame checks for computed accessor definitions, invalid key
+operands, bracket getter dispatch and setter delivery without an
+ordinary write. Both runtime targets now require the new marker.
+
+Iteration 90. Both CHERI QEMU application loads passed all 54 required
+markers including the computed accessor tests and application cleanup.
+The frame test linked the rebuilt frame object with existing runtime
+objects. Evidence is in build/webcore-network/frames89-computed/result.json.
+
+Iteration 91. The direct WebCore HTTP test passed in
+build/webcore-network/qemu88-computed. The named prefix getter produced
+the green page. The computed getter and setter updated the separate
+counter, producing orange and purple repaints. Cleanup passed. This run
+used the rebuilt interpreter, existing no-Web-Audio WebCore objects and
+the extended-watchdog kernel. Inherited accessors remain unverified.
+
+Iteration 92. Managed accessor lookup now walks plain-object prototype
+chains and stops at the first property, including a shadowing data
+property. The HTTP fixture reads a parent getter, shadows another with
+an own key and exercises a computed getter and setter two levels up.
+Only the child has the backing count, so using the holder as this
+would fail the repaint checks.
