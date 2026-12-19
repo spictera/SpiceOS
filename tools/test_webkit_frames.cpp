@@ -645,6 +645,48 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     CHECK(run(100).status == Status::InvalidOperand);
     std::puts("newlib JSC computed accessors preserve keys and route setter arguments");
 
+    struct PropertyCheck {
+        JSCell* receiver;
+        PurecapOpcode expected;
+        unsigned calls;
+    } check { callee, PurecapOpcode::op_in_by_id, 0 };
+    objectAccess.context = &check;
+    objectAccess.resolveAccessor = [](void*, size_t, PurecapOpcode, JSValue, JSValue*, JSCell*&) {
+        return false; // Neither operation should invoke a getter or setter.
+    };
+    objectAccess.access = [](void* context, size_t offset, PurecapOpcode opcode, JSValue base, JSValue key) -> JSValue {
+        auto& check = *static_cast<PropertyCheck*>(context);
+        ++check.calls;
+        if (offset || opcode != check.expected || !base.isCell() || !__builtin_cheri_equal_exact(base.asCell(), check.receiver))
+            return { };
+        bool computed = opcode == PurecapOpcode::op_in_by_val || opcode == PurecapOpcode::op_del_by_val;
+        if (computed ? (!key.isInt32() || key.asInt32() != 4) : !key.isUndefined())
+            return { };
+        return jsBoolean(opcode == PurecapOpcode::op_in_by_id || opcode == PurecapOpcode::op_in_by_val);
+    };
+    for (auto opcode : { PurecapOpcode::op_in_by_id, PurecapOpcode::op_in_by_val,
+                         PurecapOpcode::op_del_by_id, PurecapOpcode::op_del_by_val }) {
+        auto code = std::to_array<uint8_t>({ byte(opcode), 0xff, receiverIndex, 6, 0, byte(PurecapOpcode::op_ret), 0xff });
+        if (opcode == PurecapOpcode::op_in_by_id) {
+            code[4] = byte(PurecapOpcode::op_ret);
+            code[5] = 0xff;
+        }
+        state.function.code = std::span(code).first(opcode == PurecapOpcode::op_in_by_id ? 6 : 7);
+        check.expected = opcode;
+        check.calls = 0;
+        result = run(100);
+        CHECK(result.status == Status::Returned && result.value && result.value->isBoolean());
+        CHECK(result.value->asBoolean() == (opcode == PurecapOpcode::op_in_by_id || opcode == PurecapOpcode::op_in_by_val));
+        if (opcode == PurecapOpcode::op_in_by_val || opcode == PurecapOpcode::op_del_by_val) {
+            code[3] = FirstConstantRegisterIndex8 + 3;
+            CHECK(run(100).status == Status::InvalidOperand);
+            code[3] = 6;
+        }
+        code[1] = FirstConstantRegisterIndex8;
+        CHECK(run(100).status == Status::InvalidOperand && check.calls == 1);
+    }
+    std::puts("newlib JSC membership and deletion validate operands and bypass accessors");
+
     constexpr auto throwingBody = std::to_array<uint8_t>({
         byte(PurecapOpcode::op_wide16), byte(PurecapOpcode::op_throw),
         FirstConstantRegisterIndex16, 0
@@ -680,6 +722,29 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     CHECK(runCatch(invalid).status == Status::InvalidExceptionHandler);
     const std::array exclusiveEnd { PurecapExceptionHandler { 0, 6, caller.size() } };
     CHECK(runCatch(exclusiveEnd).status == Status::Threw);
+
+    constexpr auto strictDelete = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_del_by_val), 0xff, FirstConstantRegisterIndex8, 6, 1,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    PurecapPropertyAccess deletion {
+        &state, 0, nullptr,
+        [](void*, size_t, PurecapOpcode, JSValue, JSValue) { return jsBoolean(false); }
+    };
+    state.function = { strictDelete, calleeConstants, {}, 1, 0, {}, 0, &deletion };
+    result = runCatch(handlers);
+    CHECK(result.status == Status::Returned && result.value && result.value->isBoolean() && !result.value->asBoolean());
+    resolver.pendingException = [](void* context) -> std::optional<JSValue> {
+        return JSValue(static_cast<State*>(context)->calleeConstant);
+    };
+    result = runCatch(exclusiveEnd);
+    CHECK(result.status == Status::Threw && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    result = runCatch(handlers);
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    resolver.pendingException = nullptr;
+    std::puts("newlib JSC property exceptions reach caller catch handlers");
 
     constexpr auto throwUndefined = std::to_array<uint8_t>({ byte(PurecapOpcode::op_throw), 5 });
     const std::array undefinedThis { jsUndefined() };

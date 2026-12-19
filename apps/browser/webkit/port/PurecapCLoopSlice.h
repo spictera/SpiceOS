@@ -154,10 +154,12 @@ struct PurecapBytecodeCalls {
 	// Bodies and constant pools must remain alive for the whole dispatch.
 	const PurecapBytecodeFunction* (*resolve)(void* context, JSCell*) { nullptr };
 	void* context { nullptr };
-	// Optional probe-side provider for the opaque cell consumed by op_catch.
+	// Consume the pending VM exception or wrap an explicit bytecode throw for op_catch.
 	JSCell* (*makeException)(void* context, JSValue thrownValue) { nullptr };
 	// A successful native lookup leaves the bytecode target empty.
 	bool (*prepare)(void*, JSCell*, PurecapLinkedCode&, const PurecapBytecodeFunction*&) { nullptr };
+	// Inspect without clearing. The caller may own the matching catch handler.
+	std::optional<JSValue> (*pendingException)(void*) { nullptr };
 };
 
 inline bool isPurecapExecutionValue(const std::optional<JSValue>& value)
@@ -611,6 +613,8 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 		}
 
 		if (opcode == Opcode::op_resolve_scope || opcode == Opcode::op_get_from_scope
+			|| opcode == Opcode::op_in_by_id || opcode == Opcode::op_in_by_val
+			|| opcode == Opcode::op_del_by_id || opcode == Opcode::op_del_by_val
 			|| opcode == Opcode::op_get_by_val || opcode == Opcode::op_get_by_id || opcode == Opcode::op_put_by_id
 			|| opcode == Opcode::op_new_func_exp || opcode == Opcode::op_to_this
 			|| opcode == Opcode::op_put_to_scope || opcode == Opcode::op_to_string
@@ -630,6 +634,10 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_to_this)] == 4);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_resolve_scope)] == 6);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_get_from_scope)] == 8);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_in_by_id)] == 3);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_in_by_val)] == 4);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_del_by_id)] == 4);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_del_by_val)] == 4);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_get_by_val)] == 5);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_get_by_id)] == 5);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_put_by_id)] == 5);
@@ -647,7 +655,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			if (opcode == Opcode::op_new_array_buffer && (source->frameSlot() || !base->isCell()))
 				return { Status::InvalidOperand, start, std::nullopt };
 			JSValue value = jsUndefined();
-			if (store || opcode == Opcode::op_get_by_val) {
+			if (store || opcode == Opcode::op_get_by_val || opcode == Opcode::op_in_by_val || opcode == Opcode::op_del_by_val) {
 				auto input = operand(2);
 				auto data = input ? input->read(frame, constants) : std::nullopt;
 				if (!isPurecapExecutionValue(data))
@@ -660,6 +668,13 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 				return { Status::CallFailed, start, std::nullopt };
 			if (!accessor) {
 				auto result = properties->access(properties->context, start, opcode, *base, value);
+				if (bytecodeCalls.pendingException) {
+					if (auto thrown = bytecodeCalls.pendingException(bytecodeCalls.context)) {
+						if (auto failure = routeException({ Status::Threw, start, thrown }, start))
+							return *failure;
+						continue;
+					}
+				}
 				if (!isPurecapExecutionValue(result))
 					return { Status::CallFailed, start, std::nullopt };
 				if (!store && !first->write(frame, result))

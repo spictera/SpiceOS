@@ -28,8 +28,8 @@ def serve():
     css = (b'body{background:#2468ac}'
            b'input{position:absolute;left:160px;top:20px;margin:0;width:120px;height:40px;'
            b'border:0;appearance:none;background:#555}'
-           b'.page-inline input{background:#17b890}.page-inline input.clicked-toggle-7:checked{background:#ef6a35}'
-           b'.page-inline input.clicked-toggle-8:not(:checked){background:#9256db}/*'
+           b'.page-inline-TypeError input{background:#17b890}.page-inline-TypeError input.clicked-toggle-7:checked{background:#ef6a35}'
+           b'.page-inline-TypeError input.clicked-toggle-8:not(:checked){background:#9256db}/*'
            + rng.randbytes(70000).hex().encode() + b'*/')
     encoded = gzip.compress(css, mtime=0)
     rows = b''.join(b'\0' + rng.randbytes(128 * 3) for _ in range(128))
@@ -51,13 +51,20 @@ def serve():
     script = (b'var keys=function(){return ["title","className"];};'
               b'var pageKeys=keys();var inputKeys=keys();inputKeys[0]="id";'
               b'var counts=[6,7];var empty=[];'
-              b'var args=["clicked-",...empty,...counts,...inputKeys];counts[0]=0;'
+              b'var args=["clicked-",...empty,...counts,...inputKeys];var removed=0;counts[removed]=0;'
               # The child's key must shadow the getter while prefix reads the child.
               b'var defaults={get key(){return "wrong";},get prefix(){return this["__proto__"];}};'
-              b'var config=function(key,label){return Object.setPrototypeOf({key:key,[label]:"page-"},defaults);};'
+              b'var config=function(key,label){return Object.setPrototypeOf({prefix:"wrong",key:key,[label]:"page-"},defaults);};'
               b'var pageConfig=config(pageKeys[0],"__proto__");var clickConfig=config(pageKeys[0],"__proto__");'
               b'clickConfig.key=args[3];'
-              b'var pageClass=function(page,options){return options.prefix+page[options.key];};'
+              # Array length is nonconfigurable. Strict deletion must reach the caller's catch.
+              b'var strictRemove=function(array,key){"use strict";return delete array[key];};'
+              b'var deletionName=function(array){if(delete array.length)return "wrong";'
+              b'try{return strictRemove(array,"length");}catch(error){return error.name;}};'
+              b'var pageClass=function(page,options){'
+              b'if(!(delete options.prefix))return "delete-failed";'
+              b'if(!("prefix" in options))return "missing-getter";'
+              b'return options.prefix+page[options.key]+"-"+deletionName(counts);};'
               b'var setClass=function(node,key,value){var classes=[];classes[0]=value;node[key]=classes[0];};'
               b'var titleArgs=[document,pageConfig];'
               b'setClass(document.getElementById("controls"),pageKeys[1],pageClass(...titleArgs));'
@@ -69,6 +76,7 @@ def serve():
               b'return function(){state[field]=state[field]+1;'
               b'this[styleKey]=state.prefix+this[key]+"-"+state[slot];};};'
               b'var targetButton=document.getElementById("toggle");'
+              b'if((removed in counts) && delete counts[removed] && !(removed in counts))'
               b'targetButton.addEventListener("click",makeListener(args[0],...empty,args[1],...[clickConfig.key,args[4]]));')
     routes = {
         '/page/toggle.js': ('text/javascript; charset=utf-8', script),

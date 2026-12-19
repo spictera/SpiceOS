@@ -1,0 +1,42 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -336,0 +337,39 @@
++            if (opcode == PurecapOpcode::op_in_by_id || opcode == PurecapOpcode::op_in_by_val) {
++                if (!base.isObject())
++                    return throwException(global, scope, createInvalidInParameterError(global, base));
++                if (opcode == PurecapOpcode::op_in_by_val) {
++                    auto& profile = pc->as<OpInByVal>().metadata(block).m_arrayProfile;
++                    RELEASE_AND_RETURN(scope, jsBoolean(CommonSlowPaths::opInByVal(global, base, value, &profile)));
++                }
++                unsigned index = pc->as<OpInById>().m_property;
++                if (index >= block->numberOfIdentifiers())
++                    return { };
++                RELEASE_AND_RETURN(scope, jsBoolean(asObject(base)->hasProperty(global, block->identifier(index))));
++            }
++            if (opcode == PurecapOpcode::op_del_by_id || opcode == PurecapOpcode::op_del_by_val) {
++                auto* object = base.toObject(global);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                bool deleted;
++                bool strict;
++                if (opcode == PurecapOpcode::op_del_by_id) {
++                    auto op = pc->as<OpDelById>();
++                    if (op.m_property >= block->numberOfIdentifiers())
++                        return { };
++                    strict = op.m_ecmaMode.isStrict();
++                    deleted = JSCell::deleteProperty(object, global, block->identifier(op.m_property));
++                } else {
++                    strict = pc->as<OpDelByVal>().m_ecmaMode.isStrict();
++                    uint32_t index;
++                    if (value.getUInt32(index))
++                        deleted = object->methodTable()->deletePropertyByIndex(object, global, index);
++                    else {
++                        auto key = value.toPropertyKey(global);
++                        RETURN_IF_EXCEPTION(scope, JSValue());
++                        deleted = JSCell::deleteProperty(object, global, key);
++                    }
++                }
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                if (!deleted && strict)
++                    return throwTypeError(global, scope, UnableToDeletePropertyError);
++                return jsBoolean(deleted);
++            }

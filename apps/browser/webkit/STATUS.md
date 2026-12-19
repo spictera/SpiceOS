@@ -1864,3 +1864,44 @@ reading and writing the child counter. Cleanup passed. This run used
 a rebuilt interpreter, existing no-Web-Audio WebCore objects and the
 extended-watchdog kernel. Managed lookup covers plain-object chains
 and leaves proxies and other exotic prototypes to JSC.
+
+Iteration 96. Added named and computed in and delete instructions.
+Membership uses JSC property lookup without reading getter values.
+Deletion handles named and indexed properties and strict-mode failure.
+The HTTP test removes an own prefix to expose the inherited getter
+and requires an array index to be present before deletion and absent
+afterward before it installs the click listener.
+
+Iteration 97. All 131 patches applied to the pinned source. Added
+managed-frame tests covering all four instructions, boolean results,
+receiver capabilities, invalid destinations and invalid computed keys.
+The test fails if membership or deletion enters accessor dispatch.
+
+Iteration 98. Both CHERI QEMU application loads passed all 55 required
+checks including property membership, deletion and cleanup. This run
+linked a rebuilt frame object with existing runtime objects. Evidence is
+in build/webcore-network/frames97-membership/result.json.
+
+Iteration 99. The direct WebCore HTTP test passed in
+build/webcore-network/qemu96-membership. The green page required
+deleting the shadowing prefix and finding the inherited getter.
+The orange and purple repaints required successful indexed deletion
+and a negative membership check. Cleanup passed. This run used the
+rebuilt interpreter, existing no-Web-Audio WebCore objects and the
+extended-watchdog kernel. Strict deletion errors were not guest-tested.
+
+Iteration 100. Connected pending JSC property exceptions to the managed
+exception handler table. An exception stays pending while child frames
+unwind and is consumed at op_catch. VM termination is excluded. The HTTP
+fixture checks that ordinary deletion of array.length returns false
+and strict computed deletion throws a TypeError caught by the caller.
+The page color now requires the caught error name.
+
+Iteration 101. The first compile rejected direct access to private VM
+exception state. Updated the bridge to use JSC exception scopes and
+tryClearException, which preserves termination requests.
+
+Iteration 102. All 132 patches applied to the pinned source. Both
+targeted builds linked. The frame test now distinguishes a normal
+false return from a pending exception, verifies propagation past a
+nonmatching handler and checks the caught cell's exact capability.
