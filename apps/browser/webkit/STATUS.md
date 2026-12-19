@@ -2121,3 +2121,23 @@ strict inequality, non-null checks and recovery from the conversion
 TypeError. Checkbox repaint, mutable click closure and cleanup passed.
 This targeted interpreter build reused WebCore objects with Web Audio
 disabled and the extended-watchdog test kernel.
+
+Iteration 142. Wired linked op_not, op_jtrue and op_jfalse to JSC's
+JSValue::toBoolean for cell values. Primitive checks stay local. The
+HTTP fixture now requires an empty string to be falsy and a page title,
+document and function to be truthy.
+
+Iteration 143. All 136 patches applied to the pinned source. Added
+a required frame test for a missing VM conversion callback, negation
+of both cell values and both outcomes of each conditional jump.
+
+Iteration 144. WebCore HTTP passed in build/webcore-network/qemu142-truth.
+The green ff17b890 script pixel requires the truthy class suffix.
+Checkbox repaint, mutable click closure and cleanup also passed.
+The targeted interpreter build reused WebCore objects with Web Audio
+disabled and the extended-watchdog test kernel. Both frame loads printed
+the new marker, but the second paused after the pthread mutex checks.
+
+Iteration 145. The fresh disk retry passed all 65 required checks on
+both CHERI QEMU loads. See build/webcore-network/frames143-retry/result.json.
+The initial pthread stall remains unexplained.

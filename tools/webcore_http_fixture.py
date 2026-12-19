@@ -28,8 +28,8 @@ def serve():
     css = (b'body{background:#2468ac}'
            b'input{position:absolute;left:160px;top:20px;margin:0;width:120px;height:40px;'
            b'border:0;appearance:none;background:#555}'
-           b'.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced input{background:#17b890}.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced input.clicked-toggle-7:checked{background:#ef6a35}'
-           b'.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced input.clicked-toggle-8:not(:checked){background:#9256db}/*'
+           b'.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy input{background:#17b890}.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy input.clicked-toggle-7:checked{background:#ef6a35}'
+           b'.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy input.clicked-toggle-8:not(:checked){background:#9256db}/*'
            + rng.randbytes(70000).hex().encode() + b'*/')
     encoded = gzip.compress(css, mtime=0)
     rows = b''.join(b'\0' + rng.randbytes(128 * 3) for _ in range(128))
@@ -93,12 +93,17 @@ def serve():
               b'var compare=function(text,num,obj){var same=text==num;'
               b'if(!same||num!=text||text===num||obj==null||text==null)return "wrong";'
               b'try{return obj==num;}catch(error){if(error.name==="TypeError")return "coerced";return "wrong";}};'
+              # Check both conditional jumps and materialized logical negation on live cells.
+              b'var truth=function(blank,title,doc,fn){var missing=!blank;var hidden=!doc;'
+              b'if(blank||hidden||!missing)return "wrong";'
+              b'if(title&&doc&&fn)return "truthy";return "wrong";};'
               b'var pageClass=function(page,options){'
               b'if(!(delete options.prefix))return "delete-failed";'
               b'if(!("prefix" in options))return "missing-getter";'
               b'return options.prefix+page[options.key]+"-"+deletionName(counts)+"-"+nativeName()+"-"+writeName(counts,"length")'
               b'+"-"+readLocal(true)+"-"+readLocal(false)+"-"+types(page,readLocal,page.title,removed,Symbol("probe"))+"-"+regexState()'
-              b'+"-"+compare("07",7,{valueOf:0,toString:0});};'
+              b'+"-"+compare("07",7,{valueOf:0,toString:0})'
+              b'+"-"+truth("",page.title,page,readLocal);};'
               b'var setClass=function(node,key,value){var classes=[];classes[0]=value;node[key]=classes[0];};'
               b'var titleArgs=[document,pageConfig];'
               b'setClass(document.getElementById("controls"),pageKeys[1],pageClass(...titleArgs));'

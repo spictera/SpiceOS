@@ -1,0 +1,6 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -308,0 +309,3 @@
++        properties.cellToBoolean = [](void* context, JSValue value) {
++            return value.toBoolean(static_cast<CodeBlock*>(context)->globalObject());
++        };

@@ -722,6 +722,40 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     equalityAccess.access = nullptr;
     CHECK(run(100).status == Status::UnsupportedValueType);
     std::puts("newlib JSC abstract equality dispatches cell and null comparisons");
+    // Use the two distinct capabilities as stand-ins for truthy and falsy cells.
+    PurecapPropertyAccess truthAccess { &state, 0, nullptr, nullptr };
+    auto negateCell = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_not), 0xff, receiverIndex,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    state.function.properties = &truthAccess;
+    state.function.code = negateCell;
+    CHECK(run(100).status == Status::UnsupportedValueType);
+    truthAccess.cellToBoolean = [](void* context, JSValue value) -> bool {
+        return value.isCell() && __builtin_cheri_equal_exact(value.asCell(), static_cast<State*>(context)->callee);
+    };
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->isFalse());
+    negateCell[2] = FirstConstantRegisterIndex8;
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->isTrue());
+    auto truthJump = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_jtrue), receiverIndex, 5,
+        byte(PurecapOpcode::op_ret), receiverIndex,
+        byte(PurecapOpcode::op_ret), FirstConstantRegisterIndex8
+    });
+    state.function.code = truthJump;
+    for (auto opcode : { PurecapOpcode::op_jtrue, PurecapOpcode::op_jfalse }) {
+        truthJump[0] = byte(opcode);
+        for (auto source : { receiverIndex, static_cast<uint8_t>(FirstConstantRegisterIndex8) }) {
+            truthJump[1] = source;
+            result = run(100);
+            bool taken = (opcode == PurecapOpcode::op_jtrue) == (source == receiverIndex);
+            CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+            CHECK(__builtin_cheri_equal_exact(result.value->asCell(), taken ? calleeConstant : callee));
+        }
+    }
+    std::puts("newlib JSC linked cell truthiness drives negation and conditional jumps");
     state.function.properties = &objectAccess;
     std::puts("newlib JSC linked typeof preserves cell and type string capabilities");
     auto accessorBody = std::to_array<uint8_t>({
