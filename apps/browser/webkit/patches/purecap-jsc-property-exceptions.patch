@@ -1,6 +1,6 @@
 --- a/Source/JavaScriptCore/llint/LLIntCLoop.h
 +++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
-@@ -584,0 +585,18 @@
+@@ -584,0 +585,25 @@
 +    calls.pendingException = [](void* context) -> std::optional<JSValue> {
 +        auto& vm = static_cast<JSGlobalObject*>(context)->vm();
 +        auto scope = DECLARE_THROW_SCOPE(vm);
@@ -9,12 +9,19 @@
 +            return std::nullopt;
 +        return exception->value();
 +    };
-+    calls.makeException = [](void* context, JSValue thrown) -> JSCell* {
++    calls.makeException = [](void* context, JSValue& thrown) -> JSCell* {
 +        auto& vm = static_cast<JSGlobalObject*>(context)->vm();
 +        auto scope = DECLARE_THROW_SCOPE(vm);
 +        if (auto* exception = scope.exception()) {
 +            if (!scope.tryClearException())
 +                return nullptr;
++            thrown = exception->value();
++            return exception;
++        }
++        if (auto* exception = dynamicDowncast<Exception>(thrown)) {
++            if (vm.isTerminationException(exception))
++                return nullptr;
++            thrown = exception->value();
 +            return exception;
 +        }
 +        return Exception::create(vm, thrown, Exception::StackCaptureAction::DoNotCaptureStack);

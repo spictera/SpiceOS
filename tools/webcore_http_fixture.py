@@ -28,8 +28,8 @@ def serve():
     css = (b'body{background:#2468ac}'
            b'input{position:absolute;left:160px;top:20px;margin:0;width:120px;height:40px;'
            b'border:0;appearance:none;background:#555}'
-           b'.page-inline-TypeError-TypeError-RangeError input{background:#17b890}.page-inline-TypeError-TypeError-RangeError input.clicked-toggle-7:checked{background:#ef6a35}'
-           b'.page-inline-TypeError-TypeError-RangeError input.clicked-toggle-8:not(:checked){background:#9256db}/*'
+           b'.page-inline-TypeError-TypeError-cleaned-RangeError input{background:#17b890}.page-inline-TypeError-TypeError-cleaned-RangeError input.clicked-toggle-7:checked{background:#ef6a35}'
+           b'.page-inline-TypeError-TypeError-cleaned-RangeError input.clicked-toggle-8:not(:checked){background:#9256db}/*'
            + rng.randbytes(70000).hex().encode() + b'*/')
     encoded = gzip.compress(css, mtime=0)
     rows = b''.join(b'\0' + rng.randbytes(128 * 3) for _ in range(128))
@@ -62,7 +62,11 @@ def serve():
               b'var deletionName=function(array){if(delete array.length)return "wrong";'
               b'try{return strictRemove(array,"length");}catch(error){return error.name;}};'
               # Require independent catches for native call and computed write failures.
-              b'var nativeName=function(){try{return Object.setPrototypeOf({},1);}catch(error){return error.name;}};'
+              # The exception must cross finally before its caller reads the original TypeError.
+              b'var nativeFail=function(record){try{return Object.setPrototypeOf({},1);}'
+              b'finally{record.suffix="-cleaned";}};'
+              b'var nativeName=function(){var record={suffix:"-missing"};'
+              b'try{return nativeFail(record);}catch(error){return error.name+record.suffix;}};'
               b'var writeName=function(array,key){try{array[key]=-1;return "wrong";}catch(error){return error.name;}};'
               b'var pageClass=function(page,options){'
               b'if(!(delete options.prefix))return "delete-failed";'

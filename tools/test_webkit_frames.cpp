@@ -710,7 +710,7 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
             {}, safepoint, {}, resolver, table);
     };
     CHECK(runCatch(handlers).status == Status::ExceptionUnavailable);
-    resolver.makeException = [](void* opaque, JSValue thrown) -> JSCell* {
+    resolver.makeException = [](void* opaque, JSValue& thrown) -> JSCell* {
         auto& state = *static_cast<State*>(opaque);
         return thrown.isCell() && __builtin_cheri_equal_exact(thrown.asCell(), state.calleeConstant)
             ? state.callee : nullptr;
@@ -775,6 +775,35 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     resolver.pendingException = nullptr;
     CHECK(runCatch(handlers).status == Status::CallFailed);
     std::puts("newlib JSC native calls and computed writes route pending exceptions");
+
+    // A finally handler rethrows the exception register, not the payload register.
+    constexpr auto rethrowBody = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_throw), FirstConstantRegisterIndex8,
+        byte(PurecapOpcode::op_catch), 0xff, 0xfe, 0,
+        byte(PurecapOpcode::op_throw), 0xff
+    });
+    const std::array innerHandlers { PurecapExceptionHandler { 0, 2, 2 } };
+    state.function = { rethrowBody, calleeConstants, {}, 2, 0, innerHandlers };
+    result = runCatch(exclusiveEnd);
+    CHECK(result.status == Status::Threw && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), callee));
+    resolver.makeException = [](void* opaque, JSValue& thrown) -> JSCell* {
+        auto& state = *static_cast<State*>(opaque);
+        if (!thrown.isCell())
+            return nullptr;
+        if (__builtin_cheri_equal_exact(thrown.asCell(), state.callee))
+            thrown = JSValue(state.calleeConstant);
+        return __builtin_cheri_equal_exact(thrown.asCell(), state.calleeConstant) ? state.callee : nullptr;
+    };
+    result = runCatch(handlers);
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    resolver.makeException = [](void* opaque, JSValue& thrown) -> JSCell* {
+        thrown = JSValue();
+        return static_cast<State*>(opaque)->callee;
+    };
+    CHECK(runCatch(handlers).status == Status::ExceptionUnavailable);
+    std::puts("newlib JSC finally rethrows preserve the original exception payload");
 
     constexpr auto throwUndefined = std::to_array<uint8_t>({ byte(PurecapOpcode::op_throw), 5 });
     const std::array undefinedThis { jsUndefined() };

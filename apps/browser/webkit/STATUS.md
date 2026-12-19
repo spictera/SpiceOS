@@ -1943,3 +1943,14 @@ from Object.setPrototypeOf and RangeError from a computed length
 assignment. The green pixel, both click repaints and cleanup passed.
 This targeted interpreter rebuild used existing no-Web-Audio WebCore
 objects and the extended-watchdog kernel.
+
+Iteration 109. Updated op_catch to recover the original JavaScript value
+when a finally block rethrows JSC's internal exception cell. It reuses
+the existing exception and keeps termination requests out of JavaScript
+handlers. The HTTP fixture now requires both the original TypeError
+name and a cleanup suffix written by finally before the outer catch.
+
+Iteration 110. Added a managed-frame regression that rethrows the
+internal exception register from a child handler. The caller must
+recover the original payload with its exact CHERI capability. A second
+case rejects an empty payload supplied by a faulty catch callback.

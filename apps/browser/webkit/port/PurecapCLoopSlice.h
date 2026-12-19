@@ -154,8 +154,9 @@ struct PurecapBytecodeCalls {
 	// Bodies and constant pools must remain alive for the whole dispatch.
 	const PurecapBytecodeFunction* (*resolve)(void* context, JSCell*) { nullptr };
 	void* context { nullptr };
-	// Consume the pending VM exception or wrap an explicit bytecode throw for op_catch.
-	JSCell* (*makeException)(void* context, JSValue thrownValue) { nullptr };
+	// op_catch needs both the internal exception and its JavaScript payload.
+	// A finally handler may have rethrown the internal cell itself.
+	JSCell* (*makeException)(void* context, JSValue& thrownValue) { nullptr };
 	// A successful native lookup leaves the bytecode target empty.
 	bool (*prepare)(void*, JSCell*, PurecapLinkedCode&, const PurecapBytecodeFunction*&) { nullptr };
 	// Inspect without clearing. The caller may own the matching catch handler.
@@ -462,7 +463,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 				return { Status::InvalidOperand, start, std::nullopt };
 			auto* cell = bytecodeCalls.makeException ? bytecodeCalls.makeException(bytecodeCalls.context, *pendingException) : nullptr;
 			auto encoded = EncodedJSValue::tryCell(cell);
-			if (!encoded)
+			if (!encoded || !isPurecapExecutionValue(pendingException))
 				return { Status::ExceptionUnavailable, start, std::nullopt };
 			if (!frame.writeCatchRegisters(*exceptionSlot, *thrownValueSlot, JSValue::decode(*encoded), *pendingException))
 				return { Status::InvalidOperand, start, std::nullopt };
