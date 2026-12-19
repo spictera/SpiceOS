@@ -403,6 +403,16 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 		return thrown;
 	};
 
+	// Failed callbacks may signal either a catchable JS exception or an
+	// interpreter failure. Only the former can resume at a handler.
+	auto callbackFailure = [&](size_t offset) -> std::optional<PurecapExecutionResult> {
+		if (bytecodeCalls.pendingException) {
+			if (auto thrown = bytecodeCalls.pendingException(bytecodeCalls.context))
+				return routeException({ Status::Threw, offset, thrown }, offset);
+		}
+		return PurecapExecutionResult { Status::CallFailed, offset, std::nullopt };
+	};
+
 	while (pc < code.size()) 
 	{
 		size_t start = pc;
@@ -555,11 +565,16 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			if (!isPurecapExecutionValue(base) || !isPurecapExecutionValue(key) || !isPurecapExecutionValue(value))
 				return { Status::InvalidOperand, start, std::nullopt };
 			if (opcode == Opcode::op_put_by_val && properties->resolveAccessor
-				&& !properties->resolveAccessor(properties->context, start, opcode, *base, &*key, accessor))
-				return { Status::CallFailed, start, std::nullopt };
+				&& !properties->resolveAccessor(properties->context, start, opcode, *base, &*key, accessor)) {
+				if (auto failure = callbackFailure(start))
+					return *failure;
+				continue;
+			}
 			if (!accessor) {
-				if (!properties->putByVal(properties->context, start, opcode, *base, *key, *value))
-					return { Status::CallFailed, start, std::nullopt };
+				if (!properties->putByVal(properties->context, start, opcode, *base, *key, *value)) {
+					if (auto failure = callbackFailure(start))
+						return *failure;
+				}
 				continue;
 			}
 			accessorBase = *base;
@@ -664,8 +679,11 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			}
 			// A JavaScript accessor must share the caller's stack and instruction budget.
 			if (properties->resolveAccessor && (opcode == Opcode::op_get_by_id || opcode == Opcode::op_put_by_id || opcode == Opcode::op_get_by_val)
-				&& !properties->resolveAccessor(properties->context, start, opcode, *base, opcode == Opcode::op_get_by_val ? &value : nullptr, accessor))
-				return { Status::CallFailed, start, std::nullopt };
+				&& !properties->resolveAccessor(properties->context, start, opcode, *base, opcode == Opcode::op_get_by_val ? &value : nullptr, accessor)) {
+				if (auto failure = callbackFailure(start))
+					return *failure;
+				continue;
+			}
 			if (!accessor) {
 				auto result = properties->access(properties->context, start, opcode, *base, value);
 				if (bytecodeCalls.pendingException) {
@@ -781,6 +799,11 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 				result.status = Status::Returned;
 			}
 			stack.pop();
+			// Restore the caller before transferring control to its catch block.
+			if (!target && result.status == Status::Returned && bytecodeCalls.pendingException) {
+				if (auto thrown = bytecodeCalls.pendingException(bytecodeCalls.context))
+					result = { Status::Threw, start, thrown };
+			}
 			if (result.status == Status::Threw) {
 				if (auto failure = routeException(result, start))
 					return *failure;

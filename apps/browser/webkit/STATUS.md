@@ -1905,3 +1905,41 @@ Iteration 102. All 132 patches applied to the pinned source. Both
 targeted builds linked. The frame test now distinguishes a normal
 false return from a pending exception, verifies propagation past a
 nonmatching handler and checks the caught cell's exact capability.
+
+Iteration 103. The CHERI QEMU frame test passed all 56 markers on both
+application loads including exception propagation and cleanup. The
+rebuilt frame object used existing runtime objects. Evidence is in
+build/webcore-network/frames102-errors/result.json.
+
+Iteration 104. The direct HTTP test passed in build/webcore-network/qemu100-errors.
+Ordinary deletion of array.length returned false. Strict deletion in a
+child function reached the caller's catch with error.name equal to
+TypeError. The green pixel, both click repaints and cleanup passed.
+The run used a rebuilt interpreter, existing no-Web-Audio WebCore
+objects and the extended-watchdog kernel. Exception routing from native
+host calls and separate computed-write callbacks remains unverified.
+
+Iteration 105. Native calls now restore the caller frame before routing
+a pending JavaScript exception. Failed computed writes and accessor
+lookups use the same handler table and retain CallFailed when no JS
+exception exists. The HTTP fixture requires TypeError from an invalid
+Object.setPrototypeOf call and RangeError from a computed negative
+array length assignment, in addition to the strict deletion check.
+
+Iteration 106. Added frame tests for matching and nonmatching catch
+ranges on native calls and computed writes. Both paths check the exact
+caught capability and verify that callback failures without a pending
+exception remain interpreter failures. Both runtime targets require the
+new marker.
+
+Iteration 107. Both CHERI QEMU application loads passed all 57 runtime
+checks including the new callback failure cases and cleanup. The rebuilt
+frame test used existing runtime objects. Evidence is in
+build/webcore-network/frames106-callbacks/result.json.
+
+Iteration 108. The direct WebCore HTTP guest passed in
+build/webcore-network/qemu105-callbacks. The page caught TypeError
+from Object.setPrototypeOf and RangeError from a computed length
+assignment. The green pixel, both click repaints and cleanup passed.
+This targeted interpreter rebuild used existing no-Web-Audio WebCore
+objects and the extended-watchdog kernel.

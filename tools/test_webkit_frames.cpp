@@ -743,8 +743,38 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     result = runCatch(handlers);
     CHECK(result.status == Status::Returned && result.value && result.value->isCell());
     CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
-    resolver.pendingException = nullptr;
     std::puts("newlib JSC property exceptions reach caller catch handlers");
+
+    auto nativeCalls = resolver;
+    nativeCalls.resolve = nullptr;
+    PurecapHostCall failingHost {
+        [](void*, const CallFrame&) -> std::optional<JSValue> { return std::nullopt; }
+    };
+    auto runNative = [&](std::span<const PurecapExceptionHandler> table) {
+        return executePurecapSlice(catchingCaller, arguments, 3, callerConstants, 0, 100,
+            {}, safepoint, failingHost, nativeCalls, table);
+    };
+    result = runNative(handlers);
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    result = runNative(exclusiveEnd);
+    CHECK(result.status == Status::Threw && result.offset == 6);
+    nativeCalls.pendingException = nullptr;
+    CHECK(runNative(handlers).status == Status::CallFailed);
+
+    constexpr auto failedWrite = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_put_by_val), FirstConstantRegisterIndex8, 6, 5, 0, 0,
+        byte(PurecapOpcode::op_ret), 5
+    });
+    state.function.code = failedWrite;
+    deletion.putByVal = [](void*, size_t, PurecapOpcode, JSValue, JSValue, JSValue) { return false; };
+    result = runCatch(handlers);
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    CHECK(runCatch(exclusiveEnd).status == Status::Threw);
+    resolver.pendingException = nullptr;
+    CHECK(runCatch(handlers).status == Status::CallFailed);
+    std::puts("newlib JSC native calls and computed writes route pending exceptions");
 
     constexpr auto throwUndefined = std::to_array<uint8_t>({ byte(PurecapOpcode::op_throw), 5 });
     const std::array undefinedThis { jsUndefined() };
