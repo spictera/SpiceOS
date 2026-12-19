@@ -2035,3 +2035,43 @@ The linked handler checks the cell tag before comparing its runtime
 type with the pinned instruction's JSType. The page now checks string,
 symbol and bigint comparisons on the title, a number, the document
 and a symbol, and requires a symbol suffix in the rendered class.
+
+Iteration 126. All 133 patches applied to the pinned source. Added
+a required frame test covering a truncated type operand, linked Boolean
+result, out-of-range constant and missing linked handler.
+
+Iteration 127. WebCore HTTP passed in build/webcore-network/qemu125-cell.
+The green ff17b890 script pixel requires the optimized comparisons and
+the symbol suffix. Checkbox repaint, mutable click closure and cleanup
+passed with the targeted interpreter rebuild, existing WebCore objects
+without Web Audio and the extended-watchdog test kernel. The separate
+frame run printed the new marker once and stalled after the WTF checks.
+
+Iteration 128. A fresh disk retry with the same frame binary passed
+all 61 required checks on both application loads. Evidence is in
+build/webcore-network/frames126-retry/result.json. The cause of the
+first stall remains undiagnosed.
+
+Iteration 129. Implemented op_new_reg_exp in the managed interpreter
+and registered purecap-jsc-regexp.patch. The linked handler checks the
+constant is a RegExp and creates a fresh RegExpObject per evaluation.
+The HTTP page writes lastIndex on one literal instance and requires a
+second evaluation of the same literal to start at zero.
+
+Iteration 130. Verified all 134 patches against the pinned source.
+Added a required frame regression for a missing factory, invalid
+destination, numeric pattern constant, exact returned capability and
+a factory returning undefined.
+
+Iteration 131. WebCore HTTP passed in build/webcore-network/qemu129-regexp.
+The script pixel ff17b890 requires the re2-0 suffix from independent
+lastIndex values. Repaint, click closure and cleanup also passed. This
+targeted rebuild reused WebCore objects with Web Audio disabled and
+the extended-watchdog test kernel. The frame suite printed the regexp
+marker once before stalling after the WTF checks.
+
+Iteration 132. The fresh disk retry passed all 62 required checks
+on both application loads with the same binary. The regexp marker
+appears twice in build/webcore-network/frames130-retry/serial.log.
+The first stall remains unexplained. This test covers literal allocation
+and independent state. Pattern matching is still unverified.

@@ -659,8 +659,9 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			|| opcode == Opcode::op_put_to_scope || opcode == Opcode::op_to_string
 			|| opcode == Opcode::op_to_property_key || opcode == Opcode::op_to_property_key_or_number
 			|| opcode == Opcode::op_to_primitive || opcode == Opcode::op_create_lexical_environment
-			|| opcode == Opcode::op_get_parent_scope || opcode == Opcode::op_new_array_buffer || opcode == Opcode::op_spread) {
+			|| opcode == Opcode::op_new_reg_exp || opcode == Opcode::op_get_parent_scope || opcode == Opcode::op_new_array_buffer || opcode == Opcode::op_spread) {
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_spread)] == 2);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_new_reg_exp)] == 2);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_new_array_buffer)] == 4);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_create_lexical_environment)] == 4);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_get_parent_scope)] == 2);
@@ -693,7 +694,8 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			auto base = source ? source->read(frame, constants) : std::nullopt;
 			if (!isPurecapExecutionValue(base) || (!store && (!first || !first->canWrite(frame))))
 				return { Status::InvalidOperand, start, std::nullopt };
-			if (opcode == Opcode::op_new_array_buffer && (source->frameSlot() || !base->isCell()))
+			if ((opcode == Opcode::op_new_array_buffer || opcode == Opcode::op_new_reg_exp)
+				&& (source->frameSlot() || !base->isCell()))
 				return { Status::InvalidOperand, start, std::nullopt };
 			JSValue value = jsUndefined();
 			if (store || opcode == Opcode::op_get_by_val || opcode == Opcode::op_in_by_val || opcode == Opcode::op_del_by_val) {
@@ -719,7 +721,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 						continue;
 					}
 				}
-				if (!isPurecapExecutionValue(result))
+				if (!isPurecapExecutionValue(result) || (opcode == Opcode::op_new_reg_exp && !result.isCell()))
 					return { Status::CallFailed, start, std::nullopt };
 				if (!store && !first->write(frame, result))
 					return { Status::InvalidOperand, start, std::nullopt };

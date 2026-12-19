@@ -923,6 +923,8 @@ WEBKIT_APPLICATION_CHECKS = --require-marker 'newlib WTF CompactVariant preserve
 	--require-marker 'newlib JSC finally rethrows preserve the original exception payload' \
 	--require-marker 'newlib JSC temporal dead zone checks distinguish Empty from undefined' \
 	--require-marker 'newlib JSC linked typeof preserves cell and type string capabilities' \
+	--require-marker 'newlib JSC cell type checks validate operands before linked dispatch' \
+	--require-marker 'newlib JSC regexp literals validate constants and allocation results' \
 	--require-marker 'newlib JSC C-loop host calls activate and release typed callee frames' \
 	--require-marker 'newlib JSC native callees preserve capabilities without becoming GC roots' \
 	--require-marker 'newlib JSC pending callee frames support commit discard and root tracing' \

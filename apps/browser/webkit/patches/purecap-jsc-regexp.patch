@@ -1,0 +1,13 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -44,0 +45 @@
++#include "RegExpObject.h"
+@@ -398,0 +400,8 @@
++            }
++            if (opcode == PurecapOpcode::op_new_reg_exp) {
++                auto* pattern = dynamicDowncast<RegExp>(base);
++                if (!pattern)
++                    return { };
++                // Each evaluation owns a fresh lastIndex, even with a shared pattern.
++                constexpr bool legacyFeaturesEnabled = true;
++                return JSValue(RegExpObject::create(vm, global->regExpStructure(), pattern, legacyFeaturesEnabled));

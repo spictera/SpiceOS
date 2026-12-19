@@ -587,7 +587,8 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
                 return { };
             if (opcode == PurecapOpcode::op_typeof)
                 return JSValue(state.calleeConstant);
-            return jsBoolean(opcode == PurecapOpcode::op_typeof_is_function);
+            return jsBoolean(opcode == PurecapOpcode::op_typeof_is_function
+                || opcode == PurecapOpcode::op_is_cell_with_type);
         }
     };
     state.function.properties = &typeAccess;
@@ -603,6 +604,51 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     }
     typeBody[1] = FirstConstantRegisterIndex8;
     CHECK(run(100).status == Status::InvalidOperand);
+    auto cellTypeBody = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_is_cell_with_type), 0xff, receiverIndex, 0,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    state.function.code = std::span(cellTypeBody).first(3);
+    CHECK(run(100).status == Status::Truncated);
+    state.function.code = cellTypeBody;
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->isBoolean() && result.value->asBoolean());
+    cellTypeBody[2] = receiverIndex + 1;
+    CHECK(run(100).status == Status::InvalidOperand);
+    cellTypeBody[2] = receiverIndex;
+    state.function.properties = nullptr;
+    CHECK(run(100).status == Status::UnsupportedOpcode);
+    std::puts("newlib JSC cell type checks validate operands before linked dispatch");
+    auto regexpBody = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_new_reg_exp), 0xff, receiverIndex,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    state.function.code = regexpBody;
+    CHECK(run(100).status == Status::UnsupportedOpcode);
+    ObjectState regexpState { calleeConstant };
+    PurecapPropertyAccess regexpAccess {
+        &regexpState, 0, nullptr,
+        [](void* context, size_t offset, PurecapOpcode opcode, JSValue pattern, JSValue) -> JSValue {
+            auto& factory = *static_cast<ObjectState*>(context);
+            ++factory.allocations;
+            if (offset || opcode != PurecapOpcode::op_new_reg_exp || !pattern.isCell())
+                return { };
+            return factory.object ? JSValue(factory.object) : jsUndefined();
+        }
+    };
+    state.function.properties = &regexpAccess;
+    regexpBody[1] = FirstConstantRegisterIndex8;
+    CHECK(run(100).status == Status::InvalidOperand);
+    regexpBody[1] = 0xff;
+    regexpBody[2] = FirstConstantRegisterIndex8 + 1;
+    CHECK(run(100).status == Status::InvalidOperand && !regexpState.allocations);
+    regexpBody[2] = receiverIndex;
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    regexpState.object = nullptr;
+    CHECK(run(100).status == Status::CallFailed && regexpState.allocations == 2);
+    std::puts("newlib JSC regexp literals validate constants and allocation results");
     state.function.properties = &objectAccess;
     std::puts("newlib JSC linked typeof preserves cell and type string capabilities");
     auto accessorBody = std::to_array<uint8_t>({
