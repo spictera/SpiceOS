@@ -1954,3 +1954,84 @@ Iteration 110. Added a managed-frame regression that rethrows the
 internal exception register from a child handler. The caller must
 recover the original payload with its exact CHERI capability. A second
 case rejects an empty payload supplied by a faulty catch callback.
+
+Iteration 111. CHERI QEMU passed all 58 required runtime checks on
+both application loads, including the new finally rethrow regression.
+The focused frame test reused existing runtime objects. Evidence is
+in build/webcore-network/frames110-finally/result.json and serial.log.
+
+Iteration 112. The first HTTP run with finally loaded the page and
+painted the stylesheet and image, but the script pixel stayed ff555555.
+The frame regression passes in isolation. The browser path still needs
+diagnosis. See build/webcore-network/qemu109-finally/serial.log.
+
+Iteration 113. The trace in build/webcore-network/qemu110 stopped
+at offset 4 on op_mov. JavaScriptCore initializes the finally completion
+register from an Empty constant. The interpreter now allows that move
+into a local only. Added checks for resetting an initialized local,
+rejecting an argument destination and rejecting a return of Empty.
+
+Iteration 114. The rebuilt frame test passed all 58 required markers
+on both CHERI QEMU loads, including the Empty initialization and
+rejection cases in the value predicate tests. See
+build/webcore-network/frames113-finally/result.json.
+
+Iteration 115. The WebCore HTTP test passed in CHERI QEMU. The green
+script pixel ff17b890 requires the caller to read the original TypeError
+and the suffix written by finally. Checkbox repaint, mutable click
+closure and application cleanup also passed. This targeted interpreter
+rebuild reused existing WebCore objects with Web Audio disabled and
+the extended-watchdog test kernel. Evidence is in
+build/webcore-network/qemu113-finally/serial.log.
+
+Iteration 116. Added op_check_tdz to the managed interpreter and wired
+it to JavaScriptCore's ReferenceError factory. Empty bindings route
+through the existing exception handlers. The HTTP fixture now requires
+both a caught early read and a successful initialized read of a local let.
+
+Iteration 117. All 132 patches applied to the pinned source. Added
+a required frame test for missing error construction, uncaught and
+caller-caught TDZ errors, initialized undefined and invalid registers.
+
+Iteration 118. Validate the TDZ error capability before decoding it
+as a JavaScript value. A frame regression supplies an untagged pointer
+and requires ExceptionUnavailable without entering the caller's catch.
+
+Iteration 119. All 59 required runtime markers passed on both CHERI
+QEMU loads in build/webcore-network/frames117-tdz. The initial HTTP
+run stalled at Workbench startup before loading the test application.
+Started a fresh disk run with the capability validation included.
+
+Iteration 120. The fresh WebCore HTTP run passed in CHERI QEMU.
+The script pixel ff17b890 requires ReferenceError on the early read
+and ready after initialization. Checkbox repaint, mutable click closure
+and application cleanup passed. The targeted interpreter rebuild reused
+WebCore objects with Web Audio disabled and the extended-watchdog
+kernel. See build/webcore-network/qemu118-tdz/serial.log.
+
+Iteration 121. Added op_typeof to PurecapCLoopSlice.h and registered
+purecap-jsc-typeof.patch in tools/build_webkit_runtime.py. Linked code
+uses JavaScriptCore for type strings and optimized object, function and
+undefined comparisons. The HTTP fixture now checks a live document,
+a JavaScript function, the page title and a number.
+
+Iteration 122. All 133 patches applied to the pinned source. Added
+a required frame test for exact input and output capabilities, the
+three optimized typeof comparisons and an invalid destination.
+
+Iteration 123. CHERI QEMU passed all 60 required runtime checks on
+both application loads. The new linked typeof marker appeared twice
+in build/webcore-network/frames122-typeof/serial.log.
+
+Iteration 124. WebCore HTTP passed in CHERI QEMU. The green script
+pixel ff17b890 requires the object-function-string-number suffix and
+successful typeof comparisons. Checkbox repaint, mutable click closure
+and application cleanup passed. The targeted build reused existing
+WebCore objects with Web Audio disabled and the extended-watchdog
+kernel. See build/webcore-network/qemu121-typeof/serial.log.
+
+Iteration 125. Added op_is_cell_with_type to the managed interpreter.
+The linked handler checks the cell tag before comparing its runtime
+type with the pinned instruction's JSType. The page now checks string,
+symbol and bigint comparisons on the title, a number, the document
+and a symbol, and requires a symbol suffix in the rendered class.

@@ -1,6 +1,9 @@
 --- a/Source/JavaScriptCore/llint/LLIntCLoop.h
 +++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
-@@ -584,0 +585,25 @@
+@@ -584,0 +585,28 @@
++    calls.createTDZError = [](void* context) -> JSCell* {
++        return createTDZError(static_cast<JSGlobalObject*>(context));
++    };
 +    calls.pendingException = [](void* context) -> std::optional<JSValue> {
 +        auto& vm = static_cast<JSGlobalObject*>(context)->vm();
 +        auto scope = DECLARE_THROW_SCOPE(vm);

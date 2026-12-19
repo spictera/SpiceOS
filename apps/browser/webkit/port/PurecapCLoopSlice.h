@@ -161,6 +161,7 @@ struct PurecapBytecodeCalls {
 	bool (*prepare)(void*, JSCell*, PurecapLinkedCode&, const PurecapBytecodeFunction*&) { nullptr };
 	// Inspect without clearing. The caller may own the matching catch handler.
 	std::optional<JSValue> (*pendingException)(void*) { nullptr };
+	JSCell* (*createTDZError)(void*) { nullptr };
 };
 
 inline bool isPurecapExecutionValue(const std::optional<JSValue>& value)
@@ -451,6 +452,23 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			continue;
 		}
 
+		if (opcode == Opcode::op_check_tdz) {
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_check_tdz)] == 1);
+			auto source = Operand::decode(code.subspan(payload, operandBytes), width);
+			auto value = source ? source->read(frame, constants) : std::nullopt;
+			if (isPurecapExecutionValue(value))
+				continue;
+			if (!value || !value->isEmpty())
+				return { Status::InvalidOperand, start, std::nullopt };
+			auto* error = bytecodeCalls.createTDZError ? bytecodeCalls.createTDZError(bytecodeCalls.context) : nullptr;
+			auto encoded = EncodedJSValue::tryCell(error);
+			if (!encoded)
+				return { Status::ExceptionUnavailable, start, std::nullopt };
+			if (auto failure = routeException({ Status::Threw, start, JSValue::decode(*encoded) }, start))
+				return *failure;
+			continue;
+		}
+
 		if (opcode == Opcode::op_catch) {
 			if (!pendingException)
 				return { Status::InvalidExceptionHandler, start, std::nullopt };
@@ -628,7 +646,12 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			continue;
 		}
 
-		if (opcode == Opcode::op_resolve_scope || opcode == Opcode::op_get_from_scope
+		// Standalone frames can classify primitives without a VM. Linked
+		// code uses JSC metadata for callable objects and host objects.
+		bool linkedTypeTest = properties && properties->access && (opcode == Opcode::op_typeof_is_object
+			|| opcode == Opcode::op_typeof_is_function || opcode == Opcode::op_typeof_is_undefined);
+		if (opcode == Opcode::op_typeof || opcode == Opcode::op_is_cell_with_type || linkedTypeTest
+			|| opcode == Opcode::op_resolve_scope || opcode == Opcode::op_get_from_scope
 			|| opcode == Opcode::op_in_by_id || opcode == Opcode::op_in_by_val
 			|| opcode == Opcode::op_del_by_id || opcode == Opcode::op_del_by_val
 			|| opcode == Opcode::op_get_by_val || opcode == Opcode::op_get_by_id || opcode == Opcode::op_put_by_id
@@ -641,6 +664,8 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_new_array_buffer)] == 4);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_create_lexical_environment)] == 4);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_get_parent_scope)] == 2);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_typeof)] == 2);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_is_cell_with_type)] == 3);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_to_string)] == 2);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_to_primitive)] == 2);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_to_property_key)] == 2);
@@ -1047,6 +1072,13 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 		bool updatesInPlace = opcode == Opcode::op_inc || opcode == Opcode::op_dec;
 		auto source = updatesInPlace ? first : Operand::decode(code.subspan(payload + operandBytes, operandBytes), width);
 		auto value = source ? source->read(frame, constants) : std::nullopt;
+		// FinallyContext initializes its completion value with moveEmptyValue.
+		// Keep this sentinel confined to locals, never arguments or this.
+		if (opcode == Opcode::op_mov && value && value->isEmpty() && !source->frameSlot()) {
+			if (first->frameSlot().value_or(0) >= 0 || !first->write(frame, *value))
+				return { Status::InvalidOperand, start, std::nullopt };
+			continue;
+		}
 		bool testingEmptySlot = opcode == Opcode::op_is_empty && value && value->isEmpty();
 		if (!testingEmptySlot && !isPurecapExecutionValue(value))
 			return { Status::InvalidOperand, start, std::nullopt };

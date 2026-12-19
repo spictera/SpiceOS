@@ -1,0 +1,14 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -331,0 +332,8 @@
++            if (opcode == PurecapOpcode::op_typeof)
++                return JSValue(jsTypeStringForValue(global, base));
++            if (opcode == PurecapOpcode::op_typeof_is_object)
++                return jsBoolean(jsTypeofIsObject(global, base));
++            if (opcode == PurecapOpcode::op_typeof_is_function)
++                return jsBoolean(jsTypeofIsFunction(global, base));
++            if (opcode == PurecapOpcode::op_typeof_is_undefined)
++                return jsBoolean(base.isUndefined() || (base.isCell() && base.asCell()->structure()->masqueradesAsUndefined(global)));
+@@ -336,0 +345,2 @@
++            if (opcode == PurecapOpcode::op_is_cell_with_type)
++                return jsBoolean(base.isCell() && base.asCell()->type() == pc->as<OpIsCellWithType>().m_type);
