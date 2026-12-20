@@ -163,8 +163,14 @@ static int Grow(void *context,int compressed,char **buffer,size_t *capacity,size
 }
 
 static char *grown[2];
+static unsigned body_growths;
 static int GrowTracked(void *context,int compressed,char **buffer,size_t *capacity,size_t minimum)
 {
+	if(!compressed)
+	{
+		body_growths++;
+		if(context && body_growths == 1)return HTTP_ELIMIT;
+	}
 	int e = Grow(context,compressed,buffer,capacity,minimum);
 	if(!e)grown[compressed] = *buffer;
 	return e;
@@ -309,6 +315,7 @@ static void TestGrowth(void)
 		calls = closes = 0;
 		sent[0] = 0;
 		grown[0] = malloc(33);
+		body_growths = 0;
 		grown[1] = malloc(17);
 		HttpTransport io = {
 			.connect          = Connect,
@@ -321,6 +328,21 @@ static void TestGrowth(void)
 		};
 		assert(HttpFetch(&io,"http://example.com/",grown[0],32,&result) == 0);
 		assert(result.length == 32769 && grown[0][32768] == 'x');
+#ifdef TEST_WEBCORE_HTTP
+		assert(body_growths == 1);
+		/* Reject the speculative reservation and require normal growth
+		 * to recover using the original buffer. */
+		free(grown[0]);
+		free(grown[1]);
+		calls = closes = body_growths = 0;
+		sent[0] = 0;
+		grown[0] = malloc(33);
+		grown[1] = malloc(17);
+		io.encoded = (unsigned char *)grown[1];
+		io.context = &body_growths;
+		assert(HttpFetch(&io,"http://example.com/",grown[0],32,&result) == 0);
+		assert(body_growths > 1 && result.length == 32769 && grown[0][32768] == 'x');
+#endif
 		free(grown[0]);
 		free(grown[1]);
 	}

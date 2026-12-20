@@ -39,6 +39,14 @@ cover main document retrieval, frame setup, parsing with synchronous
 resources and scripts, explicit layout and paint. They exclude LVGL
 presentation. Compare cold loads and reloads separately.
 
+The profiler counts synchronous native fetches in `requests` (one call
+can follow redirects). Their elapsed time in `fetch_ms` includes the
+`gzip_ms` spent decoding compressed bodies. Both times are already included
+in the phase time. The `gzip_calls` field includes retries. The HTTP desktop
+fixture expects four fetches and one gzip decode for its large stylesheet.
+Subtract `fetch_ms` from the parsing phase to estimate the remaining work,
+which still combines parsing, script execution and other WebCore activity.
+
 Run `make test-spicenet-builtin` to open the same HTTP fixture with the
 standard Workbench and no installed WebCore renderer. The serial line
 `Browser: NetSurf page realloc=… moved=… copied_bytes=…` counts Workbench

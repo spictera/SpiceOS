@@ -2267,3 +2267,18 @@ The profiled WebKit desktop passed the same HTTP fixture, history,
 resizing, scrolling and checkbox interactions in `build/spicenet/comparison1`.
 The renderer recorded 110 newlib realloc calls and 12 moves during the
 downloaded page phases. Workbench and WebCore report different scopes.
+
+### Synchronous fetch and gzip profiling, 2026-12-20
+
+The standalone test in `build/spicenet/gzip1` passed using the cached
+Web Audio-disabled archives. The HTTP fixture used four native fetches.
+The three subresource fetches took 1,901 ms of the 18,317 ms parsing
+phase, including one 470 ms gzip decode of the large stylesheet.
+The remaining 16,416 ms includes parser and script work. The downloaded
+page recorded 110 newlib realloc calls and 12 moves. Initialization took
+39,702 ms after loading the renderer. These guest measurements do not
+establish an end-to-end speedup or predict public site performance.
+
+The HTTP reader now treats the gzip trailer size as an optional allocation
+hint up to 1 MiB. The host HTTP tests verified one successful growth and
+recovery after a failed speculative allocation, with full validation retained.

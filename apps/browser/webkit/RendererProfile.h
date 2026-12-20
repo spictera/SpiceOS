@@ -19,23 +19,60 @@ extern "C" void* __wrap__realloc_r(_reent* context, void* pointer, size_t bytes)
 	return next;
 }
 
+extern "C" {
+#include "port/resources/SpiceOSFetch.h"
+#include "port/resources/SpiceOSGzip.h"
+int __real_spiceOSFetchURL(const char*, char**, HttpResult*);
+int __real_BrowserGzipDecode(const void*, size_t, void*, size_t, size_t*);
+}
+
+static unsigned long profileMilliseconds()
+{
+	timespec t { };
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1000UL + t.tv_nsec / 1000000;
+}
+
+// The port currently performs synchronous fetches on the renderer task.
+static unsigned long fetchTime;
+static unsigned long gzipTime;
+static unsigned fetchCount;
+static unsigned gzipCount;
+
+extern "C" int __wrap_BrowserGzipDecode(const void* input, size_t length, void* out, size_t limit, size_t* written)
+{
+	auto start = profileMilliseconds();
+	int result = __real_BrowserGzipDecode(input, length, out, limit, written);
+	gzipTime += profileMilliseconds() - start;
+	++gzipCount;
+	return result;
+}
+
+extern "C" int __wrap_spiceOSFetchURL(const char* url, char** body, HttpResult* result)
+{
+	auto start = profileMilliseconds();
+	int status = __real_spiceOSFetchURL(url, body, result);
+	fetchTime += profileMilliseconds() - start;
+	++fetchCount;
+	return status;
+}
+
 class RendererProfile {
-	static unsigned long now()
-	{
-		timespec t { };
-		clock_gettime(CLOCK_MONOTONIC, &t);
-		return t.tv_sec * 1000UL + t.tv_nsec / 1000000;
-	}
-	unsigned long start = now();
+	unsigned requests = fetchCount;
+	unsigned decodes = gzipCount;
+	unsigned long fetching = fetchTime;
+	unsigned long decoding = gzipTime;
+	unsigned long start = profileMilliseconds();
 	unsigned calls = __atomic_load_n(&reallocCalls, __ATOMIC_RELAXED);
 	unsigned moves = __atomic_load_n(&reallocMoves, __ATOMIC_RELAXED);
 public:
 	void phase(const char* label)
 	{
-		auto elapsed = now() - start;
+		auto elapsed = profileMilliseconds() - start;
 		unsigned count = __atomic_load_n(&reallocCalls, __ATOMIC_RELAXED) - calls;
 		unsigned moved = __atomic_load_n(&reallocMoves, __ATOMIC_RELAXED) - moves;
-		printf("WebCore profile %s ms=%lu realloc=%u moved=%u\n", label, elapsed, count, moved);
+		printf("WebCore profile %s ms=%lu realloc=%u moved=%u requests=%u fetch_ms=%lu gzip_calls=%u gzip_ms=%lu\n",
+			label, elapsed, count, moved, fetchCount - requests, fetchTime - fetching, gzipCount - decodes, gzipTime - decoding);
 		*this = RendererProfile { };
 	}
 };

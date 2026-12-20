@@ -751,6 +751,17 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 	}
 	if(gzip)
 	{
+		/* ISIZE describes only the last gzip member, modulo 2^32. Use
+		 * it as a bounded hint so common responses inflate just once.
+		 * Leave fixed buffers alone and retain growth and CRC checks. */
+		if(io->reserve && result->length >= 18)
+		{
+			const unsigned char *tail = (const unsigned char *)received + result->length - 4;
+			uint32_t hint = (uint32_t)tail[0] | ((uint32_t)tail[1] << 8)
+				| ((uint32_t)tail[2] << 16) | ((uint32_t)tail[3] << 24);
+			if(hint > cap && hint <= 1024u * 1024u)
+				(void)Reserve(io,0,&body,&cap,hint);
+		}
 		size_t decoded = 0;
 		for(;;)
 		{

@@ -1100,6 +1100,15 @@ static void TogglePlainView(lv_event_t *event)
 	LoadNextResource();
 }
 
+int BrowserViewWebKitEnabled(void)
+{
+#ifdef SPICEOS_WEBKIT_BROWSER
+	return 1;
+#else
+	return 0;
+#endif
+}
+
 void BrowserViewCreate(lv_obj_t *parent)
 {
 	if(address)return;
