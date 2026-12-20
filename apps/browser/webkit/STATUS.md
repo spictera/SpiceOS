@@ -2191,3 +2191,33 @@ their declarations and verified independent state in two returned
 closures. The script pixel was ff17b890 and both click checks passed.
 The targeted build reused Web Audio-disabled archives and the extended
 watchdog kernel. See build/webcore-network/functions/run1/result.json.
+
+Callability and discarded results. The HTTP fixture catches TypeError
+for a missing method, a plain object and a number. It verifies that
+argument evaluation runs once and a subsequent valid call succeeds.
+Both loads passed make test-webkit-application. The targeted WebCore
+build reused Web Audio-disabled archives and the extended watchdog
+kernel. The traced and untraced runs both passed. The untraced run
+painted ff17b890 and passed both click checks. See
+build/webcore-network/callable/run3/result.json.
+
+### Standalone SpiceNet desktop, 2026-12-20
+
+The opt-in Workbench build loaded /System/WebCore from a new SpiceFS disk
+without the NewlibTest startup probes. The QEMU desktop test passed local
+navigation, history, scrolling, an HTTP redirect, CSS, PNG and JavaScript
+loading, and two checkbox clicks. Results and screenshots are under
+`build/spicenet/run1/`. The standalone renderer reused cached WebCore
+archives with Web Audio disabled and the updated JSC interpreter object.
+The original document smoke probe also compiled with the shared page code.
+A clean upstream rebuild and interactive QEMU launch remain unverified.
+
+### Live window sizing, 2026-12-20
+
+The v2 session passes the page dimensions to WebCore and uses WC_RESIZE
+to lay out the existing document again. On the 640 × 480 desktop the CSS
+50% header measured 267 px, 311 px maximized, then 267 px restored.
+History, link activation, scrolling, HTTP resources and both checkbox
+clicks passed after resizing. See `build/spicenet/width1/result.json`
+and the webcore, maximized and restored PPM screenshots alongside it.
+The test used the cached Web Audio-disabled archives.

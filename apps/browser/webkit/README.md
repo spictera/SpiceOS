@@ -5,10 +5,30 @@ CHERI QEMU smoke application evaluated JavaScript, completed a full collection,
 and evaluated a second script. See [the port status](STATUS.md) and
 [the purecap audit](PURECAP.md) for the tested boundary.
 
-The WebCore port starts with the Platform Abstraction Layer. The first rendering
-milestone is a local HTML/CSS page rendered in software through Workbench,
-including input and viewport updates. Workbench uses the existing browser while
-the port progresses through rendering, navigation, and resource loading.
+## Try WebCore in SpiceNet
+
+Run `make run-spicenet-webkit` to build the experimental desktop and open
+QEMU. Open SpiceNet from the Workbench dock and enter `about:webkit`.
+The browser loads `/System/WebCore` in a worker task on first use. The
+latest web address entered during startup is replayed when loading finishes.
+Ending the session with `about:webkit/stop` requires a reboot to restart it.
+
+Use `make test-spicenet-webkit` for the automated desktop test. Both targets
+create a fresh 160 MiB disk under `build/spicenet/run-*/` and leave the
+regular desktop and disk alone. To reuse an existing renderer, append
+`SPICENET_RENDERER=path/to/webcore.bin` to either command.
+
+Workbench provides the LVGL controls. WebCore lays out the live document
+at the content width (up to 1024 pixels) and repaints on window resize
+without reloading. The surface height follows the content area within
+480–768 pixels. LVGL scrolls this surface. Longer pages can still be clipped.
+The offline preview keeps its original 320 × 180 format. Rebuild Workbench
+and the renderer together for the v2 session layout.
+
+The desktop test covers maximize and restore, local HTTP, links, history, scrolling and
+JavaScript checkbox interactions. The renderer still uses test platform
+strategies and runs as a trusted task. Use controlled pages only. General
+HTTPS browsing and editable forms remain unverified.
 
 `make configure-webkit-spiceos` builds WTF with the staged SpiceOS toolchain.
 `make build-javascriptcore-spiceos` also attempts the upstream JavaScriptCore
@@ -51,12 +71,6 @@ WebCore archive. The build log and report are written under
   operations and the legacy substitutions in `fold_replay.py` remain unaudited.
   Supplying legacy tags or shrinking the purecap slot size does not establish
   a safe executable interpreter.
-
-The browser integration target remains **LVGL chrome and input with WebCore
-software-rendered pixels**, not LVGL labels standing in for HTML rendering.
-No WebCore surface, JavaScript source evaluation, live collection, or new
-LVGL/WebKit browser has been verified yet. Require loaded script/GC tests
-before wiring WebCore into Workbench.
 
 ### Isolated JSC continuation
 The missing inputs are now available in a separate, clean pinned sparse
