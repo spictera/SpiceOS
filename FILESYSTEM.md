@@ -114,6 +114,37 @@ each object's metadata. Exec authenticates application IDs on messages. The
 registry, managed launch path, and Workbench prompt described here are
 proposed interfaces.
 
+### Stable application identity
+
+The runtime application ID is only a task credential: `ExecSetTaskCredentials`
+is now callable only by the kernel task, and `ExecAddTaskOnHart` makes children
+inherit the creator's `(user, group, application)` triple, so a program loaded
+inside the Workbench currently runs as `WORKBENCH_APPLICATION_ID` (1003) and
+nothing else. SpiceFS never trusts an application ID from a message payload; it
+reads it back from Exec's kernel-captured message credentials.
+
+For an ID to survive a reboot and a reinstall, it must come from storage that
+already outlives the executable, not from a per-boot counter:
+
+- SpiceFS assigns every object a 64-bit `object_id` on creation and keeps it
+  across a metadata refresh (`install_workbench.py` preserves `object_id` when
+  the same path is updated), renames, and reboots. The executable's own
+  `object_id` is therefore a natural, verifiable app identity that needs no
+  new on-disk format.
+- Alternatively keep an explicit registry file (for example
+  `/ENVARC/sys/apps.prefs`) with `{ app_id, path, object_id, digest }` rows,
+  written once at install and looked up by the launcher on every start. The
+  registry is the only writer of those IDs; the launcher verifies the digest
+  and sets `NOTIFICATION_MANAGED_BIT | app_id` on the new task with
+  `ExecSetTaskCredentials` before starting it.
+- Reserve the ID range: 0 is the kernel/idle identity, 1001/100 is the
+  Workbench user/group, 1003 the Workbench application. Allocate application
+  IDs outside those reserved values and mark a retired ID in the registry
+  rather than reusing it, since metadata ACLs persist per `app_id`.
+- Run each application in its own task so the ID is per app rather than per
+  Workbench; that is the prerequisite that lets SpiceFS's persistent
+  `allowed_applications` / `deny_applications` entries match by app.
+
 ### Register and launch applications
 
 - Give each registered application a permanent, nonzero 64-bit ID allocated
