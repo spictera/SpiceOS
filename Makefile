@@ -384,7 +384,7 @@ build/installer/package.o: installer/package.c installer/package.h libraries/dos
 $(WORKBENCH_BUILD)/package.o: installer/package.c installer/package.h libraries/dos_library.h | $(WORKBENCH_BUILD)
 	$(CC) $(WB_CFLAGS) -c $< -o $@
 
-$(WORKBENCH_BUILD)/lvgl_desktop.o: workbench/src/spice_commands.inc workbench/src/spice_shell.inc installer/package.h
+$(WORKBENCH_BUILD)/lvgl_desktop.o: workbench/src/spice_commands.inc workbench/src/spice_shell.inc workbench/src/desktop_settings.inc workbench/src/consent_prompt.inc installer/package.h apps/whisper/voice.h
 exec.o: installer/package.h
 
 kernel.elf: $(KERNEL_OBJECTS) filesystem_service.bin networking_service.bin kernel.ld

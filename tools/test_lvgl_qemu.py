@@ -364,6 +364,27 @@ def main():
                 wait_for(lambda:'Workbench: location settings applied' in serial.read_text(),'manual location saved')
                 assert struct.unpack('<IiiiiI',saved_record('location-'))==(0x4c4f4331,1,1,0,0,1000)
                 capture('location-enabled')
+                # Voice Control panel: scroll the preference sidebar to the last
+                # subject and bind a command to a different desktop action.
+                click(141,112)
+                move(141,180)
+                for _ in range(4):hmp('mouse_move 0 0 -3');time.sleep(.1)
+                settle()
+                click(141,290)
+                wait_for(lambda:'Workbench: voice control panel opened' in serial.read_text(),'voice control panel')
+                settle();capture('voice-preferences')
+                # Rebind "open notepad" (second row) to the first action
+                # ("Disabled") via its dropdown, save, and check the record.
+                click(360,190)
+                settle();click(340,230)
+                settle();click(285,318)
+                wait_for(lambda:'Workbench: voice action preferences applied' in serial.read_text(),'voice action preferences saved')
+                voice_record=saved_record('voice-')
+                # struct { uint32 magic; uint8 action[13]; } with 3 bytes of
+                # trailing alignment padding as stored on disk.
+                assert len(voice_record)==20 and struct.unpack_from('<I',voice_record)[0]==0x564f4331
+                assert voice_record[4:17]==bytes([0,1]+list(range(3,14))),voice_record[4:17]
+                assert voice_record[17:]==bytes(3)
                 process.terminate();process.wait(timeout=5)
                 serial.rename(work/'serial-first-boot.log')
                 process=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=log,stderr=log,text=True)
