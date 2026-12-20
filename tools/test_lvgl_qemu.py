@@ -372,7 +372,7 @@ def main():
                 for _ in range(16):hmp('mouse_move 0 0 -3');time.sleep(.05)
                 settle()
                 capture('voice-sidebar-bottom')
-                click(141,180)
+                click(141,196)
                 wait_for(lambda:'Workbench: voice control panel opened' in serial.read_text(),'voice control panel')
                 settle();capture('voice-preferences')
                 # Rebind "open notepad" (second row) to the first action

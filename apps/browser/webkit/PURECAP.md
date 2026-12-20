@@ -493,6 +493,11 @@ The interpreter preserves the returned capability without reading heap
 metadata itself. The frame probe uses opaque cells and a mock type check.
 Cell addition
 uses JavaScriptCore's addition rules, including string concatenation.
+When either operand is a cell, subtraction, multiplication, division,
+remainder, exponentiation, binary bitwise operations and shifts use
+JavaScriptCore's helpers in source operand order. They require a Number
+or VM-verified BigInt result. Unsigned right shift accepts only Number
+results. Primitive pairs still use the local numeric path.
 These operations check the destination before invoking user code and route
 conversion exceptions through the active bytecode handler.
 Arithmetic preserves signed zero, infinities, and

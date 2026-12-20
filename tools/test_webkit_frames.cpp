@@ -881,9 +881,12 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
         byte(PurecapOpcode::op_catch), 0xff, 0xfe, 0,
         byte(PurecapOpcode::op_ret), 0xfe
     });
+    auto divideBody = addBody;
+    divideBody[0] = byte(PurecapOpcode::op_div);
     state.function.locals = 2;
     state.function.handlers = relHandlers;
-    for (auto body : { std::span<const uint8_t>(numberBody), std::span<const uint8_t>(numericBody), std::span<const uint8_t>(addBody) }) {
+    for (auto body : { std::span<const uint8_t>(numberBody), std::span<const uint8_t>(numericBody),
+             std::span<const uint8_t>(addBody), std::span<const uint8_t>(divideBody) }) {
         state.function.code = body;
         result = executePurecapSlice(caller, arguments, 3, callerConstants, 0, 100, {}, safepoint, {}, relResolver);
         CHECK(result.status == Status::Returned && result.value && result.value->isCell());
@@ -931,6 +934,59 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     CHECK(run(100).status == Status::InvalidOperand);
     CHECK(relState.calls == 7);
     std::puts("newlib JSC linked ToNumeric preserves VM-verified BigInt capabilities");
+    // Exercise both operand orders. Only one side needs heap coercion.
+    relAccess.access = [](void* context, size_t offset, PurecapOpcode opcode, JSValue left, JSValue right) -> JSValue {
+        auto& s = *static_cast<RelationalState*>(context);
+        ++s.calls;
+        if (offset || opcode != s.expectedOp)
+            return { };
+        auto cell = s.left ? left : right;
+        auto number = s.left ? right : left;
+        if (!cell.isCell() || !__builtin_cheri_equal_exact(cell.asCell(), s.left ? s.left : s.right)
+            || !number.isInt32() || number.asInt32() != 7)
+            return { };
+        return s.result;
+    };
+    constexpr uint8_t sevenIndex = FirstConstantRegisterIndex8 + 1;
+    const struct { PurecapOpcode op; unsigned length; } binaryCases[] = {
+        { PurecapOpcode::op_sub, 6 }, { PurecapOpcode::op_mul, 6 }, { PurecapOpcode::op_div, 6 },
+        { PurecapOpcode::op_mod, 4 }, { PurecapOpcode::op_pow, 4 },
+        { PurecapOpcode::op_bitand, 6 }, { PurecapOpcode::op_bitor, 6 }, { PurecapOpcode::op_bitxor, 6 },
+        { PurecapOpcode::op_lshift, 5 }, { PurecapOpcode::op_rshift, 5 }, { PurecapOpcode::op_urshift, 4 }
+    };
+    for (auto [op, length] : binaryCases) {
+        std::array<uint8_t, 8> body { byte(op), 0xff, receiverIndex, sevenIndex };
+        body[length] = byte(PurecapOpcode::op_ret);
+        body[length + 1] = 0xff;
+        state.function.code = std::span<const uint8_t>(body).first(length + 2);
+        relState.expectedOp = op;
+        relState.left = callee;
+        relState.result = JSValue(23);
+        result = run(100);
+        CHECK(result.status == Status::Returned && result.value && result.value->asInt32() == 23);
+        body[2] = sevenIndex;
+        body[3] = FirstConstantRegisterIndex8;
+        relState.left = nullptr;
+        result = run(100);
+        CHECK(result.status == Status::Returned && result.value && result.value->asInt32() == 23);
+        relState.result = JSValue(calleeConstant);
+        result = run(100);
+        if (op == PurecapOpcode::op_urshift)
+            CHECK(result.status == Status::CallFailed);
+        else {
+            CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+            CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+        }
+        relState.result = jsBoolean(true);
+        CHECK(run(100).status == Status::CallFailed);
+        auto calls = relState.calls;
+        body[1] = sevenIndex;
+        CHECK(run(100).status == Status::InvalidOperand && relState.calls == calls);
+    }
+    relAccess.access = nullptr;
+    state.function.code = divideBody;
+    CHECK(run(100).status == Status::UnsupportedValueType);
+    std::puts("newlib JSC linked binary arithmetic and bitwise operations validate numeric results");
     state.function.properties = &objectAccess;
     std::puts("newlib JSC linked typeof preserves cell and type string capabilities");
     auto accessorBody = std::to_array<uint8_t>({
