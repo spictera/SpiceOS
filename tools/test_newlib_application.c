@@ -46,10 +46,8 @@ extern int NewlibThreadsSelfTest(void);
 #include <exec/execbase.h>
 #include <proto/exec.h>
 extern int NewlibWebCoreSelfTest(WebCoreSession *);
-static WebCoreSession webCoreSession;
 static WebCoreLibrary webCoreLibrary = {
     .library = { .name = WEBCORE_SESSION_NAME, .version = 1 },
-    .session = &webCoreSession
 };
 #endif
 #ifdef SPICEOS_NEWLIB_WTF_TEST
@@ -194,8 +192,12 @@ static int Main(int argc,char **argv)
 #endif
 #ifdef SPICEOS_WEBCORE_TEST
     if (!strcmp(argv[0], "Return")) {
+        /* Only the resident instance needs the live surface. Keep it out of
+           the 128 MiB program image and retain it with the published library. */
+        webCoreLibrary.session = calloc(1, sizeof(WebCoreSession));
+        CHECK(webCoreLibrary.session);
         AddLibrary(&webCoreLibrary);
-        CHECK(NewlibWebCoreSelfTest(&webCoreSession));
+        CHECK(NewlibWebCoreSelfTest(webCoreLibrary.session));
     } else
         CHECK(NewlibWebCoreSelfTest(NULL));
 #endif

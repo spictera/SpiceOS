@@ -1,45 +1,7 @@
 #include "config.h"
-#include "../apps/browser/webkit/session.h"
-#include "Element.h"
-#include "ElementInlines.h"
-#include "HTMLNames.h"
-#include "HTMLElement.h"
-#include "HTMLInputElement.h"
-#include <time.h>
-#include "Document.h"
-#include "DocumentLoader.h"
-#include "DocumentView.h"
-#include "DocumentWriter.h"
-#include "FrameLoader.h"
-#include "EmptyClients.h"
-#include "GraphicsContextCairo.h"
-#include "LocalFrame.h"
-#include "LocalFrameInlines.h"
-#include "LocalFrameView.h"
-#include "Page.h"
-#include "PageConfiguration.h"
-#include <cairo.h>
-#include <fontconfig/fontconfig.h>
-#include <pal/SessionID.h>
+#include "../apps/browser/webkit/WebCorePage.h"
 #include "Pasteboard.h"
-#include "Settings.h"
-#include "ResourceError.h"
-#include "ResourceHandle.h"
 #include "ResourceHandleClient.h"
-#include "ResourceLoaderOptions.h"
-#include "ResourceRequest.h"
-#include "ResourceResponse.h"
-#include "SecurityOrigin.h"
-#include "SharedBuffer.h"
-#include "WebCoreMainThread.h"
-#include "ThreadGlobalData.h"
-#include "TestPlatformStrategies.h"
-#include "ProcessWarming.h"
-#include <stdio.h>
-#include <wtf/text/AtomString.h>
-#include <wtf/URL.h>
-
-using namespace WebCore;
 
 class PayloadClient final : public ResourceHandleClient {
 public:
@@ -103,10 +65,6 @@ private:
     bool valid { true };
 };
 
-static RefPtr<Page> renderPage(WebCoreSession&, bool fetchDocument);
-
-static unsigned activateAtPoint(Page&, WebCoreSession&);
-
 static bool checkNetworkFixture(FILE* file, WebCoreSession& session)
 {
     unsigned port, cssSize, cssHash, pngSize, pngHash;
@@ -121,6 +79,8 @@ static bool checkNetworkFixture(FILE* file, WebCoreSession& session)
         return false;
     puts("WebCore binary PNG callbacks passed");
     snprintf(session.url, sizeof(session.url), "http://10.0.2.2:%u/start", port);
+    session.width = WEBCORE_FRAME_WIDTH;
+    session.height = WEBCORE_PAGE_HEIGHT;
     auto page = renderPage(session, true);
     if (!page || !strstr(session.url, "/page/index.html"))
         return false;
@@ -149,167 +109,10 @@ static bool checkNetworkFixture(FILE* file, WebCoreSession& session)
     return true;
 }
 
-static bool paint(LocalFrame& frame, uint32_t* pixels, int height)
-{
-    auto* surface = cairo_image_surface_create_for_data(reinterpret_cast<unsigned char*>(pixels),
-        CAIRO_FORMAT_ARGB32, WEBCORE_FRAME_WIDTH, height, WEBCORE_FRAME_WIDTH * sizeof(uint32_t));
-    if (cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS) {
-        GraphicsContextCairo context(surface);
-        frame.view()->paint(context, { 0, 0, WEBCORE_FRAME_WIDTH, height });
-    }
-    cairo_surface_flush(surface);
-    auto status = cairo_surface_status(surface);
-    cairo_surface_destroy(surface);
-    return status == CAIRO_STATUS_SUCCESS;
-}
-
-static String fetchHTML(URL& url)
-{
-    if (!url.protocolIsInHTTPFamily())
-        return { };
-    ResourceError error;
-    ResourceResponse response;
-    Vector<uint8_t> bytes;
-    ResourceHandle::loadResourceSynchronously(nullptr, ResourceRequest { URL { url } },
-        StoredCredentialsPolicy::DoNotUse, nullptr, error, response, bytes);
-    if (!error.isNull() || response.httpStatusCode() != 200
-        || !equalIgnoringASCIICase(response.mimeType(), "text/html"_s) || bytes.isEmpty())
-        return { };
-    url = response.url();
-    return String::fromUTF8(bytes.span());
-}
-
-static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument)
-{
-    URL documentURL;
-    if (session.url[0]) {
-        documentURL = URL { String::fromUTF8(session.url) };
-        if (!documentURL.isValid())
-            return nullptr;
-    }
-    String html;
-    if (fetchDocument)
-        html = fetchHTML(documentURL);
-    else {
-        size_t length = strnlen(session.html, sizeof(session.html));
-        if (!length || length == sizeof(session.html))
-            return nullptr;
-        html = String::fromUTF8(std::span(session.html, length));
-    }
-    if (html.isNull())
-        return nullptr;
-    auto configuration = pageConfigurationWithEmptyClients(std::nullopt, PAL::SessionID::defaultSessionID());
-    // EmptyClients starts with every sandbox restriction, including scripts.
-    // Keep the opaque origin and all other restrictions on downloaded pages.
-    if (fetchDocument)
-        std::get<PageConfiguration::LocalMainFrameCreationParameters>(configuration.mainFrameCreationParameters).effectiveSandboxFlags.remove(SandboxFlag::Scripts);
-    Ref page = Page::create(WTF::move(configuration));
-    page->settings().setScriptEnabled(fetchDocument);
-    page->settings().setLoadsImagesAutomatically(true);
-    page->settings().setAcceleratedCompositingEnabled(false);
-    RefPtr frame = page->localMainFrame();
-    if (!frame)
-        return nullptr;
-    frame->setView(LocalFrameView::create(*frame, IntSize { WEBCORE_FRAME_WIDTH, WEBCORE_PAGE_HEIGHT }));
-    frame->init();
-    RefPtr loader = frame->loader().activeDocumentLoader();
-    if (!loader)
-        return nullptr;
-    auto& writer = loader->writer();
-    writer.setMIMEType("text/html"_s);
-    if (session.url[0])
-        writer.begin(documentURL);
-    else
-        writer.begin();
-    writer.insertDataSynchronously(html);
-    writer.end();
-    RefPtr document = frame->document();
-    if (!document)
-        return nullptr;
-    document->updateLayoutIgnorePendingStylesheets();
-    if (!paint(*frame, &session.pixels[0][0], WEBCORE_PAGE_HEIGHT))
-        return nullptr;
-    if (fetchDocument) {
-        auto finalURL = documentURL.string().utf8();
-        if (finalURL.length() >= sizeof(session.url))
-            return nullptr;
-        memcpy(session.url, finalURL.data(), finalURL.length());
-        session.url[finalURL.length()] = 0;
-    }
-    return page;
-}
-
-static unsigned activateAtPoint(Page& page, WebCoreSession& session)
-{
-    RefPtr frame = page.localMainFrame();
-    RefPtr document = frame ? frame->document() : nullptr;
-    if (!document)
-        return WC_MISS;
-    auto element = document->elementFromPoint(session.x, session.y);
-    for (; element; element = element->parentElement()) {
-        auto* input = dynamicDowncast<HTMLInputElement>(*element);
-        if (element->hasTagName(HTMLNames::buttonTag) || (input && input->isCheckbox())) {
-            downcast<HTMLElement>(*element).click();
-            if (frame->document() != document.get() || !frame->view())
-                return WC_ERROR;
-            document->updateLayoutIgnorePendingStylesheets();
-            return paint(*frame, &session.pixels[0][0], WEBCORE_PAGE_HEIGHT) ? WC_PAINTED : WC_ERROR;
-        }
-        if (!element->hasTagName(HTMLNames::aTag))
-            continue;
-        auto href = element->attributeWithoutSynchronization(HTMLNames::hrefAttr).string().utf8();
-        if (!href.length() || href.length() >= sizeof(session.link))
-            return WC_MISS;
-        memcpy(session.link, href.data(), href.length());
-        session.link[href.length()] = 0;
-        return WC_LINK;
-    }
-    return WC_MISS;
-}
-
-static void serve(WebCoreSession& session)
-{
-    RefPtr<Page> page;
-    __atomic_store_n(&session.state, WC_IDLE, __ATOMIC_RELEASE);
-    puts("WebCore live session ready");
-    for (;;) {
-        unsigned result;
-        unsigned state = __atomic_load_n(&session.state, __ATOMIC_ACQUIRE);
-        switch (state) {
-        case WC_STOP:
-            __atomic_store_n(&session.state, WC_OFFLINE, __ATOMIC_RELEASE);
-            return;
-        case WC_NAVIGATE:
-        case WC_LOAD:
-            if (session.url[0])
-                puts("WebCore ordinary HTML route passed");
-            if (state == WC_LOAD && (strstr(session.html, "<link") || strstr(session.html, "<img") || strstr(session.html, "url(")))
-                puts("WebCore external resource request observed");
-            if (auto next = renderPage(session, state == WC_NAVIGATE)) {
-                page = WTF::move(next);
-                result = WC_PAINTED;
-            } else
-                result = WC_ERROR;
-            break;
-        case WC_HIT:
-            result = page ? activateAtPoint(*page, session) : WC_MISS;
-            break;
-        default: {
-            struct timespec delay = { 0, 16000000 };
-            nanosleep(&delay, nullptr);
-            continue;
-        }
-        }
-        __atomic_store_n(&session.state, result, __ATOMIC_RELEASE);
-    }
-}
-
 static int paintPreview()
 {
-    WebCore::initializeMainThreadIfNeeded();
-    WebCore::ProcessWarming::initializeNames();
-    TestWebKitAPI::ensureTestPlatformStrategiesInstalled();
-    puts("WebCore initialized DOM names");
+    if (!initializeRenderer())
+        return 0;
     auto writer = WebCore::Pasteboard::createForCopyAndPaste(nullptr);
     writer->writePlainText("SpiceOS text"_s, WebCore::Pasteboard::CannotSmartReplace);
     auto reader = WebCore::Pasteboard::createForCopyAndPaste(nullptr);
@@ -322,17 +125,6 @@ static int paintPreview()
         return 0;
 
     puts("WebCore clipboard round trip passed");
-    // The test disk has no system font configuration. Install a deterministic
-    // family before WebCore asks Fontconfig for its first fallback font.
-    FcConfig* fonts = FcConfigCreate();
-    if (!fonts)
-        return 0;
-    bool installed = FcConfigAppFontAddFile(fonts, reinterpret_cast<const FcChar8*>("/DejaVuSans.ttf"))
-        && FcConfigSetCurrent(fonts);
-    FcConfigDestroy(fonts);
-    if (!installed)
-        return 0;
-    puts("WebCore registered DejaVu Sans");
     using namespace WebCore;
     constexpr int width = WEBCORE_FRAME_WIDTH;
     constexpr int height = WEBCORE_FRAME_HEIGHT;

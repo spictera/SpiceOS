@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Boot the opt-in SpiceNet desktop with an installed renderer on a new SpiceFS disk."""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import time
+
+from install_workbench import install_entries
+from webcore_preview import verify_preview
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--qemu', required=True)
+    parser.add_argument('--desktop', type=Path, default=Path('build/spicenet'))
+    parser.add_argument('--renderer', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True, help='New directory for the disk and screenshots')
+    parser.add_argument('--timeout', type=int, default=900)
+    parser.add_argument('--interactive', action='store_true', help='Open QEMU for manual browsing')
+    args = parser.parse_args()
+    work = args.output.resolve()
+    work.mkdir(parents=True, exist_ok=False)
+    disk = work / 'disk.img'
+    serial = work / 'serial.log'
+    with disk.open('xb') as stream:
+        stream.truncate(160 * 1024 * 1024)
+    install_entries(str(disk), [
+        ('Workbench', (args.desktop / 'workbench.bin').read_bytes()),
+        ('System', None), ('System/WebCore', args.renderer.read_bytes()),
+        ('DejaVuSans.ttf', Path('assets/fonts/DejaVuSans.ttf').read_bytes()),
+    ])
+    command = [args.qemu, '-M', 'virt', '-m', '1G', '-smp', '2', '-accel', 'tcg,thread=single',
+               '-cpu', 'any', '-monitor', 'stdio', '-serial', 'file:' + str(serial),
+               '-bios', 'none', '-kernel', str(args.desktop / 'kernel.elf'), '-global', 'virtio-mmio.force-legacy=false',
+               '-drive', f'if=none,id=disk0,format=raw,file={disk}', '-device', 'virtio-blk-device,drive=disk0',
+               '-device', 'virtio-keyboard-device', '-device', 'virtio-gpu-device,xres=640,yres=480',
+               '-device', 'virtio-mouse-device', '-netdev', 'user,id=net0', '-device', 'virtio-net-device,netdev=net0',
+               '-object', 'rng-random,id=rng0,filename=/dev/urandom', '-device', 'virtio-rng-device,rng=rng0']
+    serial.touch()
+    if args.interactive:
+        subprocess.run(command, check=True)
+        return
+    command.extend(['-display', 'none'])
+    with (work / 'qemu.log').open('w') as log:
+        process = subprocess.Popen(command, stdout=log, stderr=log, stdin=subprocess.PIPE)
+        try:
+            verify_preview(process, work, serial, time.monotonic() + args.timeout, standalone=True)
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+    (work / 'result.json').write_text(json.dumps({'passed': True, 'renderer': str(args.renderer.resolve()),
+                                                 'serial_log': str(serial)}, indent=2) + '\n')
+
+
+if __name__ == '__main__':
+    main()

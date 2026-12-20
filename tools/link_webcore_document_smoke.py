@@ -22,6 +22,7 @@ def main():
     parser.add_argument('--webkit-build', type=Path, required=True)
     parser.add_argument('--header', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--renderer', action='store_true', help='Build the resident SpiceNet renderer instead of the document probe')
     parser.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()
     sdk = args.sdk.resolve() / 'bin'
@@ -50,7 +51,7 @@ def main():
             raise SystemExit('Unexpected Clang precompiled header arguments')
         del command[pch - 1:pch + 3]
     # Page initialization requires platform strategies even for offline HTML.
-    # Link WebKit's test implementation only into this standalone smoke test.
+    # Both experimental images currently use WebKit's test platform strategies.
     support = build.parent / 'source/Tools/TestWebKitAPI/Tests/WebCore'
     strategies = output / 'TestPlatformStrategies.o'
     command.append(f'-I{support}')
@@ -59,7 +60,8 @@ def main():
     checked(command, 'compile-strategies', entry['directory'])
     probe = output / 'document.o'
     command[command.index('-o') + 1] = str(probe)
-    command[command.index('-c') + 1] = str(ROOT / 'tools/test_webcore_document_smoke.cpp')
+    source = 'apps/browser/webkit/renderer.cpp' if args.renderer else 'tools/test_webcore_document_smoke.cpp'
+    command[command.index('-c') + 1] = str(ROOT / source)
     checked(command, 'compile-document', entry['directory'])
     if args.compile_only:
         return
@@ -75,9 +77,11 @@ def main():
 
     resources = subprocess.check_output([sdk / 'clang', '-print-resource-dir'], text=True).strip()
     app = output / 'app.o'
+    main = 'apps/browser/webkit/renderer_main.c' if args.renderer else 'tools/test_newlib_application.c'
+    defines = [] if args.renderer else ['-DSPICEOS_WEBCORE_TEST']
     checked([sdk / 'clang', *FLAGS, '-mno-relax', '-fPIC', '-nostdinc',
              '-I', sysroot / 'include', '-I', ROOT, '-isystem', Path(resources) / 'include',
-             '-DSPICEOS_WEBCORE_TEST', '-c', ROOT / 'tools/test_newlib_application.c', '-o', app],
+             *defines, '-c', ROOT / main, '-o', app],
             'compile-app')
     libs = [build / 'lib' / f'lib{name}.a' for name in ('WebCore', 'JavaScriptCore', 'PAL', 'WTF', 'bmalloc')]
     libs += [sysroot / 'lib' / f'lib{name}.a' for name in (
@@ -89,7 +93,8 @@ def main():
         if not path.is_file():
             raise SystemExit(f'Missing target link input: {path}')
 
-    elf = output / 'webcore-document.elf'
+    name = 'webcore' if args.renderer else 'webcore-document'
+    elf = output / f'{name}.elf'
     with tempfile.TemporaryDirectory(dir=output) as temp:
         object_archives = []
         for target, objects in companions.items():
@@ -99,10 +104,10 @@ def main():
         checked([sdk / 'clang++', *FLAGS, '-mno-relax', '-nostdlib', '-static', '-fPIC',
                  '-fuse-ld=lld', '-T', ROOT / 'apps/common/program.ld',
                  '-Wl,--build-id=none,--gc-sections,--icf=safe,--defsym=__webcore_smoke=1,--error-limit=0', '-Xlinker', '-Map',
-                 '-Xlinker', output / 'webcore-document.map', args.header.resolve(), app, probe, strategies,
+                 '-Xlinker', output / f'{name}.map', args.header.resolve(), app, probe, strategies,
                  '-Wl,--start-group', *object_archives, *libs, '-Wl,--end-group', '-o', elf],
                 'link')
-    image = output / 'webcore-document.bin'
+    image = output / f'{name}.bin'
     subprocess.run([sdk / 'llvm-objcopy', '-O', 'binary', elf, image], check=True)
     print(image)
 

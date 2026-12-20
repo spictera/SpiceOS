@@ -3,7 +3,7 @@
 import time
 
 
-def verify_preview(process, work, serial, deadline):
+def verify_preview(process, work, serial, deadline, *, standalone=False):
     cursor = [320, 240]
 
     def command(text, delay=.2):
@@ -30,8 +30,14 @@ def verify_preview(process, work, serial, deadline):
         command('mouse_button 1', .25)
         command('mouse_button 0', 2)
 
+    if standalone:
+        wait_for('Workbench: directory /')
+        time.sleep(2)
     click(554 - 320, 432 - 240)
     wait_for('Browser: rendered about:welcome')
+    if standalone:
+        wait_for('Program: loaded /System/WebCore')
+        wait_for('WebCore live session ready')
     click(335 - 554, 95 - 432)
     command('sendkey end')
     for _ in 'about:welcome':
@@ -53,16 +59,31 @@ def verify_preview(process, work, serial, deadline):
     start = rgb.find(bytes.fromhex('2468ac') * 160)
     if start < 0 or start % 3:
         raise AssertionError('WebCore header missing from Workbench screenshot')
+    blue = bytes.fromhex('2468ac')
+    width = 0
+    while rgb[start + width * 3:start + (width + 1) * 3] == blue:
+        width += 1
+    # The 640px desktop leaves over 480px of content width inside SpiceNet.
+    if not 240 < width < 300:
+        raise AssertionError(f'Unexpected 50% CSS header width: {width}px')
     # Light glyph pixels must appear inside the header, away from its edges.
-    ink = sum(min(rgb[i:i + 3]) > 200 for y in range(4, 28) for x in range(20, 140)
+    ink = sum(min(rgb[i:i + 3]) > 200 for y in range(4, 28) for x in range(20, width - 20)
               for i in [start + (640 * y + x) * 3])
     if ink < 40:
         raise AssertionError('No visible WebCore label in the blue header')
-    for x, y, color in [(4, 60, '102845'), (28, 140, '40cdb5'), (248, 80, 'ffc85c')]:
+    for x, y, color in [(4, 60, '102845'), (2 * width - 28, 60, '102845'), (28, 140, '40cdb5'), (248, 80, 'ffc85c')]:
         offset = start + (y * 640 + x) * 3
         if rgb[offset:offset + 3] != bytes.fromhex(color):
             raise AssertionError(f'WebCore preview pixel mismatch at {x + 12},{y}')
-    click(168 - 335, 101 - 95)  # Reload
+    # Maximize and restore without navigating. The frame grows by 88px.
+    for name, x, y, expected in [('maximized', 581, 64, width + 44), ('restored', 597, 44, width)]:
+        click(x - cursor[0], y - cursor[1])
+        screenshot = work / f'{name}.ppm'
+        command(f'screendump "{screenshot}"', 1)
+        frame = screenshot.read_bytes().split(b'\n', 3)[-1]
+        if blue * expected not in frame or blue * (expected + 1) in frame:
+            raise AssertionError(f'Expected a {expected}px WebCore header when {name}')
+    click(168 - cursor[0], 101 - cursor[1])  # Reload
     wait_for(displayed, 2)
     click(94 - 168, 0)  # Back to the regular browser engine
     wait_for('Browser: rendered about:welcome', 2)

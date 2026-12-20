@@ -1245,6 +1245,39 @@ $(WORKBENCH_BUILD)/gesture.o: services/gesture.c services/gesture.h devices/plat
 exec.o build/services/notification.o build/libraries/dos_library.o $(WORKBENCH_BUILD)/lvgl_desktop.o: services/notification.h
 $(WORKBENCH_BUILD)/lvgl_desktop.o: workbench/src/consent_prompt.inc
 
+# Opt-in desktop pair. Standard Workbench and kernel artifacts stay unchanged.
+SPICENET_DIR = build/spicenet
+SPICENET_BROWSER_OBJECTS = $(filter-out build/browser/view.o,$(BROWSER_OBJECTS)) $(SPICENET_DIR)/view.o
+-include $(SPICENET_DIR)/view.d $(SPICENET_DIR)/program_library.d
+
+$(SPICENET_DIR)/view.o: apps/browser/view.c | build/browser/libcss-native-patches.stamp
+	mkdir -p $(@D)
+	$(CC) $(BROWSER_INCLUDES) $(WB_CFLAGS) -DSPICEOS_WEBKIT_BROWSER -O2 -fno-builtin -c $< -o $@
+
+$(SPICENET_DIR)/workbench.elf: $(WORKBENCH_OBJECTS) $(LVGL_OBJECTS) $(BROWSER_ENGINE_OBJECTS) $(SPICENET_BROWSER_OBJECTS) $(WAMR_LIB) workbench/user.ld
+	$(CC) $(CFLAGS) -fuse-ld=lld -T workbench/user.ld -Wl,--build-id=none -Wl,--gc-sections $(WORKBENCH_OBJECTS) $(LVGL_OBJECTS) $(BROWSER_ENGINE_OBJECTS) $(SPICENET_BROWSER_OBJECTS) $(WAMR_LIB) -o $@
+
+$(SPICENET_DIR)/workbench.bin: $(SPICENET_DIR)/workbench.elf
+	$(OBJCOPY) -O binary $< $@
+
+$(SPICENET_DIR)/program_library.o: libraries/program_library.c
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSPICEOS_WEBKIT_BROWSER -fno-builtin -MMD -MP -c $< -o $@
+
+SPICENET_KERNEL_OBJECTS = $(filter-out build/libraries/program_library.o,$(KERNEL_OBJECTS)) $(SPICENET_DIR)/program_library.o
+$(SPICENET_DIR)/kernel.elf: $(SPICENET_KERNEL_OBJECTS) filesystem_service.bin networking_service.bin kernel.ld
+	$(CC) $(CFLAGS) $(LDFLAGS) $(SPICENET_KERNEL_OBJECTS) -o $@
+
+SPICENET_RENDERER ?= $(SPICENET_DIR)/renderer/webcore.bin
+.PHONY: build-spicenet-webkit test-spicenet-webkit run-spicenet-webkit
+build-spicenet-webkit: $(SPICENET_DIR)/kernel.elf $(SPICENET_DIR)/workbench.bin $(SPICENET_RENDERER)
+
+$(SPICENET_DIR)/renderer/webcore.bin: build-webcore-spiceos build/tests/newlib-application-header.o
+	python3 tools/link_webcore_document_smoke.py --renderer --sdk "$(CHERI)/.." --candidate "$(NEWLIB_PURECAP)" --webkit-build "$(WEBKIT_WEBCORE_OUTPUT)/build" --header build/tests/newlib-application-header.o --output "$(@D)"
+
+test-spicenet-webkit run-spicenet-webkit: build-spicenet-webkit
+	python3 tools/test_spicenet_webkit.py $(if $(filter run-spicenet-webkit,$@),--interactive) --qemu "$(QEMU_SYSTEM)" --desktop "$(SPICENET_DIR)" --renderer "$(SPICENET_RENDERER)" --output "$(or $(WEBKIT_RUNTIME_TEST_OUTPUT),$(SPICENET_DIR)/run-$$(date +%s))"
+
 # Isolate the large WebCore probe from the normal program loader.
 build/tests/webcore-program.o: libraries/program_library.c libraries/program_library.h libraries/program_image.h exec/memory_capability.h
 	mkdir -p $(@D)
