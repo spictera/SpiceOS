@@ -699,7 +699,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			|| opcode == Opcode::op_typeof_is_function || opcode == Opcode::op_typeof_is_undefined);
 		if (opcode == Opcode::op_typeof || opcode == Opcode::op_is_cell_with_type || linkedTypeTest
 			|| opcode == Opcode::op_resolve_scope || opcode == Opcode::op_get_from_scope
-			|| opcode == Opcode::op_in_by_id || opcode == Opcode::op_in_by_val
+			|| opcode == Opcode::op_instanceof || opcode == Opcode::op_in_by_id || opcode == Opcode::op_in_by_val
 			|| opcode == Opcode::op_del_by_id || opcode == Opcode::op_del_by_val
 			|| opcode == Opcode::op_get_by_val || opcode == Opcode::op_get_by_id || opcode == Opcode::op_put_by_id
 			|| opcode == Opcode::op_new_func_exp || opcode == Opcode::op_to_this
@@ -723,6 +723,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_to_this)] == 4);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_resolve_scope)] == 6);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_get_from_scope)] == 8);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_instanceof)] == 7);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_in_by_id)] == 3);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_in_by_val)] == 4);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_del_by_id)] == 4);
@@ -745,7 +746,14 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 				&& (source->frameSlot() || !base->isCell()))
 				return { Status::InvalidOperand, start, std::nullopt };
 			JSValue value = jsUndefined();
-			if (store || opcode == Opcode::op_get_by_val || opcode == Opcode::op_in_by_val || opcode == Opcode::op_del_by_val) {
+			if (opcode == Opcode::op_instanceof) {
+				// JSC reserves a temporary for the hasInstance/prototype checkpoints.
+				// The synchronous helper handles both lookups without spilling it.
+				auto scratch = operand(3);
+				if (!scratch || scratch->frameSlot().value_or(0) >= 0 || !scratch->canWrite(frame))
+					return { Status::InvalidOperand, start, std::nullopt };
+			}
+			if (store || opcode == Opcode::op_instanceof || opcode == Opcode::op_get_by_val || opcode == Opcode::op_in_by_val || opcode == Opcode::op_del_by_val) {
 				auto input = operand(2);
 				auto data = input ? input->read(frame, constants) : std::nullopt;
 				if (!isPurecapExecutionValue(data))
@@ -754,7 +762,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			}
 			// Conversion can call JavaScript before accessor resolution finishes.
 			std::optional<PurecapFrameStack::CoercionScope> conversion;
-			if (opcode == Opcode::op_to_string || opcode == Opcode::op_to_primitive
+			if (opcode == Opcode::op_instanceof || opcode == Opcode::op_to_string || opcode == Opcode::op_to_primitive
 				|| opcode == Opcode::op_to_property_key || opcode == Opcode::op_to_property_key_or_number
 				|| opcode == Opcode::op_get_by_val || opcode == Opcode::op_in_by_val || opcode == Opcode::op_del_by_val)
 				conversion.emplace(stack, instructionBudget, roots);
@@ -774,7 +782,8 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 						continue;
 					}
 				}
-				if (!isPurecapExecutionValue(result) || (opcode == Opcode::op_new_reg_exp && !result.isCell()))
+				if (!isPurecapExecutionValue(result) || (opcode == Opcode::op_new_reg_exp && !result.isCell())
+					|| (opcode == Opcode::op_instanceof && !result.isBoolean()))
 					return { Status::CallFailed, start, std::nullopt };
 				if (!store && !first->write(frame, result))
 					return { Status::InvalidOperand, start, std::nullopt };

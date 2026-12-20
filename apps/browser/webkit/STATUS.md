@@ -2155,3 +2155,14 @@ WebCore archives with Web Audio disabled and the extended-watchdog
 kernel. The script pixel changed from ff555555 to ff17b890. Checkbox
 repaint and mutable click closure checks passed. Local evidence is in
 build/webcore-network/unary/run5/result.json and serial.log.
+
+String conversion and computed keys. The managed stack now supports
+JavaScript conversion methods during string concatenation, primitive
+conversion and computed property access. The HTTP fixture counts calls
+to toString across a write, read, membership test, deletion, computed
+literal and template substitution. It also catches a thrown key error.
+
+Both loads passed make test-webkit-application. The targeted WebCore
+HTTP run reused the Web Audio-disabled archives and extended-watchdog
+kernel. The script pixel was ff17b890 and both click checks passed.
+See build/webcore-network/keys/run1/result.json and serial.log.
