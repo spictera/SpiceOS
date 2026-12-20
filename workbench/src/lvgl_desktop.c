@@ -948,6 +948,7 @@ static void OpenWeb(lv_event_t *e)
 {
 	(void)e;
 	HideMenu();
+	uart_puts("Workbench: opening SpiceNet\r\n");
 	Window(&web,"SpiceNet",72,48,ScreenWidth()-88,ScreenHeight()-100);
 	BrowserViewCreate(web.content);
 }
@@ -960,16 +961,20 @@ static bool mic_ready, mic_seen, mic_signal, mic_sounded, camera_failed;
 static uint32_t mic_last_sound;
 static uint32_t voice_badge_start;
 
-static int VoiceEnabled(void)
-{
-	return __atomic_load_n(&voice_enabled,__ATOMIC_ACQUIRE);
-}
-
 /* Set by the whisper worker just before VOICE_COMMAND; the Preferences record
  * maps it to the desktop action to execute. */
 static unsigned voice_command;
 static VoicePrefsRecord voice_prefs;
 static unsigned voice_prefs_loaded, voice_prefs_file_ok;
+
+static int VoiceEnabled(void)
+{
+	/* The microphone never runs unless the user enabled voice control in
+	 * Preferences; turning the switch off also silences an active session. */
+	if (!voice_prefs.enabled) return VOICE_OFF;
+	return __atomic_load_n(&voice_enabled,__ATOMIC_ACQUIRE);
+}
+
 
 static unsigned VoiceCommandGet(void)
 {
@@ -1384,11 +1389,25 @@ static void VoiceTimer(lv_timer_t *timer)
 		lv_obj_add_flag(voice_badge,LV_OBJ_FLAG_HIDDEN);
 }
 
+static void VoiceStop(void)
+{
+	__atomic_store_n(&voice_enabled,0,__ATOMIC_RELEASE);
+	if (!gesture_manual) GestureStop(&gestures);
+	camera_failed = false;
+	RefreshVoiceIndicators();
+}
+
 static void ToggleVoice(lv_event_t *e)
 {
 	unsigned mode = lv_event_get_user_data(e) ? VOICE_CLAPS : VOICE_SPEECH;
 	HideMenu();
 	static bool started;
+	if (!voice_prefs.enabled)
+	{
+		uart_puts("VoiceControl: disabled in Preferences\r\n");
+		VoiceBadge("Enable Voice control in Preferences first");
+		return;
+	}
 	if(VoiceEnabled() == (int)mode)
 	{
 		__atomic_store_n(&voice_enabled,0,__ATOMIC_RELEASE);
@@ -2539,7 +2558,7 @@ static void InputPreferences(void)
  * recognized command phrase. The phrase table and defaults are shared with
  * the whisper service through apps/whisper/voice.h. */
 static lv_obj_t *voice_action_dropdowns[VC_COUNT];
-static lv_obj_t *voice_status_label;
+static lv_obj_t *voice_status_label, *voice_enable_switch;
 
 static void VoiceDropdownChanged(lv_event_t *event)
 {
@@ -2560,20 +2579,26 @@ static void ApplyVoicePrefs(lv_event_t *event)
 		unsigned action = lv_dropdown_get_selected(dropdown);
 		updated.action[command - 1] = (uint8_t)(action < VOA_COUNT ? action : VOA_NONE);
 	}
+	updated.enabled = voice_enable_switch && lv_obj_has_state(voice_enable_switch, LV_STATE_CHECKED);
+	bool was_enabled = voice_prefs.enabled != 0;
 	voice_prefs = updated;
+	if (was_enabled && !voice_prefs.enabled) VoiceStop();
 	int saved = VoicePrefsSave();
 	if (voice_status_label)
 		lv_label_set_text(voice_status_label, saved ?
-			"Voice actions saved for this user." :
+			"Voice preferences saved for this user." :
 			"Applied for this session; saving failed.");
-	uart_puts("Workbench: voice action preferences applied\r\n");
+	uart_puts("Workbench: voice preferences applied\r\n");
 }
 
 static void ResetVoicePrefs(lv_event_t *event)
 {
 	(void)event;
+	bool was_enabled = voice_prefs.enabled != 0;
 	VoiceDefaultPrefs(&voice_prefs);
+	if (was_enabled) VoiceStop();
 	VoicePrefsSave();
+	if (voice_enable_switch) lv_obj_remove_state(voice_enable_switch, LV_STATE_CHECKED);
 	for (unsigned command = 1; command < VC_COUNT; ++command)
 		if (voice_action_dropdowns[command])
 			lv_dropdown_set_selected(voice_action_dropdowns[command],
@@ -2598,9 +2623,10 @@ static void VoicePreferences(void)
 {
 	uart_puts("Workbench: voice control panel opened\r\n");
 	lv_obj_t *mode = PreferenceGroup("Voice Control");
+	voice_enable_switch = SettingSwitch(mode, "Enable voice control", voice_prefs.enabled);
 	lv_obj_set_width(Label(mode,
-		"Spoken commands map to desktop actions. Phrase recognition and the "
-		"listening controls remain in the top bar."), lv_pct(100));
+		"Voice control stays off until this option is enabled. The microphone "
+		"button in the top bar only starts listening when it is on."), lv_pct(100));
 
 	lv_obj_t *bindings = PreferenceGroup("Command to Action");
 	char actions[VOA_COUNT * 24];
@@ -2895,6 +2921,8 @@ static void DesktopIconClick(lv_event_t *event)
 	int activate = desktop_selected_icon == object && action->armed && (uint32_t)(now - action->tick) <= 500;
 	lv_indev_t *input = lv_indev_active();
 
+	/* The dedicated WebKit desktop launches SpiceNet like its dock tile. */
+	if(action->callback == OpenWeb && BrowserViewWebKitEnabled())activate = 1;
 	if(input && lv_indev_get_type(input) == LV_INDEV_TYPE_KEYPAD)activate = 1;
 	if(desktop_selected_icon && desktop_selected_icon != object)
 		lv_obj_set_style_bg_opa(desktop_selected_icon,LV_OPA_TRANSP,0);
@@ -3097,9 +3125,11 @@ void WB_DesktopCreate(void)
 		lv_obj_t *camera_button = GlassButton(bar,"Cam off",94,ToggleGestureCamera);
 		lv_obj_align(camera_button,LV_ALIGN_RIGHT_MID,-124,0);
 		camera_indicator = lv_obj_get_child(camera_button,0);
-		mic_indicator = Label(bar,"Mic off");
-		lv_obj_set_style_text_color(mic_indicator,lv_color_white(),0);
-		lv_obj_align(mic_indicator,LV_ALIGN_RIGHT_MID,-224,0);
+		/* Top-bar listening button: only starts the microphone when the user
+		 * has enabled Voice control in Preferences. */
+		lv_obj_t *mic_button = GlassButton(bar,"Mic off",84,ToggleVoice);
+		lv_obj_align(mic_button,LV_ALIGN_RIGHT_MID,-224,0);
+		mic_indicator = lv_obj_get_child(mic_button,0);
 	}
 
 	icons[0] = DesktopIcon("SYS:", &desiree_images[DESIREE_SYS], 42, OpenSystem);
