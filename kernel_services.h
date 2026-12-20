@@ -14,9 +14,7 @@ void ExecWakeTask(Task_t *task);
 void task_exit(void);
 void secondary_main(void);
 void * __capability CurrentTaskContext(void);
-int ExecGetMessageCredentials(const Message_t *message, uint64_t *user_id,
-	uint64_t *group_id, uint64_t *application_id);
-int ExecSetTaskCredentials(Task_t *task, uint64_t user_id, uint64_t group_id,
-	uint64_t application_id);
+int ExecGetMessageCredentials(const Message_t *message, uint64_t *user_id, uint64_t *group_id, uint64_t *application_id);
+int ExecSetTaskCredentials(Task_t *task, uint64_t user_id, uint64_t group_id, uint64_t application_id);
 
 #endif
