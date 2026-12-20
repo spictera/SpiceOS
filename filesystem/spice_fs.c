@@ -18,6 +18,14 @@ extern void uart_puts(const char *text);
 #define SPICE_FS_METADATA_VERSION 1
 #define SPICE_FS_METADATA_SECTORS 2
 
+/* Authenticated caller identity of the request currently being handled. Filled
+ * from Exec's kernel-captured message credentials; never read from the message
+ * payload. */
+typedef struct SpiceFSCredentials {
+	uint64_t user_id, group_id, application_id;
+} SpiceFSCredentials_t;
+static SpiceFSCredentials_t current_credentials;
+
 typedef struct SpiceFSOnDiskEntry {
 	char name[SPICE_FS_MAX_PATH + 1];
 	uint64_t start_lba;
@@ -376,7 +384,10 @@ static int LoadMetadata(const SpiceFSOnDiskEntry_t *entry, SpiceFSMetadata_t *me
 	}
 	if (!entry->reserved) 
 	{
+		/* An entry without a metadata sector has no owner and no grants.
+		 * It must never match owner_id 0 (the kernel/idle identity). */
 		ClearBytes(metadata, sizeof(*metadata));
+		metadata->owner_id = UINT64_MAX;
 		CopyBytes(metadata->name, entry->name, sizeof(metadata->name));
 		RememberMetadata(entry, metadata);
 		return SPICE_FS_OK;
@@ -863,16 +874,16 @@ static int CheckParentPermission(const SpiceFSRequest_t *request, const char *pa
 	{
 		return SPICE_FS_ENOENT;
 	}
-	return CheckPermission(&directory->entries[index], request->caller_user_id,
-		request->caller_group_id, request->caller_application_id, permission);
+	return CheckPermission(&directory->entries[index], current_credentials.user_id,
+		current_credentials.group_id, current_credentials.application_id, permission);
 }
 
 static int InitializeMetadata(const SpiceFSRequest_t *request, uint32_t metadata_lba, SpiceFSMetadata_t *metadata)
 {
 	ClearBytes(metadata, sizeof(*metadata));
 	metadata->object_id = ((directory->generation + 1) << 32) | metadata_lba;
-	metadata->owner_id = request->caller_user_id;
-	metadata->group_id = request->caller_group_id;
+	metadata->owner_id = current_credentials.user_id;
+	metadata->group_id = current_credentials.group_id;
 	CopyBytes(metadata->name, request->name, sizeof(metadata->name));
 	char parent[SPICE_FS_MAX_PATH + 1];
 	ParentPath(request->name, parent);
@@ -1180,8 +1191,8 @@ static int WriteFile(SpiceFSRequest_t *request)
 	if (entry_index >= 0) 
 	{
 		int permission = CheckPermission(&directory->entries[entry_index],
-			request->caller_user_id, request->caller_group_id,
-			request->caller_application_id,
+			current_credentials.user_id, current_credentials.group_id,
+			current_credentials.application_id,
 			SPICE_FS_PERM_UPDATE);
 		if (permission != SPICE_FS_OK)
 		{
@@ -1292,7 +1303,7 @@ static int ReadFile(SpiceFSRequest_t *request)
 
 	if(entry->flags&SPICE_FS_FLAG_DIRECTORY) return SPICE_FS_EINVAL;
 
-	int result = CheckPermission(entry,request->caller_user_id,request->caller_group_id,request->caller_application_id,SPICE_FS_PERM_READ);
+	int result = CheckPermission(entry,current_credentials.user_id,current_credentials.group_id,current_credentials.application_id,SPICE_FS_PERM_READ);
 
 	if(result)return result;
 	if(request->operation != SPICE_FS_READ)request->file_size=entry->size;
@@ -1344,7 +1355,7 @@ static int WriteRange(SpiceFSRequest_t *request)
 
 	if(entry.flags & SPICE_FS_FLAG_DIRECTORY)return SPICE_FS_EINVAL;
 
-	int result = CheckPermission(&directory->entries[index],request->caller_user_id,request->caller_group_id,request->caller_application_id,SPICE_FS_PERM_UPDATE);
+	int result = CheckPermission(&directory->entries[index],current_credentials.user_id,current_credentials.group_id,current_credentials.application_id,SPICE_FS_PERM_UPDATE);
 
 	if(result)return result;
 
@@ -1438,8 +1449,8 @@ static int ResizeFile(SpiceFSRequest_t *request)
 		if(!result) request->file_size = write.file_size;
 		return result;
 	}
-	int result = CheckPermission(entry,request->caller_user_id,request->caller_group_id,
-		request->caller_application_id,SPICE_FS_PERM_UPDATE);
+	int result = CheckPermission(entry,current_credentials.user_id,current_credentials.group_id,
+		current_credentials.application_id,SPICE_FS_PERM_UPDATE);
 	if(result) return result;
 	if(size != entry->size)
 	{
@@ -1463,8 +1474,8 @@ static int SyncFile(SpiceFSRequest_t *request)
 	if(entry->flags & SPICE_FS_FLAG_DIRECTORY) return SPICE_FS_EINVAL;
 	uint8_t permission = request->requested_permissions;
 	if(permission != SPICE_FS_PERM_READ && permission != SPICE_FS_PERM_UPDATE) return SPICE_FS_EINVAL;
-	int result = CheckPermission(entry,request->caller_user_id,request->caller_group_id,
-		request->caller_application_id,permission);
+	int result = CheckPermission(entry,current_credentials.user_id,current_credentials.group_id,
+		current_credentials.application_id,permission);
 	return result ? result : FlushDisk();
 }
 
@@ -1484,8 +1495,8 @@ static int DeleteFile(SpiceFSRequest_t *request)
 		return SPICE_FS_EINVAL;
 	}
 	int permission = CheckPermission(&directory->entries[index],
-		request->caller_user_id, request->caller_group_id,
-		request->caller_application_id,
+		current_credentials.user_id, current_credentials.group_id,
+		current_credentials.application_id,
 		SPICE_FS_PERM_DELETE);
 	if (permission != SPICE_FS_OK)
 	{
@@ -1515,8 +1526,8 @@ static int ListFiles(SpiceFSRequest_t *request)
 			return SPICE_FS_ENOTDIR;
 		}
 		int permission = CheckPermission(&directory->entries[parent_index],
-			request->caller_user_id, request->caller_group_id,
-			request->caller_application_id,
+			current_credentials.user_id, current_credentials.group_id,
+			current_credentials.application_id,
 			SPICE_FS_PERM_READ);
 		if (permission != SPICE_FS_OK)
 		{
@@ -1544,8 +1555,8 @@ static int ListFiles(SpiceFSRequest_t *request)
 		}
 		const SpiceFSRequest_t *saved = consent_request;
 		consent_request = NULL; /* Filter children without opening a prompt for each result. */
-		int permission = CheckPermission(entry, request->caller_user_id,
-			request->caller_group_id, request->caller_application_id,
+		int permission = CheckPermission(entry, current_credentials.user_id,
+			current_credentials.group_id, current_credentials.application_id,
 			SPICE_FS_PERM_READ);
 		consent_request = saved;
 		if (permission == SPICE_FS_EACCES)
@@ -1644,8 +1655,8 @@ static int RemoveDirectory(SpiceFSRequest_t *request)
 		return SPICE_FS_ENOTDIR;
 	}
 	int permission = CheckPermission(&directory->entries[index],
-		request->caller_user_id, request->caller_group_id,
-		request->caller_application_id,
+		current_credentials.user_id, current_credentials.group_id,
+		current_credentials.application_id,
 		SPICE_FS_PERM_DELETE);
 	if (permission != SPICE_FS_OK)
 	{
@@ -1792,7 +1803,7 @@ static int MovePaths(SpiceFSRequest_t *request)
 
 		if(root >= 0)
 		{
-			result = CheckPermission(&directory->entries[i],request->caller_user_id,request->caller_group_id,request->caller_application_id,SPICE_FS_PERM_DELETE);
+			result = CheckPermission(&directory->entries[i],current_credentials.user_id,current_credentials.group_id,current_credentials.application_id,SPICE_FS_PERM_DELETE);
 
 			if(result)goto finish;
 
@@ -1945,8 +1956,8 @@ static int ProbeAccess(const SpiceFSRequest_t *request)
 		if(permissions & bit)
 		{
 			permissions &= ~bit;
-			result = CheckPermission(entry,request->caller_user_id,request->caller_group_id,
-				request->caller_application_id,bit);
+			result = CheckPermission(entry,current_credentials.user_id,current_credentials.group_id,
+				current_credentials.application_id,bit);
 		}
 	consent_request = saved;
 	return result;
@@ -1962,13 +1973,13 @@ static int HandleRequest(SpiceFSRequest_t *request)
 			return HandleConsent(request);
 		case SPICE_FS_CHECK_EXECUTE:
 		{
-			if (!(request->caller_application_id & NOTIFICATION_MANAGED_BIT)) return SPICE_FS_OK;
+			if (!(current_credentials.application_id & NOTIFICATION_MANAGED_BIT)) return SPICE_FS_OK;
 			if (!ValidName(request->name)) return SPICE_FS_EINVAL;
 			int index = FindEntry(request->name);
 			if (index < 0) return SPICE_FS_ENOENT;
 			if (directory->entries[index].flags & SPICE_FS_FLAG_DIRECTORY) return SPICE_FS_EINVAL;
-			return CheckPermission(&directory->entries[index], request->caller_user_id,
-			                       request->caller_group_id, request->caller_application_id,
+			return CheckPermission(&directory->entries[index], current_credentials.user_id,
+			                       current_credentials.group_id, current_credentials.application_id,
 			                       SPICE_FS_PERM_EXECUTE);
 		}
 		case SPICE_FS_SPACE:
@@ -2031,8 +2042,8 @@ static int HandleRequest(SpiceFSRequest_t *request)
 				return SPICE_FS_ENOENT;
 			}
 			int result = CheckPermission(&directory->entries[index],
-				request->caller_user_id, request->caller_group_id,
-				request->caller_application_id,
+				current_credentials.user_id, current_credentials.group_id,
+				current_credentials.application_id,
 				SPICE_FS_PERM_READ);
 			if (result != SPICE_FS_OK)
 			{
@@ -2065,8 +2076,8 @@ static int HandleRequest(SpiceFSRequest_t *request)
 			{
 				return result;
 			}
-			if (request->caller_user_id != metadata.owner_id ||
-			    (request->caller_application_id & NOTIFICATION_MANAGED_BIT))
+			if (current_credentials.user_id != metadata.owner_id ||
+			    (current_credentials.application_id & NOTIFICATION_MANAGED_BIT))
 			{
 				return SPICE_FS_EACCES;
 			}
@@ -2114,7 +2125,7 @@ static int HandleRequest(SpiceFSRequest_t *request)
 		case SPICE_FS_REQUEST_PERMISSIONS:
 		{
 			if (!ValidName(request->name) ||
-				!request->caller_application_id ||
+				!current_credentials.application_id ||
 				(request->requested_permissions & ~SPICE_FS_PERM_ALL) ||
 				!request->requested_permissions) 
 			{
@@ -2134,7 +2145,7 @@ static int HandleRequest(SpiceFSRequest_t *request)
 			uint8_t slot = metadata.pending_app_request_count;
 			for (uint8_t i = 0; i < metadata.pending_app_request_count; i++) 
 			{
-				if (metadata.pending_app_requests[i].app_id == request->caller_application_id) 
+				if (metadata.pending_app_requests[i].app_id == current_credentials.application_id) 
 				{
 					slot = i;
 					break;
@@ -2147,7 +2158,7 @@ static int HandleRequest(SpiceFSRequest_t *request)
 					return SPICE_FS_ENOSPC;
 				}
 				metadata.pending_app_request_count++;
-				metadata.pending_app_requests[slot].app_id = request->caller_application_id;
+				metadata.pending_app_requests[slot].app_id = current_credentials.application_id;
 			}
 			metadata.pending_app_requests[slot].requested_permissions |= request->requested_permissions;
 			uint32_t metadata_lba = directory->entries[index].reserved;
@@ -2238,7 +2249,7 @@ void SpiceOSFilesystemService(void)
 			continue;
 		}
 		SpiceFSRequest_t *request = (SpiceFSRequest_t *)message;
-		if (!GetMessageCredentials(message, &request->caller_user_id, &request->caller_group_id, &request->caller_application_id)) 
+		if (!GetMessageCredentials(message, &current_credentials.user_id, &current_credentials.group_id, &current_credentials.application_id)) 
 		{
 			request->result = SPICE_FS_EACCES;
 		} 

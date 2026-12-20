@@ -46,8 +46,8 @@ static int QueueConsent(const SpiceFSOnDiskEntry_t *entry, const SpiceFSMetadata
 			if (!free) free = slot;
 			continue;
 		}
-		if (slot->object != metadata->object_id || slot->user != request->caller_user_id ||
-		    slot->prompt.application_id != request->caller_application_id ||
+		if (slot->object != metadata->object_id || slot->user != current_credentials.user_id ||
+		    slot->prompt.application_id != current_credentials.application_id ||
 		    slot->prompt.permission != permission || slot->operation != request->operation ||
 		    !NamesMatch(slot->prompt.path, entry->name) ||
 		    !NamesMatch(slot->request_path, request->name))
@@ -61,14 +61,14 @@ static int QueueConsent(const SpiceFSOnDiskEntry_t *entry, const SpiceFSMetadata
 
 	free->prompt = (NotificationPrompt){
 		.id = ++consent_sequence,
-		.application_id = request->caller_application_id,
+		.application_id = current_credentials.application_id,
 		.permission = permission,
 		.is_directory = (entry->flags & SPICE_FS_FLAG_DIRECTORY) != 0,
 	};
 	CopyBytes(free->prompt.path, entry->name, sizeof(free->prompt.path));
 	CopyBytes(free->request_path, request->name, sizeof(free->request_path));
 	free->owner     = metadata->owner_id;
-	free->user      = request->caller_user_id;
+	free->user      = current_credentials.user_id;
 	free->object    = metadata->object_id;
 	free->operation = request->operation;
 	free->decision  = 0;
@@ -118,9 +118,9 @@ static int ChangeApplicationRule(SpiceFSApplicationPermission_t *entries, uint8_
 
 static int HandleConsent(SpiceFSRequest_t *request)
 {
-	if (request->caller_application_id != NOTIFICATION_SERVICE_ID ||
-	    request->caller_user_id != WORKBENCH_USER_ID ||
-	    request->caller_group_id != WORKBENCH_GROUP_ID)
+	if (current_credentials.application_id != NOTIFICATION_SERVICE_ID ||
+	    current_credentials.user_id != WORKBENCH_USER_ID ||
+	    current_credentials.group_id != WORKBENCH_GROUP_ID)
 		return SPICE_FS_EACCES;
 
 	ExpireConsents(ConsentTime());
@@ -128,7 +128,7 @@ static int HandleConsent(SpiceFSRequest_t *request)
 	for (unsigned i = 0; i < CONSENT_QUEUE_SIZE; i++)
 	{
 		PendingConsent *slot = &consents[i];
-		if (!slot->prompt.id || slot->owner != request->caller_user_id || slot->decision)
+		if (!slot->prompt.id || slot->owner != current_credentials.user_id || slot->decision)
 			continue;
 		if (request->operation == SPICE_FS_CONSENT_NEXT)
 		{

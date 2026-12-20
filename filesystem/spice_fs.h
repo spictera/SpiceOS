@@ -128,9 +128,8 @@ typedef struct SpiceFSRequest {
 	uint64_t length;
 	uint64_t actual;
 	int32_t result;
-	uint64_t caller_user_id;
-	uint64_t caller_group_id;
-	uint64_t caller_application_id;
+	/* Caller identity is never carried in the request; SpiceFS reads it from
+	 * Exec's kernel-captured message credentials (GetMessageCredentials). */
 	uint64_t requested_application_id;
 	uint8_t requested_permissions;
 	SpiceFSMetadata_t metadata;
