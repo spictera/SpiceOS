@@ -6,5 +6,7 @@ Thank you to everyone supporting the development of **SpiceOS**, **SpiceFS**, an
 
 ## Current Sponsors
 
-<!-- sponsors --><!-- sponsors -->
+<!-- sponsors -->
+_No public sponsors yet — [be the first to support SpiceOS](https://github.com)!_
+<!-- sponsors -->
 
