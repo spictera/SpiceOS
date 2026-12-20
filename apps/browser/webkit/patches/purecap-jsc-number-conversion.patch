@@ -1,0 +1,90 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -309,6 +309,9 @@
+         properties.cellToBoolean = [](void* context, JSValue value) {
+             return value.toBoolean(static_cast<CodeBlock*>(context)->globalObject());
+         };
++        properties.cellIsBigInt = [](JSValue value) {
++            return value.isBigInt();
++        };
+         properties.access = [](void* context, size_t offset, PurecapOpcode opcode, JSValue base, JSValue value) -> JSValue {
+             auto* block = static_cast<CodeBlock*>(context);
+             auto* global = block->globalObject();
+@@ -333,3 +336,75 @@
+-            if (opcode == PurecapOpcode::op_add)
+-                RELEASE_AND_RETURN(scope, jsAdd(global, base, value));
++            if (opcode == PurecapOpcode::op_to_number) {
++                double number = base.toNumber(global);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return jsNumber(number);
++            }
++            if (opcode == PurecapOpcode::op_to_numeric) {
++                auto result = base.toNumeric(global);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return result;
++            }
++            switch (opcode) {
++            case PurecapOpcode::op_add: {
++                auto result = jsAdd(global, base, value);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return result;
++            }
++            case PurecapOpcode::op_sub: {
++                auto result = jsSub(global, base, value);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return result;
++            }
++            case PurecapOpcode::op_mul: {
++                auto result = jsMul(global, base, value);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return result;
++            }
++            case PurecapOpcode::op_div: {
++                auto result = jsDiv(global, base, value);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return result;
++            }
++            case PurecapOpcode::op_mod: {
++                auto result = jsRemainder(global, base, value);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return result;
++            }
++            case PurecapOpcode::op_pow: {
++                auto result = jsPow(global, base, value);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return result;
++            }
++            case PurecapOpcode::op_bitand: {
++                auto result = jsBitwiseAnd(global, base, value);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return result;
++            }
++            case PurecapOpcode::op_bitor: {
++                auto result = jsBitwiseOr(global, base, value);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return result;
++            }
++            case PurecapOpcode::op_bitxor: {
++                auto result = jsBitwiseXor(global, base, value);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return result;
++            }
++            case PurecapOpcode::op_lshift: {
++                auto result = jsLShift(global, base, value);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return result;
++            }
++            case PurecapOpcode::op_rshift: {
++                auto result = jsRShift(global, base, value);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return result;
++            }
++            case PurecapOpcode::op_urshift: {
++                auto result = jsURShift(global, base, value);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return result;
++            }
++            default:
++                break;
++            }
+             if (opcode == PurecapOpcode::op_get_by_val) {

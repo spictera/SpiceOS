@@ -486,7 +486,16 @@ typed frame. The count excludes `this`, index zero selects `this`, and a
 missing argument produces Undefined. Indexed reads preserve cell capabilities.
 Arithmetic and the numeric conversion bytecodes accept Number, Boolean,
 Null, and Undefined. Boolean values become 0 or 1, Null becomes 0, and
-Undefined becomes NaN. Arithmetic preserves signed zero, infinities, and
+Undefined becomes NaN. With a linked VM, `op_to_number` delegates cell
+conversion to JavaScriptCore and requires a Number result.
+`op_to_numeric` also accepts a BigInt when the VM confirms the cell type.
+The interpreter preserves the returned capability without reading heap
+metadata itself. The frame probe uses opaque cells and a mock type check.
+Cell addition
+uses JavaScriptCore's addition rules, including string concatenation.
+These operations check the destination before invoking user code and route
+conversion exceptions through the active bytecode handler.
+Arithmetic preserves signed zero, infinities, and
 NaN. Remainder uses newlib's floating-point remainder and preserves the
 sign of the dividend, including negative zero. Exponentiation uses newlib's
 power function and returns NaN for NaN exponents and for bases of ±1 raised

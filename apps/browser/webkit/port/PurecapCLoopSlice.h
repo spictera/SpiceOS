@@ -129,6 +129,7 @@ struct PurecapPropertyAccess {
 	bool (*spreadArguments)(void*, size_t, const CallFrame&, size_t firstLocal, unsigned count,
 		JSValue singleBuffer, Vector<JSValue, 8>&) { nullptr };
 	bool (*cellToBoolean)(void*, JSValue) { nullptr };
+	bool (*cellIsBigInt)(JSValue) { nullptr };
 };
 
 struct PurecapBytecodeFunction {
@@ -427,6 +428,12 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 				return routeException({ Status::Threw, offset, thrown }, offset);
 		}
 		return PurecapExecutionResult { Status::CallFailed, offset, std::nullopt };
+	};
+
+	auto validNumericResult = [&](JSValue result, bool allowBigInt) {
+		// Only the linked VM can inspect the heap type of an opaque cell.
+		return result.isNumber() || (allowBigInt && result.isCell() && properties
+			&& properties->cellIsBigInt && properties->cellIsBigInt(result));
 	};
 
 	auto equalityFailure = [&](size_t offset) -> std::optional<PurecapExecutionResult> {
@@ -1190,6 +1197,18 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			case Opcode::op_to_number:
 			case Opcode::op_unsigned:
 			case Opcode::op_to_numeric: {
+				if ((opcode == Opcode::op_to_number || opcode == Opcode::op_to_numeric)
+					&& value->isCell() && properties && properties->access) {
+					if (!first->canWrite(frame))
+						return { Status::InvalidOperand, start, std::nullopt };
+					value = properties->access(properties->context, start, opcode, *value, jsUndefined());
+					if (!validNumericResult(*value, opcode == Opcode::op_to_numeric)) {
+						if (auto failure = callbackFailure(start))
+							return *failure;
+						continue;
+					}
+					break;
+				}
 				auto number = primitiveNumber(*value);
 				if (!number)
 					return { Status::UnsupportedValueType, start, std::nullopt };
@@ -1234,12 +1253,19 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 					value = jsBoolean(*comparison);
 					break;
 				}
-				if (opcode == Opcode::op_add && (value->isCell() || right->isCell()) && properties && properties->access) {
+				// Comparisons were handled above. The remaining binary operations
+				// need VM coercion when either operand is a cell.
+				if ((value->isCell() || right->isCell()) && properties && properties->access) {
 					if (!first->canWrite(frame))
 						return { Status::InvalidOperand, start, std::nullopt };
 					value = properties->access(properties->context, start, opcode, *value, *right);
-					if (!isPurecapExecutionValue(value))
-						return { Status::CallFailed, start, std::nullopt };
+					bool valid = opcode == Opcode::op_add ? isPurecapExecutionValue(value)
+						: validNumericResult(*value, opcode != Opcode::op_urshift);
+					if (!valid) {
+						if (auto failure = callbackFailure(start))
+							return *failure;
+						continue;
+					}
 					break;
 				}
 				auto leftNumber = primitiveNumber(*value);

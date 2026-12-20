@@ -366,11 +366,13 @@ def main():
                 capture('location-enabled')
                 # Voice Control panel: scroll the preference sidebar to the last
                 # subject and bind a command to a different desktop action.
-                click(141,112)
+                # The sidebar is scrolled to Location; wheel to the bottom,
+                # where Voice Control is the last subject, and select it.
                 move(141,180)
-                for _ in range(4):hmp('mouse_move 0 0 -3');time.sleep(.1)
+                for _ in range(16):hmp('mouse_move 0 0 -3');time.sleep(.05)
                 settle()
-                click(141,290)
+                capture('voice-sidebar-bottom')
+                click(141,180)
                 wait_for(lambda:'Workbench: voice control panel opened' in serial.read_text(),'voice control panel')
                 settle();capture('voice-preferences')
                 # Rebind "open notepad" (second row) to the first action

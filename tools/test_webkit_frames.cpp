@@ -868,6 +868,69 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     state.function.handlers = { };
     state.function.locals = 1;
     std::puts("newlib JSC linked relational comparisons handle cell values, branches and exceptions");
+    auto numberBody = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_to_number), 0xff, receiverIndex, 0,
+        byte(PurecapOpcode::op_ret), 0xff,
+        byte(PurecapOpcode::op_catch), 0xff, 0xfe, 0,
+        byte(PurecapOpcode::op_ret), 0xfe
+    });
+    auto numericBody = numberBody;
+    numericBody[0] = byte(PurecapOpcode::op_to_numeric);
+    auto addBody = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_add), 0xff, receiverIndex, FirstConstantRegisterIndex8, 0, 0,
+        byte(PurecapOpcode::op_catch), 0xff, 0xfe, 0,
+        byte(PurecapOpcode::op_ret), 0xfe
+    });
+    state.function.locals = 2;
+    state.function.handlers = relHandlers;
+    for (auto body : { std::span<const uint8_t>(numberBody), std::span<const uint8_t>(numericBody), std::span<const uint8_t>(addBody) }) {
+        state.function.code = body;
+        result = executePurecapSlice(caller, arguments, 3, callerConstants, 0, 100, {}, safepoint, {}, relResolver);
+        CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+        CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+        CHECK(!relState.thrown);
+    }
+    state.function.handlers = { };
+    state.function.locals = 1;
+    state.function.code = numberBody;
+    relState.expectedOp = PurecapOpcode::op_to_number;
+    relAccess.access = [](void* context, size_t offset, PurecapOpcode opcode, JSValue base, JSValue rhs) -> JSValue {
+        auto& s = *static_cast<RelationalState*>(context);
+        if (offset || opcode != s.expectedOp || !rhs.isUndefined()
+            || !base.isCell() || !__builtin_cheri_equal_exact(base.asCell(), s.left))
+            return { };
+        ++s.calls;
+        return s.result;
+    };
+    relState.calls = 0;
+    relState.result = jsNumber(12.5);
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->isNumber() && result.value->asNumber() == 12.5);
+    relState.result = jsBoolean(false);
+    CHECK(run(100).status == Status::CallFailed);
+    numberBody[1] = FirstConstantRegisterIndex8;
+    CHECK(run(100).status == Status::InvalidOperand);
+    CHECK(relState.calls == 2);
+    std::puts("newlib JSC linked number conversion and addition route coercion exceptions");
+    state.function.code = numericBody;
+    relState.expectedOp = PurecapOpcode::op_to_numeric;
+    relState.result = JSValue(calleeConstant);
+    CHECK(run(100).status == Status::CallFailed);
+    relAccess.cellIsBigInt = [](JSValue) { return false; };
+    CHECK(run(100).status == Status::CallFailed);
+    relAccess.cellIsBigInt = [](JSValue value) { return value.isCell(); };
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    relState.result = jsNumber(7.25);
+    result = run(100);
+    CHECK(result.status == Status::Returned && result.value && result.value->asNumber() == 7.25);
+    relState.result = jsUndefined();
+    CHECK(run(100).status == Status::CallFailed);
+    numericBody[1] = FirstConstantRegisterIndex8;
+    CHECK(run(100).status == Status::InvalidOperand);
+    CHECK(relState.calls == 7);
+    std::puts("newlib JSC linked ToNumeric preserves VM-verified BigInt capabilities");
     state.function.properties = &objectAccess;
     std::puts("newlib JSC linked typeof preserves cell and type string capabilities");
     auto accessorBody = std::to_array<uint8_t>({
