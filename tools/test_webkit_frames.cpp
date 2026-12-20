@@ -987,6 +987,68 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     state.function.code = divideBody;
     CHECK(run(100).status == Status::UnsupportedValueType);
     std::puts("newlib JSC linked binary arithmetic and bitwise operations validate numeric results");
+    relState.left = callee;
+    relAccess.access = [](void* context, size_t offset, PurecapOpcode opcode, JSValue base, JSValue rhs) -> JSValue {
+        auto& s = *static_cast<RelationalState*>(context);
+        ++s.calls;
+        bool inPlace = opcode == PurecapOpcode::op_inc || opcode == PurecapOpcode::op_dec;
+        if (offset != (inPlace ? 3u : 0u) || opcode != s.expectedOp || !rhs.isUndefined()
+            || !base.isCell() || !__builtin_cheri_equal_exact(base.asCell(), s.left))
+            return { };
+        if (s.result.isEmpty())
+            s.thrown = s.right;
+        return s.result;
+    };
+    auto updateBody = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_mov), 0xff, receiverIndex,
+        byte(PurecapOpcode::op_inc), 0xff, 0,
+        byte(PurecapOpcode::op_ret), 0xff,
+        byte(PurecapOpcode::op_catch), 0xfe, 0xfd, 0,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    const auto updateHandlers = std::to_array<PurecapExceptionHandler>({ { 3, 6, 8 } });
+    for (auto op : { PurecapOpcode::op_inc, PurecapOpcode::op_dec, PurecapOpcode::op_negate,
+             PurecapOpcode::op_bitnot, PurecapOpcode::op_unsigned }) {
+        bool inPlace = op == PurecapOpcode::op_inc || op == PurecapOpcode::op_dec;
+        std::array<uint8_t, 7> unaryBody { byte(op), 0xff, receiverIndex };
+        unsigned length = op == PurecapOpcode::op_negate ? 5 : 4;
+        unaryBody[length] = byte(PurecapOpcode::op_ret);
+        unaryBody[length + 1] = 0xff;
+        updateBody[3] = byte(op);
+        state.function.code = inPlace ? std::span<const uint8_t>(updateBody)
+                                      : std::span<const uint8_t>(unaryBody).first(length + 2);
+        relState.expectedOp = op;
+        relState.result = JSValue(42);
+        result = run(100);
+        CHECK(result.status == Status::Returned && result.value && result.value->isInt32() && result.value->asInt32() == 42);
+        relState.result = JSValue(calleeConstant);
+        result = run(100);
+        if (op == PurecapOpcode::op_unsigned)
+            CHECK(result.status == Status::CallFailed);
+        else {
+            CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+            CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+        }
+        relState.result = jsBoolean(false);
+        CHECK(run(100).status == Status::CallFailed);
+        auto calls = relState.calls;
+        auto& dest = inPlace ? updateBody[4] : unaryBody[1];
+        dest = receiverIndex;
+        CHECK(run(100).status == Status::InvalidOperand && relState.calls == calls);
+        dest = 0xff;
+        if (inPlace) {
+            // A throwing coercion must leave the original local intact for the handler.
+            state.function.locals = 3;
+            state.function.handlers = updateHandlers;
+            relState.result = JSValue();
+            result = executePurecapSlice(caller, arguments, 3, callerConstants, 0, 100, {}, safepoint, {}, relResolver);
+            CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+            CHECK(!relState.thrown && __builtin_cheri_equal_exact(result.value->asCell(), callee));
+            state.function.handlers = { };
+            state.function.locals = 1;
+        }
+    }
+    std::puts("newlib JSC linked unary operations preserve locals across coercion exceptions");
     state.function.properties = &objectAccess;
     std::puts("newlib JSC linked typeof preserves cell and type string capabilities");
     auto accessorBody = std::to_array<uint8_t>({
@@ -1411,6 +1473,69 @@ static int TestCLoopProtoEntry(JSCell* cell)
     auto result = run(5);
     CHECK(result.status == Status::Returned && result.value->asInt32() == 42 && !publishedTop);
     CHECK(run(5, { interruptWhenPublished, &publishedTop }).status == Status::Interrupted && !publishedTop);
+    struct NestedState {
+        CallFrame** top;
+        ProtoCallFrame* proto;
+        CallFrame* caller { nullptr };
+        unsigned visits { 0 };
+    } nested { &publishedTop, &proto };
+    PurecapPropertyAccess conversions {
+        &nested, 0, nullptr,
+        [](void* context, size_t, PurecapOpcode opcode, JSValue, JSValue) -> JSValue {
+            auto& state = *static_cast<NestedState*>(context);
+            state.caller = *state.top;
+            uint8_t source = opcode == PurecapOpcode::op_to_number ? 5 : 6;
+            const std::array<uint8_t, 2> child { static_cast<uint8_t>(PurecapOpcode::op_ret), source };
+            auto inspectChild = [](void* context, size_t, const PurecapExecutionRoots&) {
+                auto& state = *static_cast<NestedState*>(context);
+                if (!__builtin_cheri_equal_exact((*state.top)->callerFrame(), state.caller)
+                    || PurecapFrameStack::activeCoercion(state.top))
+                    return false;
+                ++state.visits;
+                return true;
+            };
+            auto result = executePurecapProtoCall(*state.proto, { child, {}, {} }, 100,
+                { inspectChild, &state }, {}, {}, state.top);
+            if (result.status != Status::Returned || !__builtin_cheri_equal_exact(*state.top, state.caller))
+                return { };
+            return *result.value;
+        }
+    };
+    const std::array<uint8_t, 6> convert { static_cast<uint8_t>(PurecapOpcode::op_to_number), 0xff, 6, 0, ret, 0xff };
+    PurecapBytecodeFunction converting { convert, {}, {}, 1, 0, {}, 0, &conversions };
+    result = executePurecapProtoCall(proto, converting, 3, {}, {}, {}, &publishedTop);
+    CHECK(result.status == Status::Returned && result.value && result.value->asInt32() == 42);
+    CHECK(!publishedTop && nested.visits == 1);
+    result = executePurecapProtoCall(proto, converting, 2, {}, {}, {}, &publishedTop);
+    CHECK(result.status == Status::InstructionLimit && result.offset == 4 && !publishedTop && nested.visits == 2);
+    std::puts("newlib JSC nested coercion shares caller frames and instruction budget");
+    for (auto op : { PurecapOpcode::op_to_string, PurecapOpcode::op_to_primitive,
+             PurecapOpcode::op_to_property_key, PurecapOpcode::op_to_property_key_or_number }) {
+        std::array<uint8_t, 5> body { static_cast<uint8_t>(op), 0xff, 6, ret, 0xff };
+        converting.code = body;
+        auto visits = nested.visits;
+        result = executePurecapProtoCall(proto, converting, 3, {}, {}, {}, &publishedTop);
+        CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+        CHECK(__builtin_cheri_equal_exact(result.value->asCell(), cell) && !publishedTop);
+        body[1] = FirstConstantRegisterIndex8;
+        result = executePurecapProtoCall(proto, converting, 3, {}, {}, {}, &publishedTop);
+        CHECK(result.status == Status::InvalidOperand && !publishedTop && nested.visits == visits + 1);
+    }
+    conversions.concatenate = [](void* context, const CallFrame& frame, int slot, unsigned count) -> JSValue {
+        auto& state = *static_cast<NestedState*>(context);
+        if (!PurecapFrameStack::activeCoercion(state.top) || slot != -1 || count != 1)
+            return { };
+        return frame.local(0).value_or(JSValue());
+    };
+    const std::array<uint8_t, 9> concat {
+        static_cast<uint8_t>(PurecapOpcode::op_mov), 0xff, 6,
+        static_cast<uint8_t>(PurecapOpcode::op_strcat), 0xff, 0xff, 1, ret, 0xff
+    };
+    converting.code = concat;
+    result = executePurecapProtoCall(proto, converting, 3, {}, {}, {}, &publishedTop);
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), cell) && !publishedTop);
+    std::puts("newlib JSC string and property key conversion preserve nested cell capabilities");
     struct TraceState {
         CallFrame** top;
         unsigned polls { 0 };

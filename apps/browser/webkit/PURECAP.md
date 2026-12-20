@@ -444,9 +444,12 @@ clears retired argument and local slots, and leaves an Undefined structural
 upstream coercion routine with typed values.
 
 The staged `Interpreter.cpp` compiles to a CHERI RISC-V object with the
-interpreter experiment flags. During arithmetic and comparison coercion,
-a JavaScript conversion method such as `valueOf` may enter the interpreter
-synchronously. The active caller grants entry only on its own published
+interpreter experiment flags. Arithmetic, comparisons, string concatenation,
+primitive conversion and computed property access can invoke JavaScript
+methods such as `valueOf` and `toString` synchronously. When accessor lookup
+converts an object key, ordinary access reuses the converted key so that
+user code runs once. A conversion exception reaches the bytecode handler
+before any result is written. The active caller grants entry only on its own published
 stack. The callee shares the caller's remaining instruction budget, the
 16-frame limit and the chain of constant roots. Returning or throwing
 pops the callee and republishes the caller. Other nested VM entries stay

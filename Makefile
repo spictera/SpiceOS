@@ -542,19 +542,17 @@ run-installed: $(QEMU_BOOT_FILES)
 		-object rng-random,id=rng0,filename=/dev/urandom \
 		-device virtio-rng-device,rng=rng0
 
-# Obsolete, regenerable build output: QEMU run directories (each carrying a
-# 256 MB disk.img and link maps), generated ELF/binary artifacts, logs, and
-# staging copies. Source checkouts (webkit-*, scummvm, wamr*, mediapipe-venv),
-# downloaded packages and third_party stay; remove those explicitly if wanted.
-CLEAN_QEMU_DIRS := $(wildcard build/qemu-* build/*-qemu build/*-qemu-* build/*-qemu.* build/webcore-*/qemu* build/*/preview* build/*/qemu[0-9]* build/*/qemu-*)
-CLEAN_TEST_DIRS := $(wildcard build/*-test build/*-test.* build/*-verify build/*-verify.* build/*-check build/*-check.* build/*-regression build/*-regression-* build/*-final build/*-final-* build/*-debug build/*-persistence build/*-persistence-* build/*-gui build/*-gui[0-9]* build/*-native build/*-native[0-9]*)
-CLEAN_APP_DIRS := build/videoplayer build/mp3player build/modplayer build/browser build/libraries build/devices build/services build/tests build/exec build/networking build/filesystem build/installer build/packages
+# Obsolete, regenerable build output. QEMU run directories are identified by
+# the disk.img they leave behind (each is a 256 MB raw image plus logs and link
+# maps from an iteration). Source checkouts (webkit-*, scummvm, wamr*,
+# mediapipe-venv), downloaded packages, third_party and private emulator builds
+# are kept.
 clean:
 	rm -f *.o *.elf *.bin
 	rm -f build/*.o build/*.elf build/*.bin build/*.img build/*.log build/*.map build/*.saspkg build/*.spice
-	rm -rf $(LWIP_BUILD) $(LVGL_BUILD) $(WORKBENCH_BUILD) $(NET_BUILD) $(CLEAN_APP_DIRS) $(CLEAN_QEMU_DIRS) $(CLEAN_TEST_DIRS)
-	find build -maxdepth 3 -type d \( -name qemu -o -name 'qemu-*' -o -name 'qemu[0-9]*' -o -name 'preview*' \) -prune -exec rm -rf {} +
-	find build -maxdepth 4 \( -name '*.map' -o -name 'disk.img' -o -name 'qemu-*.img' -o -name '*.log' \) -delete
+	rm -rf $(LWIP_BUILD) $(LVGL_BUILD) $(WORKBENCH_BUILD) $(NET_BUILD) build/tests build/exec build/filesystem build/installer build/packages build/videoplayer build/mp3player build/modplayer build/browser build/libraries build/devices build/services
+	find build -maxdepth 5 -type f -name disk.img -printf '%h\n' | sort -u | xargs -r rm -rf
+	find build -maxdepth 4 -type f \( -name '*.map' -o -name 'disk.img' -o -name '*.log' \) -delete
 
 build/libraries/display_library.o: libraries/display_library.c libraries/display_library.h devices/virtio.gpu/gpu.h devices/virtio.input/input.h
 	mkdir -p $(@D)
@@ -940,6 +938,9 @@ WEBKIT_APPLICATION_CHECKS = --require-marker 'newlib WTF CompactVariant preserve
 	--require-marker 'newlib JSC linked number conversion and addition route coercion exceptions' \
 	--require-marker 'newlib JSC linked ToNumeric preserves VM-verified BigInt capabilities' \
 	--require-marker 'newlib JSC linked binary arithmetic and bitwise operations validate numeric results' \
+	--require-marker 'newlib JSC linked unary operations preserve locals across coercion exceptions' \
+	--require-marker 'newlib JSC nested coercion shares caller frames and instruction budget' \
+	--require-marker 'newlib JSC string and property key conversion preserve nested cell capabilities' \
 	--require-marker 'newlib JSC C-loop host calls activate and release typed callee frames' \
 	--require-marker 'newlib JSC native callees preserve capabilities without becoming GC roots' \
 	--require-marker 'newlib JSC pending callee frames support commit discard and root tracing' \

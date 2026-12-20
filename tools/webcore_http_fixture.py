@@ -28,8 +28,8 @@ def serve():
     css = (b'body{background:#2468ac}'
            b'input{position:absolute;left:160px;top:20px;margin:0;width:120px;height:40px;'
            b'border:0;appearance:none;background:#555}'
-           b'.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy-ordered input{background:#17b890}.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy-ordered input.clicked-toggle-7:checked{background:#ef6a35}'
-           b'.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy-ordered input.clicked-toggle-8:not(:checked){background:#9256db}/*'
+           b'.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy-ordered-unary-keys input{background:#17b890}.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy-ordered-unary-keys input.clicked-toggle-7:checked{background:#ef6a35}'
+           b'.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy-ordered-unary-keys input.clicked-toggle-8:not(:checked){background:#9256db}/*'
            + rng.randbytes(70000).hex().encode() + b'*/')
     encoded = gzip.compress(css, mtime=0)
     rows = b''.join(b'\0' + rng.randbytes(128 * 3) for _ in range(128))
@@ -110,6 +110,22 @@ def serve():
               b'if(nan<1||nan>1||nan<=1||nan>=1)return "wrong";'
               b'var bad={valueOf:0,toString:0};'
               b'try{return bad<1;}catch(error){if(error.name==="TypeError")return "ordered";return "wrong";}};'
+              # String operands force unary coercion. Failed updates must preserve the original object.
+              b'var unary=function(text){var up=text;var down=text;'
+              b'if(++up!==8||--down!==6||-text!==-7||~text!==-8)return "wrong";'
+              b'var bad={valueOf:0,toString:0};var local=bad;'
+              b'try{++local;}catch(error){if(error.name==="TypeError"&&local===bad)return "unary";}'
+              b'return "wrong";};'
+              # Each computed access must convert the key once, including accessor lookup.
+              b'var keyChecks=function(){var calls=0;'
+              b'var key={toString:function(){calls=calls+1;return "score";}};'
+              b'var row={};row[key]=7;if(calls!==1||row[key]!==7||calls!==2)return "wrong";'
+              b'if(!(key in row)||calls!==3||!delete row[key]||calls!==4||"score" in row)return "wrong";'
+              b'var obj={[key]:9};if(calls!==5||obj.score!==9)return "wrong";'
+              b'if(`a${key}b`!=="ascoreb"||calls!==6)return "wrong";'
+              b'var bad={toString:function(){throw "key-error";}};'
+              b'try{obj[bad]=1;}catch(error){if(error==="key-error"&&obj.score===9)return "keys";}'
+              b'return "wrong";};'
               b'var pageClass=function(page,options){'
               b'if(!(delete options.prefix))return "delete-failed";'
               b'if(!("prefix" in options))return "missing-getter";'
@@ -117,7 +133,7 @@ def serve():
               b'+"-"+readLocal(true)+"-"+readLocal(false)+"-"+types(page,readLocal,page.title,removed,Symbol("probe"))+"-"+regexState()'
               b'+"-"+compare("07",7,{valueOf:0,toString:0})'
               b'+"-"+truth("",page.title,page,readLocal)'
-              b'+"-"+ordered();};'
+              b'+"-"+ordered()+"-"+unary("7")+"-"+keyChecks();};'
               b'var setClass=function(node,key,value){var classes=[];classes[0]=value;node[key]=classes[0];};'
               b'var titleArgs=[document,pageConfig];'
               b'setClass(document.getElementById("controls"),pageKeys[1],pageClass(...titleArgs));'

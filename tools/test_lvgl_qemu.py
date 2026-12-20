@@ -375,18 +375,32 @@ def main():
                 click(141,196)
                 wait_for(lambda:'Workbench: voice control panel opened' in serial.read_text(),'voice control panel')
                 settle();capture('voice-preferences')
-                # Rebind "open notepad" (second row) to the first action
-                # ("Disabled") via its dropdown, save, and check the record.
-                click(360,190)
-                settle();click(340,230)
-                settle();click(285,318)
+                # "open browser" is the first binding row: its Test button
+                # runs the configured action (default: open SpiceNet).
+                # Rebind "open browser" from Open SpiceNet to Open Notepad
+                # (second list entry), scroll the panel to Save, and check
+                # the per-user record written to /ENVARC/sys.
+                click(440,262)
+                settle();capture('voice-dropdown-open')
+                click(370,308)
+                settle();capture('voice-rebound')
+                move(232,300)
+                for _ in range(24):hmp('mouse_move 0 0 -3');time.sleep(.05)
+                settle();capture('voice-panel-bottom')
+                click(263,113)
                 wait_for(lambda:'Workbench: voice action preferences applied' in serial.read_text(),'voice action preferences saved')
                 voice_record=saved_record('voice-')
-                # struct { uint32 magic; uint8 action[13]; } with 3 bytes of
+                # struct { uint32 magic; uint8 action[13]; } plus 3 bytes of
                 # trailing alignment padding as stored on disk.
                 assert len(voice_record)==20 and struct.unpack_from('<I',voice_record)[0]==0x564f4331
-                assert voice_record[4:17]==bytes([0,1]+list(range(3,14))),voice_record[4:17]
-                assert voice_record[17:]==bytes(3)
+                assert voice_record[4:17]==bytes([2,2]+list(range(3,14))),voice_record[4:17]
+                # Scroll back up and use Test: it must now run the saved
+                # binding (Open Notepad) rather than the old default.
+                for _ in range(24):hmp('mouse_move 0 0 3');time.sleep(.05)
+                settle()
+                click(513,262)
+                wait_for(lambda:'VoiceControl: open notepad' in serial.read_text(),'voice rebound test action')
+                assert 'VoiceControl: open browser' not in serial.read_text()
                 process.terminate();process.wait(timeout=5)
                 serial.rename(work/'serial-first-boot.log')
                 process=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=log,stderr=log,text=True)
@@ -401,7 +415,7 @@ def main():
                 wait_for(lambda:'Workbench: directory /Types' in serial.read_text(),'type icon directory')
                 settle();capture('file-type-icons')
                 assert 'TRAP ' not in serial.read_text(),serial.read_text()
-                print('PASS: status controls, network disable, master mute, manual location, persisted state across reboot and native file icons',flush=True)
+                print('PASS: status controls, network disable, master mute, manual location, voice action preferences, persisted state across reboot and native file icons',flush=True)
                 print('Evidence: '+str(work));return
             if args.workbench_menu and not args.videoplayer:
                 from workbench_menu_probe import exercise
