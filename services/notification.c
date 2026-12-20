@@ -47,12 +47,16 @@ void NotificationService(void)
 		Message_t *message = GetMsg(port);
 		if (!message) continue;
 
+		/* Consume the kernel-captured credentials on every dequeued message so
+		 * the Exec credential slot is freed even when the message is rejected
+		 * as malformed; otherwise a sender can leak all 64 slots. */
+		uint64_t user = 0, group = 0, app = 0;
+		int credentials = GetMessageCredentials(message, &user, &group, &app);
 		if (CanAccessRequest(message))
 		{
 			SpiceFSRequest_t *request = (SpiceFSRequest_t *)message;
-			uint64_t user, group, app;
 			request->result = SPICE_FS_EACCES;
-			if (GetMessageCredentials(message, &user, &group, &app) &&
+			if (credentials &&
 			    user == WORKBENCH_USER_ID && group == WORKBENCH_GROUP_ID &&
 			    app == WORKBENCH_APPLICATION_ID)
 				request->result = HandleNotification(request);
