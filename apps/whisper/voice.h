@@ -265,9 +265,6 @@ typedef struct {
 	void (*notify)(enum VoiceEvent);
 	/* Command that produced a VOICE_COMMAND notification, or 0. */
 	unsigned (*command)(void);
-	/* Optional: map a command through the user's Preferences. NULL action
-	 * means the command is disabled; NULL callback uses built-in defaults. */
-	unsigned (*action)(unsigned command);
 } VoiceHost;
 
 #endif

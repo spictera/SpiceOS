@@ -2141,3 +2141,17 @@ the new marker, but the second paused after the pthread mutex checks.
 Iteration 145. The fresh disk retry passed all 65 required checks on
 both CHERI QEMU loads. See build/webcore-network/frames143-retry/result.json.
 The initial pthread stall remains unexplained.
+
+Unary operations and nested coercion. The WebCore HTTP test stopped
+at the first object comparison because valueOf attempted JavaScript
+entry while its caller was active. Synchronous coercion now uses the
+current managed stack, sharing the instruction budget and depth limit.
+The fixture also requires string increment, decrement, negation, bitwise
+NOT and an unchanged local after a caught conversion TypeError.
+
+Both loads passed make test-webkit-application in CHERI QEMU. The
+targeted WebCore HTTP build recompiled the interpreter and reused the
+WebCore archives with Web Audio disabled and the extended-watchdog
+kernel. The script pixel changed from ff555555 to ff17b890. Checkbox
+repaint and mutable click closure checks passed. Local evidence is in
+build/webcore-network/unary/run5/result.json and serial.log.

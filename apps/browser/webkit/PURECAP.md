@@ -444,9 +444,13 @@ clears retired argument and local slots, and leaves an Undefined structural
 upstream coercion routine with typed values.
 
 The staged `Interpreter.cpp` compiles to a CHERI RISC-V object with the
-interpreter experiment flags. A linked JavaScriptCore runtime remains a
-separate milestone. Cached calls, native host entry, nested VM dispatch,
-and live collection still require migration.
+interpreter experiment flags. During arithmetic and comparison coercion,
+a JavaScript conversion method such as `valueOf` may enter the interpreter
+synchronously. The active caller grants entry only on its own published
+stack. The callee shares the caller's remaining instruction budget, the
+16-frame limit and the chain of constant roots. Returning or throwing
+pops the callee and republishes the caller. Other nested VM entries stay
+gated. Collection remains deferred during execution.
 
 The bytecode generator and checkpoint operands use the logical `this` slot
 as the argument base. The generator's constant-pool key keeps the typed
@@ -491,8 +495,11 @@ conversion to JavaScriptCore and requires a Number result.
 `op_to_numeric` also accepts a BigInt when the VM confirms the cell type.
 The interpreter preserves the returned capability without reading heap
 metadata itself. The frame probe uses opaque cells and a mock type check.
-Cell addition
-uses JavaScriptCore's addition rules, including string concatenation.
+For cell operands, increment, decrement, negation and bitwise NOT use
+JavaScriptCore coercion and accept Numbers or VM-verified BigInts.
+Increment and decrement replace the original slot only after success.
+Unsigned conversion uses JavaScriptCore's ToUInt32 and requires a Number.
+Cell addition uses JavaScriptCore's addition rules, including string concatenation.
 When either operand is a cell, subtraction, multiplication, division,
 remainder, exponentiation, binary bitwise operations and shifts use
 JavaScriptCore's helpers in source operand order. They require a Number

@@ -177,6 +177,8 @@ inline bool isPurecapExecutionValue(const std::optional<JSValue>& value)
 		&& kind != EncodedJSValue::Kind::NativeCallee;
 }
 
+inline constexpr size_t purecapMaximumFrames = 16;
+
 inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 	const PurecapBytecodeFunction& function, size_t& instructionBudget,
 	PurecapSafepoint safepoint, PurecapHostCall hostCall, PurecapBytecodeCalls bytecodeCalls,
@@ -297,6 +299,11 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 	if (!code.empty() && instructionBudget && !pollSafepoint(0))
 		return { Status::Interrupted, 0, std::nullopt };
 
+	auto coerce = [&](size_t offset, Opcode operation, JSValue left, JSValue right) {
+		PurecapFrameStack::CoercionScope scope(stack, instructionBudget, roots);
+		return properties->access(properties->context, offset, operation, left, right);
+	};
+
 	auto truthiness = [&](JSValue value) -> std::optional<bool> {
 		if (value.isCell()) {
 			// Empty strings, zero BigInts and host objects need live VM metadata.
@@ -344,7 +351,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			if (!properties || !properties->access)
 				return std::nullopt;
 			auto operation = loose ? Opcode::op_eq : Opcode::op_stricteq;
-			auto result = properties->access(properties->context, offset, operation, left, right);
+			auto result = coerce(offset, operation, left, right);
 			if (!result.isBoolean())
 				return std::nullopt;
 			return result.asBoolean();
@@ -585,8 +592,19 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			auto firstLocal = static_cast<size_t>(-1 - *slot);
 			if (firstLocal >= frame.localCount() || static_cast<size_t>(*count) > frame.localCount() - firstLocal)
 				return { Status::InvalidOperand, start, std::nullopt };
-			auto result = properties->concatenate(properties->context, frame, *slot, *count);
-			if (!isPurecapExecutionValue(result))
+			JSValue result;
+			{
+				PurecapFrameStack::CoercionScope scope(stack, instructionBudget, roots);
+				result = properties->concatenate(properties->context, frame, *slot, *count);
+			}
+			if (bytecodeCalls.pendingException) {
+				if (auto thrown = bytecodeCalls.pendingException(bytecodeCalls.context)) {
+					if (auto failure = routeException({ Status::Threw, start, thrown }, start))
+						return *failure;
+					continue;
+				}
+			}
+			if (!result.isCell())
 				return { Status::CallFailed, start, std::nullopt };
 			if (!dst->write(frame, result))
 				return { Status::InvalidOperand, start, std::nullopt };
@@ -610,6 +628,8 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			auto value = read(2);
 			if (!isPurecapExecutionValue(base) || !isPurecapExecutionValue(key) || !isPurecapExecutionValue(value))
 				return { Status::InvalidOperand, start, std::nullopt };
+			// A computed setter may convert the key during lookup or during the write.
+			PurecapFrameStack::CoercionScope scope(stack, instructionBudget, roots);
 			if (opcode == Opcode::op_put_by_val && properties->resolveAccessor
 				&& !properties->resolveAccessor(properties->context, start, opcode, *base, &*key, accessor)) {
 				if (auto failure = callbackFailure(start))
@@ -732,6 +752,12 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 					return { Status::InvalidOperand, start, std::nullopt };
 				value = *data;
 			}
+			// Conversion can call JavaScript before accessor resolution finishes.
+			std::optional<PurecapFrameStack::CoercionScope> conversion;
+			if (opcode == Opcode::op_to_string || opcode == Opcode::op_to_primitive
+				|| opcode == Opcode::op_to_property_key || opcode == Opcode::op_to_property_key_or_number
+				|| opcode == Opcode::op_get_by_val || opcode == Opcode::op_in_by_val || opcode == Opcode::op_del_by_val)
+				conversion.emplace(stack, instructionBudget, roots);
 			// A JavaScript accessor must share the caller's stack and instruction budget.
 			if (properties->resolveAccessor && (opcode == Opcode::op_get_by_id || opcode == Opcode::op_put_by_id || opcode == Opcode::op_get_by_val)
 				&& !properties->resolveAccessor(properties->context, start, opcode, *base, opcode == Opcode::op_get_by_val ? &value : nullptr, accessor)) {
@@ -817,8 +843,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			if (!callee->isCell())
 				return { Status::UnsupportedValueType, start, std::nullopt };
 
-			constexpr size_t maximumFrames = 16;
-			if (stack.size() >= maximumFrames)
+			if (stack.size() >= purecapMaximumFrames)
 				return { Status::CallDepthLimit, start, std::nullopt };
 
 			auto* target = bytecodeCalls.resolve ? bytecodeCalls.resolve(bytecodeCalls.context, callee->asCell()) : nullptr;
@@ -945,7 +970,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			if (left.isCell() || right.isCell()) {
 				if (!properties || !properties->access)
 					return std::nullopt;
-				auto result = properties->access(properties->context, offset, relationalOp, left, right);
+				auto result = coerce(offset, relationalOp, left, right);
 				if (!result.isBoolean())
 					return std::nullopt;
 				return negatedRelational ? !result.asBoolean() : result.asBoolean();
@@ -1197,12 +1222,12 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			case Opcode::op_to_number:
 			case Opcode::op_unsigned:
 			case Opcode::op_to_numeric: {
-				if ((opcode == Opcode::op_to_number || opcode == Opcode::op_to_numeric)
-					&& value->isCell() && properties && properties->access) {
+				if (value->isCell() && properties && properties->access) {
 					if (!first->canWrite(frame))
 						return { Status::InvalidOperand, start, std::nullopt };
-					value = properties->access(properties->context, start, opcode, *value, jsUndefined());
-					if (!validNumericResult(*value, opcode == Opcode::op_to_numeric)) {
+					value = coerce(start, opcode, *value, jsUndefined());
+					bool allowBigInt = opcode != Opcode::op_to_number && opcode != Opcode::op_unsigned;
+					if (!validNumericResult(*value, allowBigInt)) {
 						if (auto failure = callbackFailure(start))
 							return *failure;
 						continue;
@@ -1258,7 +1283,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 				if ((value->isCell() || right->isCell()) && properties && properties->access) {
 					if (!first->canWrite(frame))
 						return { Status::InvalidOperand, start, std::nullopt };
-					value = properties->access(properties->context, start, opcode, *value, *right);
+					value = coerce(start, opcode, *value, *right);
 					bool valid = opcode == Opcode::op_add ? isPurecapExecutionValue(value)
 						: validNumericResult(*value, opcode != Opcode::op_urshift);
 					if (!valid) {
@@ -1356,8 +1381,21 @@ inline PurecapExecutionResult executePurecapProtoCall(const ProtoCallFrame& prot
 	PurecapSafepoint safepoint = {}, PurecapHostCall hostCall = {}, PurecapBytecodeCalls bytecodeCalls = {},
 	CallFrame** publishedTop = nullptr)
 {
-	if ((publishedTop && *publishedTop) || function.variables > function.locals)
+	if (function.variables > function.locals)
 		return { PurecapExecutionStatus::FrameUnavailable, 0, std::nullopt };
+	if (publishedTop && *publishedTop) {
+		auto* scope = PurecapFrameStack::activeCoercion(publishedTop);
+		if (!scope)
+			return { PurecapExecutionStatus::FrameUnavailable, 0, std::nullopt };
+		auto& stack = scope->stack;
+		if (stack.size() >= purecapMaximumFrames)
+			return { PurecapExecutionStatus::CallDepthLimit, 0, std::nullopt };
+		if (!pushPurecapProtoFrame(stack, proto, function.locals, function.formalParametersIncludingThis))
+			return { PurecapExecutionStatus::FrameUnavailable, 0, std::nullopt };
+		auto result = executePurecapFrame(stack, function, scope->budget, safepoint, hostCall, bytecodeCalls, &scope->roots);
+		stack.pop();
+		return result;
+	}
 	PurecapFrameStack stack(publishedTop);
 	if (!pushPurecapProtoFrame(stack, proto, function.locals, function.formalParametersIncludingThis))
 		return { PurecapExecutionStatus::FrameUnavailable, 0, std::nullopt };

@@ -63,6 +63,11 @@ hand gesture recognition separately.
 Select **Voice Control** again to switch the microphone off. Recognition runs locally and captured
 samples stay in memory.
 
+Each recognized command runs the desktop action chosen in **Settings › Voice Control**.
+The panel lists every command phrase with an action dropdown (including **Disabled**) plus a
+**Test** button. **Save** stores the mapping per user in `/ENVARC/sys/voice-<account>`;
+**Reset defaults** restores the built-in bindings. Phrase recognition itself is unchanged.
+
 Choose the host's default recording input before starting QEMU. On hosts with
 PulseAudio-compatible audio, select the PulseAudio backend with
 `make run DISK_IMAGE=qemu-whisper.img QEMU_AUDIO_BACKEND=pa,id=snd0`.

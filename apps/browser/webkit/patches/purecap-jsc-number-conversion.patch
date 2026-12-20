@@ -10,7 +10,7 @@
          properties.access = [](void* context, size_t offset, PurecapOpcode opcode, JSValue base, JSValue value) -> JSValue {
              auto* block = static_cast<CodeBlock*>(context);
              auto* global = block->globalObject();
-@@ -333,3 +336,75 @@
+@@ -333,3 +336,104 @@
 -            if (opcode == PurecapOpcode::op_add)
 -                RELEASE_AND_RETURN(scope, jsAdd(global, base, value));
 +            if (opcode == PurecapOpcode::op_to_number) {
@@ -24,6 +24,35 @@
 +                return result;
 +            }
 +            switch (opcode) {
++            case PurecapOpcode::op_inc: {
++                auto result = jsInc(global, base);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return result;
++            }
++            case PurecapOpcode::op_dec: {
++                auto result = jsDec(global, base);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return result;
++            }
++            case PurecapOpcode::op_negate: {
++                auto numeric = base.toNumeric(global);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                if (numeric.isNumber())
++                    return jsNumber(-numeric.asNumber());
++                auto result = JSBigInt::unaryMinus(global, numeric.asHeapBigInt());
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return result;
++            }
++            case PurecapOpcode::op_bitnot: {
++                auto result = jsBitwiseNot(global, base);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return result;
++            }
++            case PurecapOpcode::op_unsigned: {
++                auto result = base.toUInt32(global);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return jsNumber(result);
++            }
 +            case PurecapOpcode::op_add: {
 +                auto result = jsAdd(global, base, value);
 +                RETURN_IF_EXCEPTION(scope, JSValue());
@@ -88,3 +117,13 @@
 +                break;
 +            }
              if (opcode == PurecapOpcode::op_get_by_val) {
+@@ -360,4 +464,7 @@
+-            if (opcode == PurecapOpcode::op_to_string)
+-                RELEASE_AND_RETURN(scope, JSValue(base.toString(global)));
++            if (opcode == PurecapOpcode::op_to_string) {
++                auto* string = base.toString(global);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return JSValue(string);
++            }
+             if (opcode == PurecapOpcode::op_to_primitive)
+                 RELEASE_AND_RETURN(scope, base.toPrimitive(global));

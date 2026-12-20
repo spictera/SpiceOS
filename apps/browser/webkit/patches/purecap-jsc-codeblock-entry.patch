@@ -55,13 +55,13 @@
 +    return executePurecapProtoCall(proto, function, instructionBudget, safepoint, hostCall, bytecodeCalls, publishedTop);
 +}
 +
-+// Enter only from an idle managed VM. The caller owns the API lock and entry scope.
++// Allow a managed caller only during synchronous coercion under the VM lock.
 +inline PurecapExecutionResult executePurecapVMEntry(VM& vm, const ProtoCallFrame& proto,
 +    size_t instructionBudget = 100'000)
 +{
 +    auto* block = proto.codeBlock();
 +    if (!vm.currentThreadIsHoldingAPILock() || !vm.isEntered() || vm.disallowVMEntryCount
-+        || vm.topCallFrame || vm.topEntryFrame || vm.traps().needHandling(VMTraps::NeedExceptionHandling) || !proto.globalObject
++        || (vm.topCallFrame && !PurecapFrameStack::activeCoercion(&vm.topCallFrame)) || vm.topEntryFrame || vm.traps().needHandling(VMTraps::NeedExceptionHandling) || !proto.globalObject
 +        || &proto.globalObject->vm() != &vm || !block || &block->vm() != &vm)
 +        return { PurecapExecutionStatus::FrameUnavailable, 0, std::nullopt };
 +

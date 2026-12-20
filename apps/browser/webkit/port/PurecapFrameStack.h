@@ -31,6 +31,7 @@ struct JSOpcodeTraits;
 using JSInstruction = BaseInstruction<JSOpcodeTraits>;
 class SourceOrigin;
 class PurecapFrameStack;
+namespace LLInt { struct PurecapConstantRoots; }
 class VM;
 
 class CallFrame final {
@@ -384,10 +385,38 @@ public:
 		return true;
 	}
 
+	// Only synchronous VM coercion may call back into the published stack.
+	// Bind the permission to this exact caller, never to its descendants.
+	struct CoercionScope {
+		PurecapFrameStack& stack;
+		CallFrame* caller;
+		size_t& budget;
+		const LLInt::PurecapConstantRoots& roots;
+		CoercionScope* previous;
+
+		CoercionScope(PurecapFrameStack& stack, size_t& budget, const LLInt::PurecapConstantRoots& roots)
+			: stack(stack), caller(stack.top()), budget(budget), roots(roots), previous(stack.m_coercion)
+		{
+			stack.m_coercion = this;
+		}
+		CoercionScope(const CoercionScope&) = delete;
+		~CoercionScope() { stack.m_coercion = previous; }
+	};
+
+	static CoercionScope* activeCoercion(CallFrame** publishedTop)
+	{
+		auto* frame = publishedTop ? *publishedTop : nullptr;
+		auto* stack = frame ? frame->m_owner : nullptr;
+		if (!stack || stack->m_publishedTop != publishedTop || stack->top() != frame
+			|| !stack->m_coercion || stack->m_coercion->caller != frame)
+			return nullptr;
+		return stack->m_coercion;
+	}
+
 	bool pushEntry(JSValue callee, JSValue thisValue, std::span<const EncodedJSValue> arguments,
 		size_t argumentCapacityIncludingThis, size_t locals, CodeBlock* code)
 	{
-		if (m_top || m_pendingCallee || m_walking || arguments.size() >= argumentCapacityIncludingThis)
+		if ((m_top && !activeCoercion(m_publishedTop)) || m_pendingCallee || m_walking || arguments.size() >= argumentCapacityIncludingThis)
 			return false;
 		auto frame = CallFrame::allocate(&m_walking, callee, { &thisValue, 1 },
 			argumentCapacityIncludingThis, locals, nullptr, code, UINT32_MAX);
@@ -488,6 +517,7 @@ private:
 	std::unique_ptr<CallFrame> m_top;
 	std::unique_ptr<CallFrame> m_pendingCallee;
 	size_t m_depth {0};
+	CoercionScope* m_coercion { nullptr };
 };
 
 inline CallFrame* CallFrame::reserveVarargsCallee(size_t argumentCapacityIncludingThis)
