@@ -965,6 +965,27 @@ static int VoiceEnabled(void)
 	return __atomic_load_n(&voice_enabled,__ATOMIC_ACQUIRE);
 }
 
+/* Set by the whisper worker just before VOICE_COMMAND; the Preferences record
+ * maps it to the desktop action to execute. */
+static unsigned voice_command;
+static VoicePrefsRecord voice_prefs;
+static unsigned voice_prefs_loaded, voice_prefs_file_ok;
+
+static unsigned VoiceCommandGet(void)
+{
+	return __atomic_load_n(&voice_command,__ATOMIC_ACQUIRE);
+}
+
+static unsigned VoiceActionGet(unsigned command)
+{
+	return VoiceActionFor(command,voice_prefs_loaded ? &voice_prefs : NULL);
+}
+
+static void VoiceSetCommand(unsigned command)
+{
+	__atomic_store_n(&voice_command,command,__ATOMIC_RELEASE);
+}
+
 static void VoiceNotify(enum VoiceEvent event)
 {
 	if (event == VOICE_DOUBLE_CLAP) __atomic_store_n(&gesture_requested,1,__ATOMIC_RELEASE);
@@ -982,7 +1003,7 @@ static void VoiceNotify(enum VoiceEvent event)
 
 static void VoiceWorker(void)
 {
-	static const VoiceHost host = {VoiceEnabled,VoiceNotify};
+	static const VoiceHost host = {VoiceEnabled,VoiceNotify,VoiceCommandGet,VoiceActionGet};
 	ProgramLibrary_t *program = (ProgramLibrary_t *)OpenLibrary(PROGRAM_LIBRARY_NAME,PROGRAM_LIBRARY_VERSION);
 	if(program)
 	{
@@ -1162,6 +1183,77 @@ static void ToggleGestureCamera(lv_event_t *event)
 	RefreshVoiceIndicators();
 }
 
+/* Run the desktop action bound to a recognized voice command. Shared by the
+ * live voice path and the Preferences test buttons. */
+static void ExecuteVoiceAction(unsigned action)
+{
+	if (action == VOA_NONE) return;
+	if (action == VOA_OPEN_BROWSER || action == VOA_OPEN_NOTEPAD)
+	{
+		if(media_overlay && !lv_obj_has_flag(media_overlay,LV_OBJ_FLAG_HIDDEN) && media_key_handler)
+			media_key_handler(LV_KEY_ESC,false);
+		if(action == VOA_OPEN_NOTEPAD)
+		{
+			OpenNotes(NULL);
+			uart_puts("VoiceControl: open notepad\r\n");
+			VoiceBadge("Opening Notepad");
+		}
+		else
+		{
+			OpenWeb(NULL);
+			uart_puts("VoiceControl: open browser\r\n");
+			VoiceBadge("Opening SpiceNet");
+		}
+		return;
+	}
+	if (action == VOA_VOLUME_UP || action == VOA_VOLUME_DOWN ||
+		action == VOA_MUTE || action == VOA_UNMUTE)
+	{
+		enum VoiceEvent volume = action == VOA_VOLUME_UP ? VOICE_VOLUME_UP :
+			action == VOA_VOLUME_DOWN ? VOICE_VOLUME_DOWN :
+			action == VOA_MUTE ? VOICE_MUTE : VOICE_UNMUTE;
+		const char *message = action == VOA_VOLUME_UP ? "Volume up" :
+			action == VOA_VOLUME_DOWN ? "Volume down" :
+			action == VOA_MUTE ? "Audio muted" : "Audio unmuted";
+		if (ChangeMasterVolume(volume))
+		{
+			uart_puts("VoiceControl: ");
+			uart_puts(message);
+			uart_puts("\r\n");
+			VoiceBadge(message);
+		}
+		else VoiceBadge("Audio output unavailable");
+		return;
+	}
+	if (action == VOA_PLAY_PAUSE)
+	{
+		VoiceBadge(DispatchMediaKey(APP_MEDIA_PLAY_PAUSE,false,true) ?
+			"Playback toggled" : "No active media player");
+		return;
+	}
+	if (action == VOA_STOP_GESTURES)
+	{
+		GestureStop(&gestures);
+		camera_failed = false;
+		uart_puts("GestureControl: camera stopped by voice command\r\n");
+		VoiceBadge("Camera off");
+		return;
+	}
+	if (action == VOA_START_GESTURES)
+	{
+		uart_puts("GestureControl: voice activation requested\r\n");
+		StartGestureCamera(false);
+		return;
+	}
+	if (action >= VOA_SWIPE_LEFT && action <= VOA_SWIPE_DOWN)
+	{
+		static const GestureAction direction[] = {
+			GESTURE_PREVIOUS,GESTURE_NEXT,GESTURE_CAST,GESTURE_UNCAST
+		};
+		HandleGesture(direction[action - VOA_SWIPE_LEFT],true);
+	}
+}
+
 static void VoiceTimer(lv_timer_t *timer)
 {
 	(void)timer;
@@ -1252,41 +1344,17 @@ static void VoiceTimer(lv_timer_t *timer)
 			VoiceBadge("Spice heard you · say a command");
 			lv_obj_set_style_bg_color(voice_badge,lv_color_hex(0x326cf0),0);
 		}
-		if(event == VOICE_OPEN_BROWSER || event == VOICE_OPEN_NOTEPAD)
+		if(event == VOICE_COMMAND)
 		{
-			if(media_overlay && !lv_obj_has_flag(media_overlay,LV_OBJ_FLAG_HIDDEN) && media_key_handler)
-				media_key_handler(LV_KEY_ESC,false);
-			if(event == VOICE_OPEN_NOTEPAD)
+			unsigned command = VoiceCommandGet();
+			unsigned action = VoiceActionFor(command,&voice_prefs);
+			if(action == VOA_NONE)
 			{
-				OpenNotes(NULL);
-				uart_puts("VoiceControl: open notepad\r\n");
-				VoiceBadge("Opening Notepad");
+				uart_puts("VoiceControl: command disabled in Preferences\r\n");
+				VoiceBadge("That voice command is disabled");
 			}
-			else
-			{
-				OpenWeb(NULL);
-				uart_puts("VoiceControl: open browser\r\n");
-				VoiceBadge("Opening SpiceNet");
-			}
+			else ExecuteVoiceAction(action);
 		}
-		if (event == VOICE_VOLUME_UP || event == VOICE_VOLUME_DOWN ||
-			event == VOICE_MUTE || event == VOICE_UNMUTE)
-		{
-			const char *message = event == VOICE_VOLUME_UP ? "Volume up" :
-				event == VOICE_VOLUME_DOWN ? "Volume down" :
-				event == VOICE_MUTE ? "Audio muted" : "Audio unmuted";
-			if (ChangeMasterVolume(event))
-			{
-				uart_puts("VoiceControl: ");
-				uart_puts(message);
-				uart_puts("\r\n");
-				VoiceBadge(message);
-			}
-			else VoiceBadge("Audio output unavailable");
-		}
-		if (event == VOICE_PLAY_PAUSE)
-			VoiceBadge(DispatchMediaKey(APP_MEDIA_PLAY_PAUSE,false,true) ?
-				"Playback toggled" : "No active media player");
 		if (event == VOICE_DECODING)
 		{
 			uart_puts("VoiceControl: decoding speech\r\n");
@@ -1310,25 +1378,9 @@ static void VoiceTimer(lv_timer_t *timer)
 			uart_puts("GestureControl: first clap detected\r\n");
 			VoiceBadge("Clap detected · clap twice to activate camera");
 		}
-		if (event >= VOICE_SWIPE_LEFT && event <= VOICE_SWIPE_DOWN && VoiceEnabled() == VOICE_SPEECH)
+		if (requested && VoiceEnabled() == VOICE_CLAPS && !gestures.open)
 		{
-			static const GestureAction direction[] = {
-				GESTURE_PREVIOUS,GESTURE_NEXT,GESTURE_CAST,GESTURE_UNCAST
-			};
-			HandleGesture(direction[event - VOICE_SWIPE_LEFT],true);
-		}
-		bool spoken_start = event == VOICE_START_GESTURES && VoiceEnabled() == VOICE_SPEECH;
-		if (event == VOICE_STOP_GESTURES && VoiceEnabled() == VOICE_SPEECH)
-		{
-			GestureStop(&gestures);
-			camera_failed = false;
-			uart_puts("GestureControl: camera stopped by voice command\r\n");
-			VoiceBadge("Camera off");
-		}
-		if (spoken_start || (requested && VoiceEnabled() == VOICE_CLAPS && !gestures.open))
-		{
-			uart_puts(spoken_start ? "GestureControl: voice activation requested\r\n" :
-				"GestureControl: double clap detected\r\n");
+			uart_puts("GestureControl: double clap detected\r\n");
 			StartGestureCamera(false);
 		}
 	}
@@ -2431,7 +2483,7 @@ static void KeyboardPreferences(void)
 	AssociationFieldStyle(test);
 }
 
-enum { PREF_SCREEN = 13, PREF_BLANKER, PREF_INPUT, PREF_SYSTEM };
+enum { PREF_SCREEN = 13, PREF_BLANKER, PREF_INPUT, PREF_SYSTEM, PREF_VOICE };
 
 static void ScreenPreferences(void)
 {
@@ -2488,6 +2540,104 @@ static void InputPreferences(void)
 	lv_obj_add_event_cb(dropdown,InputSubject,LV_EVENT_VALUE_CHANGED,content);
 }
 
+/* Voice Control preferences: choose the desktop action run by each
+ * recognized command phrase. The phrase table and defaults are shared with
+ * the whisper service through apps/whisper/voice.h. */
+static lv_obj_t *voice_action_dropdowns[VC_COUNT];
+static lv_obj_t *voice_status_label;
+
+static void VoiceDropdownChanged(lv_event_t *event)
+{
+	(void)event;
+	if (voice_status_label)
+		lv_label_set_text(voice_status_label, "Changes apply when saved.");
+}
+
+static void ApplyVoicePrefs(lv_event_t *event)
+{
+	(void)event;
+	VoicePrefsRecord updated;
+	VoiceDefaultPrefs(&updated);
+	for (unsigned command = 1; command < VC_COUNT; ++command)
+	{
+		lv_obj_t *dropdown = voice_action_dropdowns[command];
+		if (!dropdown) continue;
+		unsigned action = lv_dropdown_get_selected(dropdown);
+		updated.action[command - 1] = (uint8_t)(action < VOA_COUNT ? action : VOA_NONE);
+	}
+	voice_prefs = updated;
+	int saved = VoicePrefsSave();
+	if (voice_status_label)
+		lv_label_set_text(voice_status_label, saved ?
+			"Voice actions saved for this user." :
+			"Applied for this session; saving failed.");
+	uart_puts("Workbench: voice action preferences applied\r\n");
+}
+
+static void ResetVoicePrefs(lv_event_t *event)
+{
+	(void)event;
+	VoiceDefaultPrefs(&voice_prefs);
+	VoicePrefsSave();
+	for (unsigned command = 1; command < VC_COUNT; ++command)
+		if (voice_action_dropdowns[command])
+			lv_dropdown_set_selected(voice_action_dropdowns[command],
+				VoiceDefaultAction(command));
+	if (voice_status_label)
+		lv_label_set_text(voice_status_label, "Defaults restored and saved.");
+}
+
+static void TestVoiceAction(lv_event_t *event)
+{
+	unsigned command = (unsigned)(uintptr_t)lv_event_get_user_data(event);
+	if (command >= 1 && command < VC_COUNT)
+		ExecuteVoiceAction(VoiceActionFor(command, &voice_prefs));
+}
+
+static void VoicePreferences(void)
+{
+	uart_puts("Workbench: voice control panel opened\r\n");
+	lv_obj_t *mode = PreferenceGroup("Voice Control");
+	lv_obj_set_width(Label(mode,
+		"Spoken commands map to desktop actions. Phrase recognition and the "
+		"listening controls remain in the top bar."), lv_pct(100));
+
+	lv_obj_t *bindings = PreferenceGroup("Command to Action");
+	char actions[VOA_COUNT * 24];
+	size_t used = 0;
+	actions[0] = 0;
+	for (unsigned action = 0; action < VOA_COUNT; ++action)
+	{
+		int length = lv_snprintf(actions + used, sizeof(actions) - used, "%s%s",
+			action ? "\n" : "", VoiceActionName(action));
+		if (length < 0 || (size_t)length >= sizeof(actions) - used) break;
+		used += (size_t)length;
+	}
+
+	for (unsigned command = 1; command < VC_COUNT; ++command)
+	{
+		lv_obj_t *row = PreferenceRow(bindings, VoiceCommandPhrase(command));
+		lv_obj_t *dropdown = lv_dropdown_create(row);
+		lv_dropdown_set_options(dropdown, actions);
+		lv_dropdown_set_selected(dropdown, VoiceActionFor(command, &voice_prefs));
+		lv_obj_set_width(dropdown, 160);
+		AssociationFieldStyle(dropdown);
+		lv_obj_set_style_bg_color(lv_dropdown_get_list(dropdown), lv_color_white(), 0);
+		lv_obj_set_style_bg_opa(lv_dropdown_get_list(dropdown), LV_OPA_COVER, 0);
+		lv_obj_add_event_cb(dropdown, VoiceDropdownChanged, LV_EVENT_VALUE_CHANGED, NULL);
+		voice_action_dropdowns[command] = dropdown;
+		Button(row, "Test", 52, TestVoiceAction, (void *)(uintptr_t)command);
+	}
+
+	lv_obj_t *buttons = PreferenceRow(pref_panel, NULL);
+	Button(buttons, "Save", 92, ApplyVoicePrefs, NULL);
+	Button(buttons, "Reset defaults", 130, ResetVoicePrefs, NULL);
+	voice_status_label = Label(pref_panel,
+		voice_prefs_file_ok ? "Saved preferences loaded." :
+		"Using built-in defaults; changes are per user.");
+	lv_obj_set_width(voice_status_label, lv_pct(100));
+}
+
 static void SystemPreferences(void)
 {
 	lv_obj_t *dropdown = PreferenceDropdown(PreferenceGroup("System & Locale"),"Subject",
@@ -2542,6 +2692,7 @@ static const struct {
 	{"Blanker",      LV_SYMBOL_EYE_CLOSE},
 	{"Input & Type", LV_SYMBOL_KEYBOARD},
 	{"System",       LV_SYMBOL_SETTINGS},
+	{"Voice Control",LV_SYMBOL_AUDIO},
 };
 
 static lv_obj_t *preference_rows[sizeof(preference_subjects)/sizeof(preference_subjects[0])];
@@ -2636,6 +2787,8 @@ static void Panel(int index)
 		InputPreferences();
 	else if(index == PREF_SYSTEM)
 		SystemPreferences();
+	else if(index == PREF_VOICE)
+		VoicePreferences();
 	else
 	{
 		lv_obj_t *group = PreferenceGroup("Workbench for ExecSG");

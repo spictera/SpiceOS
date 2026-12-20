@@ -542,11 +542,19 @@ run-installed: $(QEMU_BOOT_FILES)
 		-object rng-random,id=rng0,filename=/dev/urandom \
 		-device virtio-rng-device,rng=rng0
 
+# Obsolete, regenerable build output: QEMU run directories (each carrying a
+# 256 MB disk.img and link maps), generated ELF/binary artifacts, logs, and
+# staging copies. Source checkouts (webkit-*, scummvm, wamr*, mediapipe-venv),
+# downloaded packages and third_party stay; remove those explicitly if wanted.
+CLEAN_QEMU_DIRS := $(wildcard build/qemu-* build/*-qemu build/*-qemu-* build/*-qemu.* build/webcore-*/qemu* build/*/preview* build/*/qemu[0-9]* build/*/qemu-*)
+CLEAN_TEST_DIRS := $(wildcard build/*-test build/*-test.* build/*-verify build/*-verify.* build/*-check build/*-check.* build/*-regression build/*-regression-* build/*-final build/*-final-* build/*-debug build/*-persistence build/*-persistence-* build/*-gui build/*-gui[0-9]* build/*-native build/*-native[0-9]*)
+CLEAN_APP_DIRS := build/videoplayer build/mp3player build/modplayer build/browser build/libraries build/devices build/services build/tests build/exec build/networking build/filesystem build/installer build/packages
 clean:
 	rm -f *.o *.elf *.bin
-	rm -rf $(LWIP_BUILD)
-	rm -rf $(EXEC_BUILD)
-	rm -rf build/videoplayer build/mp3player build/modplayer build/browser build/libraries build/devices build/services $(FILESYSTEM_BUILD) $(WORKBENCH_BUILD) $(LVGL_BUILD) $(NET_BUILD) build/tests
+	rm -f build/*.o build/*.elf build/*.bin build/*.img build/*.log build/*.map build/*.saspkg build/*.spice
+	rm -rf $(LWIP_BUILD) $(LVGL_BUILD) $(WORKBENCH_BUILD) $(NET_BUILD) $(CLEAN_APP_DIRS) $(CLEAN_QEMU_DIRS) $(CLEAN_TEST_DIRS)
+	find build -maxdepth 3 -type d \( -name qemu -o -name 'qemu-*' -o -name 'qemu[0-9]*' -o -name 'preview*' \) -prune -exec rm -rf {} +
+	find build -maxdepth 4 \( -name '*.map' -o -name 'disk.img' -o -name 'qemu-*.img' -o -name '*.log' \) -delete
 
 build/libraries/display_library.o: libraries/display_library.c libraries/display_library.h devices/virtio.gpu/gpu.h devices/virtio.input/input.h
 	mkdir -p $(@D)
@@ -1161,6 +1169,11 @@ kernel-desktop-settings-test.elf: kernel.elf build/tests/desktop-settings-entry.
 
 exec.o build/tests/desktop-settings-entry.o: workbench/identity.h
 $(NET_BUILD)/main.o: networking/settings.h workbench/identity.h
+.PHONY: test-voice-preferences-host
+test-voice-preferences-host:
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -iquote . tools/test_voice_preferences_host.c -o build/tests/test-voice-preferences
+	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-voice-preferences
 .PHONY: test-desktop-settings-host test-desktop-settings
 test-desktop-settings-host:
 	mkdir -p build/tests

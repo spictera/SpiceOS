@@ -134,6 +134,7 @@ static int Transcribe(int argc, char **argv)
 #define VOICE_MIN_DECODE_BLOCKS 60
 
 static const VoiceHost *voice_host;
+static unsigned voice_heard_command;
 
 static void Normalize(char *command, size_t capacity, const char *text)
 {
@@ -158,21 +159,6 @@ static void Normalize(char *command, size_t capacity, const char *text)
 	command[used] = 0;
 }
 
-static bool MatchesCommand(const char *text, const char *command)
-{
-	size_t length = strlen(command);
-	unsigned copies = 0;
-	while (!strncmp(text,command,length))
-	{
-		text += length;
-		if (!*text || !strcmp(text," please")) return true;
-		if (*text++ != ' ') return false;
-		++copies;
-	}
-	/* Whisper can repeat a short command until the token or text limit. */
-	size_t tail = strlen(text);
-	return copies >= 2 && tail < length && !strncmp(text,command,tail);
-}
 
 static int MatchSpeech(const char *text, bool armed)
 {
@@ -215,62 +201,17 @@ static int MatchSpeech(const char *text, bool armed)
 	else if (!armed) return 0;
 
 	if (!strncmp(command,"please ",7)) command += 7;
-	static const struct { const char *text; enum VoiceEvent event; } commands[] = {
-		{"open browser", 		VOICE_OPEN_BROWSER}, 
-		{"open the browser", 		VOICE_OPEN_BROWSER},
-		{"open spice net", 		VOICE_OPEN_BROWSER}, 
-		{"open spicenet", 		VOICE_OPEN_BROWSER},
-		{"notepad", 			VOICE_OPEN_NOTEPAD}, 
-		{"note pad", 			VOICE_OPEN_NOTEPAD},
-		{"open notepad", 		VOICE_OPEN_NOTEPAD}, 
-		{"open note pad", 		VOICE_OPEN_NOTEPAD},
-		{"open the notepad", 		VOICE_OPEN_NOTEPAD}, 
-		{"open the note pad", 		VOICE_OPEN_NOTEPAD},
-		{"volume up", 			VOICE_VOLUME_UP}, 
-		{"turn up the volume", 		VOICE_VOLUME_UP},
-		{"raise the volume", 		VOICE_VOLUME_UP}, 
-		{"increase volume", 		VOICE_VOLUME_UP},
-		{"volume down", 		VOICE_VOLUME_DOWN}, 
-		{"turn down the volume", 	VOICE_VOLUME_DOWN},
-		{"lower the volume", 		VOICE_VOLUME_DOWN}, 
-		{"decrease volume", 		VOICE_VOLUME_DOWN},
-		{"mute", 			VOICE_MUTE}, 
-		{"mute audio", 			VOICE_MUTE},
-		{"unmute", 			VOICE_UNMUTE}, 
-		{"unmute audio", 		VOICE_UNMUTE},
-		{"turn sound back on", 		VOICE_UNMUTE},
-		{"play pause", 			VOICE_PLAY_PAUSE}, 
-		{"toggle playback", 		VOICE_PLAY_PAUSE},
-		{"todel playback", 		VOICE_PLAY_PAUSE},
-		{"start gestures", 		VOICE_START_GESTURES}, 
-		{"star gestures", 		VOICE_START_GESTURES},
-		{"activate gestures", 		VOICE_START_GESTURES},
-		{"stop gestures", 		VOICE_STOP_GESTURES}, 
-		{"disable gestures", 		VOICE_STOP_GESTURES},
-		{"swipe left", 			VOICE_SWIPE_LEFT}, 
-		{"previous track", 		VOICE_SWIPE_LEFT},
-		{"swipe right",			VOICE_SWIPE_RIGHT}, 
-		{"next track", 			VOICE_SWIPE_RIGHT},
-		{"swipe up", 			VOICE_SWIPE_UP}, 
-		{"start casting", 		VOICE_SWIPE_UP},
-		{"swipe down", 			VOICE_SWIPE_DOWN}, 
-		{"stop casting", 		VOICE_SWIPE_DOWN},
-		{"clockwise", 			VOICE_VOLUME_UP}, 
-		{"rotate clockwise",        	VOICE_VOLUME_UP},
-		{"rotating clockwise",      	VOICE_VOLUME_UP},
-		{"anticlockwise",           	VOICE_VOLUME_DOWN}, 
-		{"anti clockwise",          	VOICE_VOLUME_DOWN},
-		{"counterclockwise",        	VOICE_VOLUME_DOWN}, 
-		{"counter clockwise",       	VOICE_VOLUME_DOWN},
-		{"rotate anticlockwise",    	VOICE_VOLUME_DOWN}, 
-		{"rotate anti clockwise",   	VOICE_VOLUME_DOWN},
-		{"rotate counterclockwise", 	VOICE_VOLUME_DOWN}, 
-		{"rotate counter clockwise",	VOICE_VOLUME_DOWN},
-		{"rotating anticlockwise",  	VOICE_VOLUME_DOWN}, 
-		{"rotating anti clockwise", 	VOICE_VOLUME_DOWN}
-	};
-	for (unsigned i = 0; i < sizeof(commands)/sizeof(commands[0]); ++i)
-		if (MatchesCommand(command,commands[i].text)) return commands[i].event;
+	/* Phrases and their commands are shared with Preferences, which maps the
+	 * recognized command to whichever desktop action the user chose. */
+	for (unsigned i = 0; i < sizeof(voice_phrases)/sizeof(voice_phrases[0]); ++i)
+	{
+		unsigned matched = voice_phrases[i].command;
+		if (!VoicePhraseEquals(command,voice_phrases[i].phrase)) continue;
+		/* Tell the Workbench which command was recognized; its Preferences
+		 * decide which desktop action that command runs. */
+		__atomic_store_n(&voice_heard_command,matched,__ATOMIC_RELEASE);
+		return VOICE_COMMAND;
+	}
 	return prefix ? VOICE_WAKE : VOICE_COMMAND_MISSED;
 }
 

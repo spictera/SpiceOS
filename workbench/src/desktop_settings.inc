@@ -43,6 +43,35 @@ static void UserSettingPath(char out[64],const char *name)
 	else out[0]=0;
 }
 
+/* Voice Control preferences: which desktop action each recognized command
+ * runs. Kept in a fixed-size per-user record; defaults apply until saved.
+ * The record itself lives beside the voice state in lvgl_desktop.c. */
+static void VoicePrefsLoad(void)
+{
+	VoiceDefaultPrefs(&voice_prefs);
+	voice_prefs_loaded = 1;
+	voice_prefs_file_ok = 0;
+	char name[64];
+	UserSettingPath(name,"voice");
+	if(!name[0]) return;
+	VoicePrefsRecord saved;
+	if(!ReadSetting(name,&saved,sizeof(saved)) || saved.magic != VOICE_PREFS_MAGIC) return;
+	voice_prefs = saved;
+	for(unsigned i = 0;i < VC_COUNT - 1;i++)
+		if(voice_prefs.action[i] >= VOA_COUNT) voice_prefs.action[i] = (uint8_t)VoiceDefaultAction(i + 1);
+	voice_prefs_file_ok = 1;
+}
+static int VoicePrefsSave(void)
+{
+	char name[64];
+	UserSettingPath(name,"voice");
+	if(!name[0]) return 0;
+	voice_prefs.magic = VOICE_PREFS_MAGIC;
+	voice_prefs_file_ok = SaveSetting(name,&voice_prefs,sizeof(voice_prefs));
+	return voice_prefs_file_ok;
+}
+
+
 static int MixerCall(unsigned command,uint64_t volume,uint64_t muted)
 {
 	if(!mixer_open)return -1;
@@ -136,6 +165,7 @@ static void SystemSettingsLoad(void)
 
 	if(location_settings && name[0] && ReadSetting(name,&loc,sizeof(loc)) && loc.magic == 0x4c4f4331)
 		location_settings->SetSettings(&loc.value);
+	VoicePrefsLoad();
 }
 
 static lv_obj_t *SettingsLabel(const char *text)
