@@ -82,13 +82,14 @@ enum VoiceAction {
 
 /* Persisted per-user preference record. Stored fixed-size so a truncated or
  * foreign file is rejected wholesale and the defaults remain active. */
-#define VOICE_PREFS_MAGIC 0x564f4331u /* "VOC1" */
+#define VOICE_PREFS_MAGIC 0x564f4332u /* "VOC2": magic bumped with the flag */
 typedef struct {
 	uint32_t magic;
+	uint8_t enabled;              /* 1 when the user opted in via Preferences */
 	uint8_t action[VC_COUNT - 1]; /* VOA_* for each VoiceCommand in order */
 } VoicePrefsRecord;
 /* On-disk size of a preference record, independent of struct padding. */
-#define VOICE_PREFS_SIZE (sizeof(uint32_t) + (VC_COUNT - 1))
+#define VOICE_PREFS_SIZE (sizeof(uint32_t) + 1 + (VC_COUNT - 1))
 
 typedef struct {
 	const char *phrase;
@@ -220,6 +221,8 @@ static inline void VoiceDefaultPrefs(VoicePrefsRecord *prefs)
 {
 	memset(prefs, 0, sizeof(*prefs));
 	prefs->magic = VOICE_PREFS_MAGIC;
+	/* Voice control stays off until the user ticks Enable in Preferences. */
+	prefs->enabled = 0;
 	for (unsigned i = 1; i < VC_COUNT; ++i) prefs->action[i - 1] = (uint8_t)VoiceDefaultAction(i);
 }
 
