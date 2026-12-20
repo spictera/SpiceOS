@@ -2221,3 +2221,49 @@ History, link activation, scrolling, HTTP resources and both checkbox
 clicks passed after resizing. See `build/spicenet/width1/result.json`
 and the webcore, maximized and restored PPM screenshots alongside it.
 The test used the cached Web Audio-disabled archives.
+
+### Long-page scrolling, 2026-12-20
+
+The v3 session reports document height and the painted scroll position.
+Workbench requests vertical scrolling on the live LocalFrameView and
+positions its bounded image at the returned offset. The standalone QEMU
+run reached a second checkbox at CSS top 1100px on the HTTP fixture and
+verified its color changed in place. Resize, history, links and both
+JavaScript interactions passed in the same run. See
+`build/spicenet/scroll1/result.json`, `bottom.ppm` and `bottom-checked.ppm`.
+The renderer reused the Web Audio-disabled WebCore archives.
+
+### Renderer profiling and HTTP body reads, 2026-12-20
+
+Two standalone QEMU runs passed with the cached Web Audio-disabled archives.
+The second linked the buffered HTTP reader. Both HTTP parsers also passed
+the fragmented host tests with ASan and UBSan.
+
+| Guest measurement | profile1 | profile2 |
+| --- | ---: | ---: |
+| Renderer initialization after program loading | 36055 ms | 42567 ms |
+| HTTP fixture main document fetch | 625 ms | 414 ms |
+| HTTP fixture frame setup | 2807 ms | 307 ms |
+| Parsing, synchronous resources and scripts | 24306 ms | 15685 ms |
+| Explicit layout and paint | 425 ms | 169 ms |
+| HTTP fixture newlib realloc calls / moves | 110 / 12 | 110 / 12 |
+
+Logs are under `build/spicenet/profile{1,2}/serial.log`. Runs overlapped
+on the host, so the timings cannot establish a speedup. The fixture
+excludes public internet latency. Separate resource loading and script
+execution in future measurements before choosing the next optimization.
+
+### Workbench allocator comparison, 2026-12-20
+
+The standard desktop now logs Workbench realloc calls, buffer moves and
+bytes copied during a page load. On the local HTTP fixture the former
+exact-growth policy recorded 9,129 calls, 4,215 moves and 1,190,994 bytes
+copied. With bounded extra capacity the same fixture recorded 9,129 calls,
+3,572 moves and 1,141,008 bytes copied. See the serial logs in
+`build/spicenet/fallback2` and `build/spicenet/fallback1`, respectively.
+These are allocation counts, not a timing benchmark.
+
+The profiled WebKit desktop passed the same HTTP fixture, history,
+resizing, scrolling and checkbox interactions in `build/spicenet/comparison1`.
+The renderer recorded 110 newlib realloc calls and 12 moves during the
+downloaded page phases. Workbench and WebCore report different scopes.

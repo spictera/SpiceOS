@@ -1,5 +1,6 @@
 #pragma once
 #include "session.h"
+#include "RendererProfile.h"
 #include "Element.h"
 #include "ElementInlines.h"
 #include "HTMLNames.h"
@@ -72,6 +73,8 @@ static String fetchHTML(URL& url)
 
 static bool paintSession(LocalFrame& frame, WebCoreSession& session)
 {
+	session.document_height = frame.view()->contentsHeight();
+	session.scroll_y = frame.view()->scrollY();
 	return paint(frame, &session.pixels[0][0], session.height, session.width, WEBCORE_MAX_WIDTH);
 }
 
@@ -85,6 +88,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument)
 {
 	if (!validViewport(session))
 		return nullptr;
+	RendererProfile profile;
 	URL documentURL;
 	if (session.url[0]) 
 	{
@@ -104,6 +108,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument)
 	}
 	if (html.isNull())
 		return nullptr;
+	profile.phase(fetchDocument ? "fetch" : "inline");
 	auto configuration = pageConfigurationWithEmptyClients(std::nullopt, PAL::SessionID::defaultSessionID());
 	// EmptyClients starts with every sandbox restriction, including scripts.
 	// Keep the opaque origin and all other restrictions on downloaded pages.
@@ -127,14 +132,18 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument)
 		writer.begin(documentURL);
 	else
 		writer.begin();
+	profile.phase("frame");
 	writer.insertDataSynchronously(html);
 	writer.end();
+	profile.phase("parse-resources-scripts");
 	RefPtr document = frame->document();
 	if (!document)
 		return nullptr;
 	document->updateLayoutIgnorePendingStylesheets();
+	profile.phase("layout");
 	if (!paintSession(*frame, session))
 		return nullptr;
+	profile.phase("paint");
 	if (fetchDocument) {
 		auto finalURL = documentURL.string().utf8();
 		if (finalURL.length() >= sizeof(session.url))
@@ -203,7 +212,8 @@ static void serve(WebCoreSession& session)
 				else
 					result = WC_ERROR;
 				break;
-			case WC_RESIZE: 
+			case WC_SCROLL:
+			case WC_RESIZE:
 			{
 				result = WC_ERROR;
 				if (!page || !validViewport(session))
@@ -211,7 +221,10 @@ static void serve(WebCoreSession& session)
 				RefPtr frame = page->localMainFrame();
 				if (!frame || !frame->view() || !frame->document())
 					break;
-				frame->view()->resize(session.width, session.height);
+				if (state == WC_RESIZE)
+					frame->view()->resize(session.width, session.height);
+				else
+					frame->view()->setScrollPosition({ 0, session.scroll_y });
 				frame->document()->updateLayoutIgnorePendingStylesheets();
 				if (paintSession(*frame, session))
 					result = WC_PAINTED;

@@ -1176,6 +1176,11 @@ const char *BrowserPageTitle(void)
 	return current?current->title:"";
 }
 
+int BrowserPageScriptsTimedOut(void)
+{
+	return BrowserScriptsTimedOut(scripts);
+}
+
 int BrowserPageDrawn(void)
 {
 	return drawn;

@@ -1,4 +1,5 @@
 #include "view.h"
+#include "allocator_stats.h"
 #include "webkit/session.h"
 #include <stdlib.h>
 #include "document.h"
@@ -25,6 +26,28 @@ static char queued_url[BROWSER_URL_SIZE];
 static int loading_resource,queued_mode;
 static int webcore_css_pending,webcore_script_pending;
 static unsigned queued_index;
+extern void uart_puts(const char *);
+static BrowserReallocStats load_start;
+static int measuring_load;
+
+static int LoadBuiltinPage(const char *html,size_t length,const char *url)
+{
+	load_start = BrowserReallocSnapshot();
+	measuring_load = BrowserPageSet(page,html,length,url);
+	return measuring_load;
+}
+
+static void ReportBuiltinLoad(void)
+{
+	if(!measuring_load)return;
+	measuring_load = 0;
+	BrowserReallocStats end = BrowserReallocSnapshot();
+	char line[128];
+	lv_snprintf(line,sizeof(line),"Browser: NetSurf page realloc=%u moved=%u copied_bytes=%u\r\n",
+		end.calls-load_start.calls,end.moves-load_start.moves,end.copied-load_start.copied);
+	uart_puts(line);
+}
+
 static void LoadNextResource(void);
 
 static const char welcome[]=
@@ -66,7 +89,6 @@ static const char help[]=
 "<p>The browser is currently hosted inside Workbench, not an independently loaded process.</p>"
 "<p><a href='about:welcome'>Return to the welcome page</a></p></body></html>";
 
-extern void uart_puts(const char *);
 static void Status(const char *text)
 {
 	lv_label_set_text(status,text);
@@ -168,7 +190,7 @@ static WebCoreSession *session;
 static WebCorePreview *pending_preview;
 static WebCorePreview *live_preview;
 static lv_obj_t *live_image;
-static int resizing;
+static int updating_viewport;
 static const char *pending_route;
 static int webcore_busy;
 static const char live_home[] =
@@ -294,11 +316,29 @@ static void DescribeWebCore(WebCorePreview *preview,int live)
 	};
 }
 
+/* The wrapper reserves the document height in LVGL. Its single image
+ * tracks the slice WebCore painted, including the final clamped slice. */
+static void PlaceWebCoreImage(void)
+{
+	int height = session->document_height;
+	if(height < session->height)height = session->height;
+	lv_obj_set_height(lv_obj_get_parent(live_image),height);
+	lv_obj_set_y(live_image,session->scroll_y);
+}
+
 static void ShowWebCorePreview(WebCorePreview *preview,int live)
 {
 	DescribeWebCore(preview,live);
 	BrowserPageClear();
-	lv_obj_t *image = lv_image_create(page);
+	lv_obj_t *parent = page;
+	if(live)
+	{
+		parent = lv_obj_create(page);
+		lv_obj_remove_style_all(parent);
+		lv_obj_set_width(parent,lv_pct(100));
+		lv_obj_remove_flag(parent,LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+	}
+	lv_obj_t *image = lv_image_create(parent);
 	lv_obj_add_event_cb(image,FreeWebCorePreview,LV_EVENT_DELETE,preview);
 	lv_image_set_src(image,&preview->descriptor);
 	lv_obj_scroll_to_y(page,0,LV_ANIM_OFF);
@@ -306,6 +346,7 @@ static void ShowWebCorePreview(WebCorePreview *preview,int live)
 	{
 		live_preview = preview;
 		live_image = image;
+		PlaceWebCoreImage();
 		lv_obj_add_flag(image,LV_OBJ_FLAG_CLICKABLE);
 		lv_obj_remove_flag(image,LV_OBJ_FLAG_SCROLLABLE);
 		lv_obj_add_event_cb(image,WebCoreClick,LV_EVENT_CLICKED,NULL);
@@ -419,7 +460,7 @@ static int Load(const char *url)
 		return 0;
 	}
 
-	if(!BrowserPageSet(page,html,length,url))
+	if(!LoadBuiltinPage(html,length,url))
 	{
 		Status("HTML parser could not create the page.");
 		return 0;
@@ -621,9 +662,11 @@ static void LoadNextResource(void)
 			uart_puts("Browser: fetch failed: CSS/layout failed.\r\n");
 			return;
 		}
-		if(BrowserPageDrawn()) Status(BrowserPageTitle()[0] ? BrowserPageTitle() : "HTML page");
+		if(BrowserPageScriptsTimedOut()) Status("QuickJS timed out. Scripts stopped for this page.");
+		else if(BrowserPageDrawn()) Status(BrowserPageTitle()[0] ? BrowserPageTitle() : "HTML page");
 		if(kind == PAGE_RESOURCE_DONE)
 		{
+			ReportBuiltinLoad();
 			loading_resource = 0;
 			UpdateHistory();
 			uart_puts("Browser: image loading complete\r\n");
@@ -671,22 +714,24 @@ static void LoadNextResource(void)
 static void PollWebCore(void)
 {
 	unsigned state = __atomic_load_n(&session->state,__ATOMIC_ACQUIRE);
-	if(state==WC_LOAD || state==WC_NAVIGATE || state==WC_HIT || state==WC_RESIZE)return;
+	if(state==WC_LOAD || state==WC_NAVIGATE || state==WC_HIT || state==WC_RESIZE || state==WC_SCROLL)return;
 	webcore_busy = 0;
-	if(resizing)
+	if(updating_viewport)
 	{
-		resizing = 0;
+		updating_viewport = 0;
 		if(state==WC_PAINTED && live_image)
 		{
 			lv_image_cache_drop(&live_preview->descriptor);
 			DescribeWebCore(live_preview,1);
 			lv_image_set_src(live_image,&live_preview->descriptor);
+			PlaceWebCoreImage();
 			lv_obj_invalidate(page);
 		}
 	}
 	else if(state==WC_PAINTED && !pending_preview)
 	{
-		/* WebCore repainted the shared image. Keep the viewport and history. */
+		/* Click handlers can also change the document height. */
+		if(live_image)PlaceWebCoreImage();
 		lv_obj_invalidate(page);
 		uart_puts("Browser: WebCore interaction repainted\r\n");
 	}
@@ -879,11 +924,20 @@ static void FetchComplete(lv_timer_t *timer)
 	}
 #endif
 	if(webcore_busy){PollWebCore();return;}
-	if(live_image && !BrowserFetchBusy() && LiveAvailable() && MeasureWebCore())
+	if(live_image && !BrowserFetchBusy() && LiveAvailable())
 	{
-		resizing = webcore_busy = 1;
-		__atomic_store_n(&session->state,WC_RESIZE,__ATOMIC_RELEASE);
-		return;
+		int resize = MeasureWebCore();
+		int y = lv_obj_get_scroll_y(page);
+		int limit = session->document_height - session->height;
+		if(y > limit)y = limit;
+		if(y < 0)y = 0;
+		if(resize || y != session->scroll_y)
+		{
+			if(!resize)session->scroll_y = y;
+			updating_viewport = webcore_busy = 1;
+			__atomic_store_n(&session->state,resize ? WC_RESIZE : WC_SCROLL,__ATOMIC_RELEASE);
+			return;
+		}
 	}
 	if(!BrowserFetchPoll(&result,&body,&error))
 	{
@@ -996,7 +1050,7 @@ static void FetchComplete(lv_timer_t *timer)
 			return;
 		}
 	}
-	if(!BrowserPageSet(page,body,result->length,result->url))
+	if(!LoadBuiltinPage(body,result->length,result->url))
 	{
 		Status("HTML parsing failed.");
 		uart_puts("Browser: fetch failed: HTML parsing failed.\r\n");

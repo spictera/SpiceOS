@@ -20,6 +20,7 @@ int BrowserPageNext(char url[HTTP_URL_SIZE]);
 int BrowserPageStartData(const char *url);
 void BrowserPageResourceDone(int kind,const HttpResult *,const char *body,BrowserBitmap *);
 const char *BrowserPageTitle(void);
+int BrowserPageScriptsTimedOut(void);
 int BrowserPageDrawn(void);
 int BrowserPagePollScripts(void);
 int BrowserPageTogglePlainView(void);

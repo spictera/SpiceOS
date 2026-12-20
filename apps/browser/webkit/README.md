@@ -18,15 +18,50 @@ create a fresh 160 MiB disk under `build/spicenet/run-*/` and leave the
 regular desktop and disk alone. To reuse an existing renderer, append
 `SPICENET_RENDERER=path/to/webcore.bin` to either command.
 
+### Identify the engine and measure page loads
+
+The welcome page and the built-in fallback use NetSurf Hubbub, LibDOM,
+LibCSS and QuickJS. Once the live session is ready, SpiceNet sends HTTP
+and HTTPS navigation directly to WebCore. Downloaded pages run scripts
+in JavaScriptCore. The status bar shows `WebCore live session` after paint.
+
+Run `make test-spicenet-webkit SPICENET_PROFILE=1` for a separate profiling
+build. The same flag works with `run-spicenet-webkit`. A supplied
+`SPICENET_RENDERER` overrides the build and must already be instrumented.
+Look for `WebCore profile` in the run directory's `serial.log`.
+
+Each line reports elapsed guest milliseconds, calls through newlib's
+`_realloc_r` and successful moves of existing buffers for that phase.
+The counters cover the renderer image, including concurrent activity.
+They exclude the Workbench allocator, direct Exec allocations and other
+allocation APIs. Initialization starts after program loading. Page phases
+cover main document retrieval, frame setup, parsing with synchronous
+resources and scripts, explicit layout and paint. They exclude LVGL
+presentation. Compare cold loads and reloads separately.
+
+Run `make test-spicenet-builtin` to open the same HTTP fixture with the
+standard Workbench and no installed WebCore renderer. The serial line
+`Browser: NetSurf page realloc=… moved=… copied_bytes=…` counts Workbench
+libc calls from the start of HTML parsing through resource completion.
+The counters include concurrent Workbench work, exclude the initial
+HTML download and wrap at 2³². A move copies the logical bytes of an
+existing buffer. Calls with a null pointer count as calls only.
+These figures and WebCore's separate newlib counters cover different
+allocators and phases. They cannot directly compare engine speed.
+
+### Window sizing and scrolling
+
 Workbench provides the LVGL controls. WebCore lays out the live document
 at the content width (up to 1024 pixels) and repaints on window resize
 without reloading. The surface height follows the content area within
-480–768 pixels. LVGL scrolls this surface. Longer pages can still be clipped.
+480–768 pixels. LVGL reserves the full document height. As the user scrolls,
+WebCore repaints the visible slice into the same buffer. The last slice
+stops at the document bottom so controls there remain clickable.
 The offline preview keeps its original 320 × 180 format. Rebuild Workbench
-and the renderer together for the v2 session layout.
+and the renderer together for the v3 session layout.
 
-The desktop test covers maximize and restore, local HTTP, links, history, scrolling and
-JavaScript checkbox interactions. The renderer still uses test platform
+The desktop test covers maximize and restore, local HTTP, links, history,
+JavaScript interactions and a checkbox 1,100 pixels down the page. The renderer still uses test platform
 strategies and runs as a trusted task. Use controlled pages only. General
 HTTPS browsing and editable forms remain unverified.
 

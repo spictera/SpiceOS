@@ -82,7 +82,15 @@ pending. Reflows can reuse up to 32 external stylesheets totaling 2 MiB for the
 current document. They can still refetch fonts and reset scroll position.
 At most 256 initial script elements run per page. Each script is limited
 to 4 MiB source, the JS heap to 32 MiB and the native JS stack to 64 KiB;
-interrupt deadlines stop runaway scripts. The retained DOM and JS wrappers share
+interrupt deadlines stop runaway scripts. If QuickJS exceeds a deadline,
+SpiceNet keeps the current DOM and stops further script downloads, callbacks
+and queued data requests for that document. Ordinary script errors do not
+trigger this behavior. Navigation or reload creates a fresh script context.
+For pages with expensive scripts, select **Plain** before opening the URL
+to skip them from the start. This describes the built-in engine. The
+[WebKit build](webkit/README.md) has a separate JavaScriptCore runtime.
+
+The retained DOM and JS wrappers share
 node references until navigation. No filesystem/process APIs are exposed to JS.
 
 ### Chromium rendering references
