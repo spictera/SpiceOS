@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Boot the opt-in SpiceNet desktop with an installed renderer on a new SpiceFS disk."""
+"""Boot SpiceNet on a new SpiceFS disk with WebCore or the built-in engine."""
 import argparse
 import json
 from pathlib import Path
@@ -14,7 +14,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--qemu', required=True)
     parser.add_argument('--desktop', type=Path, default=Path('build/spicenet'))
-    parser.add_argument('--renderer', type=Path, required=True)
+    engine = parser.add_mutually_exclusive_group(required=True)
+    engine.add_argument('--renderer', type=Path)
+    engine.add_argument('--builtin', type=Path, help='Standard Workbench binary for the NetSurf comparison')
     parser.add_argument('--output', type=Path, required=True, help='New directory for the disk and screenshots')
     parser.add_argument('--timeout', type=int, default=900)
     parser.add_argument('--interactive', action='store_true', help='Open QEMU for manual browsing')
@@ -25,11 +27,13 @@ def main():
     serial = work / 'serial.log'
     with disk.open('xb') as stream:
         stream.truncate(160 * 1024 * 1024)
-    install_entries(str(disk), [
-        ('Workbench', (args.desktop / 'workbench.bin').read_bytes()),
-        ('System', None), ('System/WebCore', args.renderer.read_bytes()),
+    entries = [
+        ('Workbench', (args.builtin or args.desktop / 'workbench.bin').read_bytes()),
         ('DejaVuSans.ttf', Path('assets/fonts/DejaVuSans.ttf').read_bytes()),
-    ])
+    ]
+    if args.renderer:
+        entries.extend([('System', None), ('System/WebCore', args.renderer.read_bytes())])
+    install_entries(str(disk), entries)
     command = [args.qemu, '-M', 'virt', '-m', '1G', '-smp', '2', '-accel', 'tcg,thread=single',
                '-cpu', 'any', '-monitor', 'stdio', '-serial', 'file:' + str(serial),
                '-bios', 'none', '-kernel', str(args.desktop / 'kernel.elf'), '-global', 'virtio-mmio.force-legacy=false',
@@ -45,7 +49,8 @@ def main():
     with (work / 'qemu.log').open('w') as log:
         process = subprocess.Popen(command, stdout=log, stderr=log, stdin=subprocess.PIPE)
         try:
-            verify_preview(process, work, serial, time.monotonic() + args.timeout, standalone=True)
+            verify_preview(process, work, serial, time.monotonic() + args.timeout, standalone=True,
+                           builtin=args.builtin is not None)
         finally:
             process.terminate()
             try:
@@ -53,7 +58,7 @@ def main():
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
-    (work / 'result.json').write_text(json.dumps({'passed': True, 'renderer': str(args.renderer.resolve()),
+    (work / 'result.json').write_text(json.dumps({'passed': True, 'renderer': str(args.renderer.resolve()) if args.renderer else 'builtin',
                                                  'serial_log': str(serial)}, indent=2) + '\n')
 
 

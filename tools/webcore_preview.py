@@ -3,7 +3,7 @@
 import time
 
 
-def verify_preview(process, work, serial, deadline, *, standalone=False):
+def verify_preview(process, work, serial, deadline, *, standalone=False, builtin=False):
     cursor = [320, 240]
 
     def command(text, delay=.2):
@@ -30,11 +30,44 @@ def verify_preview(process, work, serial, deadline, *, standalone=False):
         command('mouse_button 1', .25)
         command('mouse_button 0', 2)
 
+    def navigate(previous, url):
+        move(335, 95)
+        command('mouse_button 1', .25)
+        command('mouse_button 0', .25)
+        command('sendkey end')
+        for _ in previous:
+            command('sendkey backspace 20', .12)
+        for char in url:
+            key = {':': 'shift-semicolon', '/': 'slash', '.': 'dot'}.get(char, char)
+            command(f'sendkey {key} 20', .15)
+        command('sendkey ret', 2)
+
+    from webcore_http_fixture import serve
+
     if standalone:
         wait_for('Workbench: directory /')
         time.sleep(2)
     click(554 - 320, 432 - 240)
     wait_for('Browser: rendered about:welcome')
+    if builtin:
+        # The standard desktop has no renderer startup delay. Wait for
+        # networking and the welcome page before entering the fixture URL.
+        wait_for('networking.service: DHCP address acquired')
+        wait_for('Browser: image loading complete')
+        time.sleep(1)
+        with serve() as metadata:
+            origin = f'http://10.0.2.2:{int(metadata.split()[0])}'
+            navigate('about:welcome', origin + '/start')
+            command(f'screendump "{work}/navigation.ppm"', 1)
+            wait_for('Browser: image loading complete', 2)
+            log = serial.read_text(errors='replace')
+            marker = f'Browser: rendered {origin}/page/index.html with NetSurf'
+            counters = [line for line in log.splitlines() if line.startswith('Browser: NetSurf page realloc=')]
+            if marker not in log or len(counters) != 2 or 'Browser: displayed image image.png' not in log:
+                raise AssertionError(log)
+            print('PASS: built-in HTTP page and image loaded')
+            print(counters[-1])
+        return
     if standalone:
         wait_for('Program: loaded /System/WebCore')
         wait_for('WebCore live session ready')
@@ -95,13 +128,16 @@ def verify_preview(process, work, serial, deadline, *, standalone=False):
     command(f'screendump "{work}/details.ppm"', 1)
     click(94 - 159, 101 - 321)
     wait_for(displayed, 4)
-    move(200, 350)
-    command('mouse_button 1', .25)
-    command('mouse_move 0 -180', .3)
-    command('mouse_move 0 -80', .3)
-    cursor[:] = [200, 90]
-    command('mouse_button 0', .25)
-    time.sleep(1)
+    def scroll_down():
+        move(200, 350)
+        command('mouse_button 1', .25)
+        command('mouse_move 0 -180', .3)
+        command('mouse_move 0 -80', .3)
+        cursor[:] = [200, 90]
+        command('mouse_button 0', .25)
+        time.sleep(1)
+
+    scroll_down()
     scrolled = work / 'scrolled.ppm'
     command(f'screendump "{scrolled}"', 1)
     data = scrolled.read_bytes().split(b'\n', 3)[-1]
@@ -112,19 +148,6 @@ def verify_preview(process, work, serial, deadline, *, standalone=False):
             if bytes.fromhex('175ca0') in data[(640*y + 90)*3:(640*y + 300)*3]]
     if not rows:
         raise AssertionError('End session link missing after scroll')
-    def navigate(previous, url):
-        move(335, 95)
-        command('mouse_button 1', .25)
-        command('mouse_button 0', .25)
-        command('sendkey end')
-        for _ in previous:
-            command('sendkey backspace 20', .12)
-        for char in url:
-            key = {':': 'shift-semicolon', '/': 'slash', '.': 'dot'}.get(char, char)
-            command(f'sendkey {key} 20', .15)
-        command('sendkey ret', 2)
-
-    from webcore_http_fixture import serve
     with serve() as metadata:
         port = int(metadata.split()[0])
         origin = f'http://10.0.2.2:{port}'
@@ -152,6 +175,24 @@ def verify_preview(process, work, serial, deadline, *, standalone=False):
             updated = screenshot.read_bytes().split(b'\n', 3)[-1]
             if updated[offset:offset + 240] != bytes.fromhex(color) * 80:
                 raise AssertionError(f'Checkbox click {index} did not paint #{color}')
+        # The second checkbox is below the maximum 768px backing surface.
+        for _ in range(6):
+            scroll_down()
+            bottom = work / 'bottom.ppm'
+            command(f'screendump "{bottom}"', 1)
+            pixels = bottom.read_bytes().split(b'\n', 3)[-1]
+            offset = pixels.find(bytes.fromhex('f3be26') * 80)
+            if offset >= 0 and offset % 3 == 0 and offset // 1920 < 350:
+                break
+        else:
+            raise AssertionError('Could not scroll to the checkbox at 1100px')
+        y, x = divmod(offset // 3, 640)
+        click(x + 40 - cursor[0], y + 20 - cursor[1])
+        checked = work / 'bottom-checked.ppm'
+        command(f'screendump "{checked}"', 1)
+        pixels = checked.read_bytes().split(b'\n', 3)[-1]
+        if pixels[offset:offset + 240] != bytes.fromhex('14cedb') * 80:
+            raise AssertionError('Scrolled checkbox did not toggle in place')
         navigate(final, 'about:webkit/stop')
     wait_for('Browser: closed WebCore session')
-    print('PASS: WebCore live rendering, hit testing, history, scrolling, HTTP navigation and checkbox clicks')
+    print('PASS: WebCore live rendering, hit testing, history, long-page scrolling, HTTP navigation and checkbox clicks')

@@ -49,9 +49,14 @@ with tempfile.TemporaryDirectory(prefix='browser-http-') as directory:
             cases.append('{"'+label+'",'+tag+',sizeof('+tag+'),'+str(error)+','+str(len(decoded) if decoded is not None else 0)+','+expected+'},')
     fixtures+='typedef struct {const char *name;const unsigned char *wire;size_t size;int expected;size_t decoded;const unsigned char *text;} GzipHttpCase;\nstatic const GzipHttpCase gzip_http_cases[]={\n'+'\n'.join(cases)+'\n};\n'
     (Path(directory)/'gzip_fixtures.h').write_text(fixtures)
-    decoder=ROOT/'third_party/uzlib/src'
-    subprocess.run(['cc','-fsanitize=address,undefined','-g','-DUZLIB_CONF_PARANOID_CHECKS=1','-I'+str(decoder),'-I'+directory,
-                    str(ROOT/'apps/browser/http.c'),str(ROOT/'apps/browser/gzip.c'),str(decoder/'tinflate.c'),str(decoder/'crc32.c'),str(decoder/'adler32.c'),
-                    str(ROOT/'apps/browser/tests/http_test.c'),'-o',str(exe)],check=True)
     env=os.environ.copy();env['ASAN_OPTIONS']='detect_leaks=0'
-    subprocess.run([str(exe)],check=True,env=env)
+    port=ROOT/'apps/browser/webkit/port/resources'
+    for decoder,http,decoder_source,flags in [
+        (ROOT/'third_party/uzlib/src',ROOT/'apps/browser/http.c',ROOT/'apps/browser/gzip.c',[]),
+        (port,port/'SpiceOSHttp.c',port/'SpiceOSGzip.c',['-DTEST_WEBCORE_HTTP']),
+    ]:
+        subprocess.run(['cc','-fsanitize=address,undefined','-g','-DUZLIB_CONF_PARANOID_CHECKS=1',*flags,
+                        '-I'+str(decoder),'-I'+directory,str(http),str(decoder_source),
+                        str(decoder/'tinflate.c'),str(decoder/'crc32.c'),str(decoder/'adler32.c'),
+                        str(ROOT/'apps/browser/tests/http_test.c'),'-o',str(exe)],check=True)
+        subprocess.run([str(exe)],check=True,env=env)

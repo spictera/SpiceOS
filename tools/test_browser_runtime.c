@@ -63,6 +63,23 @@ int main(void)
     for(unsigned i=0;i<CACHE_LIMIT+5;i++){blocks[i]=BrowserMalloc(16);assert(blocks[i]);}
     for(unsigned i=0;i<CACHE_LIMIT+5;i++)BrowserFree(blocks[i]);
     assert(live<=CACHE_LIMIT);Trim();assert(!live);
+    BrowserReallocStats start=BrowserReallocSnapshot();
+    p=NULL;
+    for(size_t n=1;n<=65536;n++){
+        p=BrowserRealloc(p,n);assert(p);
+        p[n-1]=(unsigned char)n;
+    }
+    for(size_t i=0;i<65536;i++)assert(p[i]==(unsigned char)(i+1));
+    BrowserReallocStats end=BrowserReallocSnapshot();
+    assert(end.calls-start.calls==65536);
+    assert(end.moves-start.moves<32&&end.copied-start.copied<3*65536);
+    printf("Incremental growth: %u calls, %u moves, %u bytes copied\n",
+           end.calls-start.calls,end.moves-start.moves,end.copied-start.copied);
+    BrowserFree(p);Trim();assert(!live);
+    p=BrowserMalloc(4096);assert(p);p[4095]=42;
+    limit=4097+sizeof(Allocation);
+    q=BrowserRealloc(p,4097);assert(q&&q[4095]==42);
+    limit=SIZE_MAX;BrowserFree(q);Trim();assert(!live);
     pthread_t threads[8];
     for(uintptr_t i=0;i<8;i++)assert(!pthread_create(&threads[i],NULL,Worker,(void *)(i+1)));
     for(unsigned i=0;i<8;i++)assert(!pthread_join(threads[i],NULL));

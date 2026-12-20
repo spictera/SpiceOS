@@ -1268,12 +1268,16 @@ SPICENET_KERNEL_OBJECTS = $(filter-out build/libraries/program_library.o,$(KERNE
 $(SPICENET_DIR)/kernel.elf: $(SPICENET_KERNEL_OBJECTS) filesystem_service.bin networking_service.bin kernel.ld
 	$(CC) $(CFLAGS) $(LDFLAGS) $(SPICENET_KERNEL_OBJECTS) -o $@
 
-SPICENET_RENDERER ?= $(SPICENET_DIR)/renderer/webcore.bin
+SPICENET_RENDERER ?= $(SPICENET_DIR)/$(if $(filter 1,$(SPICENET_PROFILE)),profile,renderer)/webcore.bin
 .PHONY: build-spicenet-webkit test-spicenet-webkit run-spicenet-webkit
 build-spicenet-webkit: $(SPICENET_DIR)/kernel.elf $(SPICENET_DIR)/workbench.bin $(SPICENET_RENDERER)
 
-$(SPICENET_DIR)/renderer/webcore.bin: build-webcore-spiceos build/tests/newlib-application-header.o
-	python3 tools/link_webcore_document_smoke.py --renderer --sdk "$(CHERI)/.." --candidate "$(NEWLIB_PURECAP)" --webkit-build "$(WEBKIT_WEBCORE_OUTPUT)/build" --header build/tests/newlib-application-header.o --output "$(@D)"
+$(SPICENET_DIR)/renderer/webcore.bin $(SPICENET_DIR)/profile/webcore.bin: build-webcore-spiceos build/tests/newlib-application-header.o
+	python3 tools/link_webcore_document_smoke.py --renderer $(if $(filter $(SPICENET_DIR)/profile/webcore.bin,$@),--profile) --sdk "$(CHERI)/.." --candidate "$(NEWLIB_PURECAP)" --webkit-build "$(WEBKIT_WEBCORE_OUTPUT)/build" --header build/tests/newlib-application-header.o --output "$(@D)"
+
+.PHONY: test-spicenet-builtin
+test-spicenet-builtin: $(SPICENET_DIR)/kernel.elf workbench.bin
+	python3 tools/test_spicenet_webkit.py --qemu "$(QEMU_SYSTEM)" --desktop "$(SPICENET_DIR)" --builtin workbench.bin --output "$(or $(WEBKIT_RUNTIME_TEST_OUTPUT),$(SPICENET_DIR)/builtin-$$(date +%s))"
 
 test-spicenet-webkit run-spicenet-webkit: build-spicenet-webkit
 	python3 tools/test_spicenet_webkit.py $(if $(filter run-spicenet-webkit,$@),--interactive) --qemu "$(QEMU_SYSTEM)" --desktop "$(SPICENET_DIR)" --renderer "$(SPICENET_RENDERER)" --output "$(or $(WEBKIT_RUNTIME_TEST_OUTPUT),$(SPICENET_DIR)/run-$$(date +%s))"

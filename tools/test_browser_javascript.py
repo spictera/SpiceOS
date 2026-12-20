@@ -21,6 +21,8 @@ with tempfile.TemporaryDirectory(prefix='browser-javascript-') as directory:
     objects=[]
     def compile_one(item):
         i,source=item;private=[]
+        if source==ROOT/'apps/browser/javascript.c':
+            private=['-Dclock_gettime=BrowserTestClock']
         if 'third_party' in source.parts:
             name=source.parts[source.parts.index('third_party')+1];private=['-I'+str(ROOT/'third_party'/name/'src')]
         if source.parent.name=='generated':private=['-I'+str(ROOT/'third_party/libcss/src')]

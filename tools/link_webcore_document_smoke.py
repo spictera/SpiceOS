@@ -23,8 +23,11 @@ def main():
     parser.add_argument('--header', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--renderer', action='store_true', help='Build the resident SpiceNet renderer instead of the document probe')
+    parser.add_argument('--profile', action='store_true', help='Log renderer timings and newlib realloc counts')
     parser.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()
+    if args.profile and not args.renderer:
+        parser.error('--profile requires --renderer')
     sdk = args.sdk.resolve() / 'bin'
     runtime = args.candidate.resolve()
     build = args.webkit_build.resolve()
@@ -62,6 +65,8 @@ def main():
     command[command.index('-o') + 1] = str(probe)
     source = 'apps/browser/webkit/renderer.cpp' if args.renderer else 'tools/test_webcore_document_smoke.cpp'
     command[command.index('-c') + 1] = str(ROOT / source)
+    if args.profile:
+        command.append('-DSPICEOS_WEBCORE_PROFILE')
     checked(command, 'compile-document', entry['directory'])
     if args.compile_only:
         return
@@ -102,6 +107,7 @@ def main():
             checked([sdk / 'llvm-ar', 'rcsT', archive, *objects], f'archive-{target}')
             object_archives.append(archive)
         checked([sdk / 'clang++', *FLAGS, '-mno-relax', '-nostdlib', '-static', '-fPIC',
+                 *(['-Wl,--wrap=_realloc_r'] if args.profile else []),
                  '-fuse-ld=lld', '-T', ROOT / 'apps/common/program.ld',
                  '-Wl,--build-id=none,--gc-sections,--icf=safe,--defsym=__webcore_smoke=1,--error-limit=0', '-Xlinker', '-Map',
                  '-Xlinker', output / f'{name}.map', args.header.resolve(), app, probe, strategies,
