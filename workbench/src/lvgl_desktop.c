@@ -976,11 +976,6 @@ static unsigned VoiceCommandGet(void)
 	return __atomic_load_n(&voice_command,__ATOMIC_ACQUIRE);
 }
 
-static unsigned VoiceActionGet(unsigned command)
-{
-	return VoiceActionFor(command,voice_prefs_loaded ? &voice_prefs : NULL);
-}
-
 static void VoiceSetCommand(unsigned command)
 {
 	__atomic_store_n(&voice_command,command,__ATOMIC_RELEASE);
@@ -1003,7 +998,7 @@ static void VoiceNotify(enum VoiceEvent event)
 
 static void VoiceWorker(void)
 {
-	static const VoiceHost host = {VoiceEnabled,VoiceNotify,VoiceCommandGet,VoiceActionGet};
+	static const VoiceHost host = {VoiceEnabled,VoiceNotify,VoiceCommandGet};
 	ProgramLibrary_t *program = (ProgramLibrary_t *)OpenLibrary(PROGRAM_LIBRARY_NAME,PROGRAM_LIBRARY_VERSION);
 	if(program)
 	{
@@ -2590,8 +2585,13 @@ static void ResetVoicePrefs(lv_event_t *event)
 static void TestVoiceAction(lv_event_t *event)
 {
 	unsigned command = (unsigned)(uintptr_t)lv_event_get_user_data(event);
-	if (command >= 1 && command < VC_COUNT)
-		ExecuteVoiceAction(VoiceActionFor(command, &voice_prefs));
+	if (command < 1 || command >= VC_COUNT) return;
+	/* Test what the row's dropdown currently shows, including unsaved
+	 * changes, so the user can try a binding before saving it. */
+	unsigned action = VoiceActionFor(command, &voice_prefs);
+	if (voice_action_dropdowns[command])
+		action = lv_dropdown_get_selected(voice_action_dropdowns[command]);
+	ExecuteVoiceAction(action);
 }
 
 static void VoicePreferences(void)
