@@ -930,6 +930,7 @@ WEBKIT_APPLICATION_CHECKS = --require-marker 'newlib WTF CompactVariant preserve
 	--require-marker 'newlib JSC finally rethrows preserve the original exception payload' \
 	--require-marker 'newlib JSC temporal dead zone checks distinguish Empty from undefined' \
 	--require-marker 'newlib JSC linked typeof preserves cell and type string capabilities' \
+	--require-marker 'newlib JSC non-callable targets and preparation exceptions reach the caller handler' \
 	--require-marker 'newlib JSC cell type checks validate operands before linked dispatch' \
 	--require-marker 'newlib JSC regexp literals validate constants and allocation results' \
 	--require-marker 'newlib JSC linked strict equality handles cell results and branches' \

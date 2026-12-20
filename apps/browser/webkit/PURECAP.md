@@ -534,7 +534,15 @@ predicate distinguishes uninitialized slots from Undefined without
 making Empty available to ordinary value operations.
 The primitive `typeof` predicates distinguish Undefined and Null.
 Object, callable, and constructor predicates return false for primitives.
-These predicates require live heap metadata for cell operands.
+Linked frames use JavaScriptCore's object, callable and constructor
+predicates for cell operands. Calls check the target after argument
+evaluation and before reserving a callee frame. A non-callable target
+raises a JavaScript TypeError at the call instruction. The caller's
+handler also receives exceptions raised during function preparation.
+A preparation failure without a pending exception remains CallFailed.
+The `op_call_ignore_result` instruction has no destination register.
+It discards successful return values and preserves side effects and
+exception handling.
 Linked `op_new_func` and `op_new_func_exp` create ordinary JavaScript
 functions using the declaration and expression tables respectively.
 The interpreter validates the destination and lexical scope before

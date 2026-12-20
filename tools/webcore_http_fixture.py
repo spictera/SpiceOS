@@ -28,8 +28,8 @@ def serve():
     css = (b'body{background:#2468ac}'
            b'input{position:absolute;left:160px;top:20px;margin:0;width:120px;height:40px;'
            b'border:0;appearance:none;background:#555}'
-           b'.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy-ordered-unary-keys-instance-switch-declared input{background:#17b890}.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy-ordered-unary-keys-instance-switch-declared input.clicked-toggle-7:checked{background:#ef6a35}'
-           b'.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy-ordered-unary-keys-instance-switch-declared input.clicked-toggle-8:not(:checked){background:#9256db}/*'
+           b'.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy-ordered-unary-keys-instance-switch-declared-calls input{background:#17b890}.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy-ordered-unary-keys-instance-switch-declared-calls input.clicked-toggle-7:checked{background:#ef6a35}'
+           b'.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy-ordered-unary-keys-instance-switch-declared-calls input.clicked-toggle-8:not(:checked){background:#9256db}/*'
            + rng.randbytes(70000).hex().encode() + b'*/')
     encoded = gzip.compress(css, mtime=0)
     rows = b''.join(b'\0' + rng.randbytes(128 * 3) for _ in range(128))
@@ -156,6 +156,14 @@ def serve():
               b'function counter(n){return increment;function increment(){n=n+1;return n;}}'
               b'function label(fn){return fn();}'
               b'};'
+              # Catch non-callable targets in the invoking frame and across a caller boundary.
+              b'var invoke=function(fn){return fn(7);};'
+              b'var callChecks=function(){var record={};var attempts=0;'
+              b'try{record.missing(attempts=attempts+1);return "wrong";}'
+              b'catch(error){if(error.name!=="TypeError"||attempts!==1)return "wrong";}'
+              b'try{invoke(record);return "wrong";}catch(error){if(!(error instanceof TypeError))return "wrong";}'
+              b'try{invoke(42);return "wrong";}catch(error){if(error.name!=="TypeError")return "wrong";}'
+              b'if(invoke(function(n){return n+1;})!==8)return "wrong";return "calls";};'
               b'var pageClass=function(page,options){'
               b'if(!(delete options.prefix))return "delete-failed";'
               b'if(!("prefix" in options))return "missing-getter";'
@@ -163,7 +171,7 @@ def serve():
               b'+"-"+readLocal(true)+"-"+readLocal(false)+"-"+types(page,readLocal,page.title,removed,Symbol("probe"))+"-"+regexState()'
               b'+"-"+compare("07",7,{valueOf:0,toString:0})'
               b'+"-"+truth("",page.title,page,readLocal)'
-              b'+"-"+ordered()+"-"+unary("7")+"-"+keyChecks()+"-"+instanceChecks(counts)+"-"+switchChecks("gr")+"-"+declarationChecks();};'
+              b'+"-"+ordered()+"-"+unary("7")+"-"+keyChecks()+"-"+instanceChecks(counts)+"-"+switchChecks("gr")+"-"+declarationChecks()+"-"+callChecks();};'
               b'var setClass=function(node,key,value){var classes=[];classes[0]=value;node[key]=classes[0];};'
               b'var titleArgs=[document,pageConfig];'
               b'setClass(document.getElementById("controls"),pageKeys[1],pageClass(...titleArgs));'

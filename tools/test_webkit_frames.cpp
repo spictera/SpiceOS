@@ -231,6 +231,18 @@ static int TestCLoopHostCall(JSCell* restricted)
     code[9] = 3;
     CHECK(run().status == Status::InvalidOperand && state.calls == 2);
     CHECK(executePurecapSlice(code, arguments, 3, constants).status == Status::UnsupportedOpcode);
+    auto statement = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_mov), 0xfe, 5,
+        byte(PurecapOpcode::op_mov), 0xff, 6,
+        byte(PurecapOpcode::op_call_ignore_result), FirstConstantRegisterIndex8, 2, 7, 0,
+        byte(PurecapOpcode::op_ret), 0xfe
+    });
+    state.fail = false;
+    result = executePurecapSlice(statement, arguments, 2, constants, 0, 100, {}, {}, entry);
+    CHECK(result.status == Status::Returned && result.value && result.value->asInt32() == 19 && state.calls == 3);
+    statement[8] = 0;
+    CHECK(executePurecapSlice(statement, arguments, 2, constants, 0, 100, {}, {}, entry).status == Status::InvalidOperand);
+    CHECK(state.calls == 3);
     std::puts("newlib JSC C-loop host calls activate and release typed callee frames");
     return 1;
 }
@@ -635,7 +647,8 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
             if (opcode == PurecapOpcode::op_typeof)
                 return JSValue(state.calleeConstant);
             return jsBoolean(opcode == PurecapOpcode::op_typeof_is_function
-                || opcode == PurecapOpcode::op_is_cell_with_type);
+                || opcode == PurecapOpcode::op_is_cell_with_type
+                || opcode == PurecapOpcode::op_is_object || opcode == PurecapOpcode::op_is_callable);
         }
     };
     state.function.properties = &typeAccess;
@@ -643,11 +656,13 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     CHECK(result.status == Status::Returned && result.value && result.value->isCell());
     CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
     for (auto opcode : { PurecapOpcode::op_typeof_is_function, PurecapOpcode::op_typeof_is_object,
-             PurecapOpcode::op_typeof_is_undefined }) {
+             PurecapOpcode::op_typeof_is_undefined, PurecapOpcode::op_is_object,
+             PurecapOpcode::op_is_callable, PurecapOpcode::op_is_constructor }) {
         typeBody[0] = byte(opcode);
         result = run(100);
         CHECK(result.status == Status::Returned && result.value && result.value->isBoolean());
-        CHECK(result.value->asBoolean() == (opcode == PurecapOpcode::op_typeof_is_function));
+        CHECK(result.value->asBoolean() == (opcode == PurecapOpcode::op_typeof_is_function
+            || opcode == PurecapOpcode::op_is_object || opcode == PurecapOpcode::op_is_callable));
     }
     typeBody[1] = FirstConstantRegisterIndex8;
     CHECK(run(100).status == Status::InvalidOperand);
@@ -1281,6 +1296,38 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     CHECK(runCatch(invalid).status == Status::InvalidExceptionHandler);
     const std::array exclusiveEnd { PurecapExceptionHandler { 0, 6, caller.size() } };
     CHECK(runCatch(exclusiveEnd).status == Status::Threw);
+
+    auto callChecks = relResolver;
+    callChecks.checkCallable = [](void* context, JSValue target) {
+        auto& state = *static_cast<RelationalState*>(context);
+        if (target.isInt32() || (target.isCell() && __builtin_cheri_equal_exact(target.asCell(), state.owner->callee)))
+            state.thrown = state.owner->calleeConstant;
+        return false;
+    };
+    auto runRejected = [&](const PurecapBytecodeCalls& calls) {
+        return executePurecapSlice(catchingCaller, arguments, 3, callerConstants, 0, 100,
+            {}, safepoint, {}, calls, handlers);
+    };
+    for (uint8_t operand : { static_cast<uint8_t>(FirstConstantRegisterIndex8), static_cast<uint8_t>(6) }) {
+        catchingCaller[8] = operand;
+        result = runRejected(callChecks);
+        CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+        CHECK(!relState.thrown && __builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    }
+    catchingCaller[8] = FirstConstantRegisterIndex8;
+    callChecks.checkCallable = nullptr;
+    callChecks.resolve = nullptr;
+    callChecks.prepare = [](void* context, JSCell*, PurecapLinkedCode&, const PurecapBytecodeFunction*&) {
+        auto& state = *static_cast<RelationalState*>(context);
+        state.thrown = state.owner->calleeConstant;
+        return false;
+    };
+    result = runRejected(callChecks);
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(!relState.thrown && __builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    callChecks.prepare = [](void*, JSCell*, PurecapLinkedCode&, const PurecapBytecodeFunction*&) { return false; };
+    CHECK(runRejected(callChecks).status == Status::CallFailed);
+    std::puts("newlib JSC non-callable targets and preparation exceptions reach the caller handler");
 
     auto checkLocal = std::to_array<uint8_t>({
         byte(PurecapOpcode::op_enter),

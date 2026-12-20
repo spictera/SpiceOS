@@ -73,15 +73,18 @@ public:
 
 	template<class Visitor> PurecapWalkResult visit(Visitor&& visitor) const
 	{
-		auto result = StackVisitor::visitValueCells(m_stack,
-			[&](JSCell* cell, const CallFrame&, size_t, StackVisitor::ValueSlot, size_t) {
-				return visitor(cell);
-			});
+		auto result = StackVisitor::visitValueCells(m_stack, [&](JSCell* cell, const CallFrame&, size_t, StackVisitor::ValueSlot, size_t) 
+		{
+			return visitor(cell);
+		});
 		if (result != PurecapWalkResult::Complete)
 			return result;
-		for (auto* pool = &m_constants; pool; pool = pool->caller) {
-			for (const auto& constant : pool->values) {
-				if (auto* cell = JSValue::encode(constant.jsValue()).cellForTracing()) {
+		for (auto* pool = &m_constants; pool; pool = pool->caller) 
+		{
+			for (const auto& constant : pool->values) 
+			{
+				if (auto* cell = JSValue::encode(constant.jsValue()).cellForTracing()) 
+				{
 					if (!visitor(cell))
 						return PurecapWalkResult::Stopped;
 				}
@@ -126,8 +129,7 @@ struct PurecapPropertyAccess {
 	bool (*putByVal)(void*, size_t, PurecapOpcode, JSValue base, JSValue key, JSValue value) { nullptr };
 	JSValue (*newArray)(void*, size_t, const CallFrame&, size_t firstLocal, unsigned count) { nullptr };
 	JSValue (*newArrayWithSpread)(void*, size_t, const CallFrame&, size_t firstLocal, unsigned count) { nullptr };
-	bool (*spreadArguments)(void*, size_t, const CallFrame&, size_t firstLocal, unsigned count,
-		JSValue singleBuffer, Vector<JSValue, 8>&) { nullptr };
+	bool (*spreadArguments)(void*, size_t, const CallFrame&, size_t firstLocal, unsigned count, JSValue singleBuffer, Vector<JSValue, 8>&) { nullptr };
 	bool (*cellToBoolean)(void*, JSValue) { nullptr };
 	bool (*cellIsBigInt)(JSValue) { nullptr };
 	std::optional<int32_t> (*switchOffset)(void*, PurecapOpcode, uint32_t tableIndex, JSValue) { nullptr };
@@ -165,6 +167,8 @@ struct PurecapBytecodeCalls {
 	// Inspect without clearing. The caller may own the matching catch handler.
 	std::optional<JSValue> (*pendingException)(void*) { nullptr };
 	JSCell* (*createTDZError)(void*) { nullptr };
+	// The linked VM raises TypeError when a call target is not callable.
+	bool (*checkCallable)(void*, JSValue) { nullptr };
 };
 
 inline bool isPurecapExecutionValue(const std::optional<JSValue>& value)
@@ -698,7 +702,8 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 		// code uses JSC metadata for callable objects and host objects.
 		bool createsFunction = opcode == Opcode::op_new_func || opcode == Opcode::op_new_func_exp;
 		bool linkedTypeTest = properties && properties->access && (opcode == Opcode::op_typeof_is_object
-			|| opcode == Opcode::op_typeof_is_function || opcode == Opcode::op_typeof_is_undefined);
+			|| opcode == Opcode::op_typeof_is_function || opcode == Opcode::op_typeof_is_undefined
+			|| opcode == Opcode::op_is_object || opcode == Opcode::op_is_callable || opcode == Opcode::op_is_constructor);
 		if (opcode == Opcode::op_typeof || opcode == Opcode::op_is_cell_with_type || linkedTypeTest
 			|| opcode == Opcode::op_resolve_scope || opcode == Opcode::op_get_from_scope
 			|| opcode == Opcode::op_instanceof || opcode == Opcode::op_in_by_id || opcode == Opcode::op_in_by_val
@@ -788,7 +793,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 					}
 				}
 				if (!isPurecapExecutionValue(result) || ((createsFunction || opcode == Opcode::op_new_reg_exp) && !result.isCell())
-					|| (opcode == Opcode::op_instanceof && !result.isBoolean()))
+					|| ((linkedTypeTest || opcode == Opcode::op_instanceof) && !result.isBoolean()))
 					return { Status::CallFailed, start, std::nullopt };
 				if (!store && !first->write(frame, result))
 					return { Status::InvalidOperand, start, std::nullopt };
@@ -798,16 +803,20 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			setterValue = value;
 		}
 
-		if (accessor || opcode == Opcode::op_call || opcode == Opcode::op_call_varargs || opcode == Opcode::op_call_varargs_with_spread) {
+		bool ignoreResult = opcode == Opcode::op_call_ignore_result;
+		if (accessor || ignoreResult || opcode == Opcode::op_call || opcode == Opcode::op_call_varargs || opcode == Opcode::op_call_varargs_with_spread) {
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_call_ignore_result)] == 4);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_call_varargs)] == 8);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_call_varargs_with_spread)] == 9);
 			if (!hostCall.callback && !bytecodeCalls.resolve && !bytecodeCalls.prepare)
 				return { Status::UnsupportedOpcode, start, std::nullopt, opcode };
-			auto destination = Operand::decode(operandAt(0), width);
-			auto source = Operand::decode(operandAt(1), width);
+			// A call used as a statement omits the destination register.
+			unsigned calleeIndex = ignoreResult ? 0 : 1;
+			auto destination = ignoreResult ? std::nullopt : Operand::decode(operandAt(0), width);
+			auto source = Operand::decode(operandAt(calleeIndex), width);
 			auto callee = accessor ? std::optional<JSValue>(JSValue(accessor)) : (source ? source->read(frame, constants) : std::nullopt);
 			bool setter = accessor && (opcode == Opcode::op_put_by_id || opcode == Opcode::op_put_by_val);
-			if ((!setter && (!destination || !destination->canWrite(frame))) || !isPurecapExecutionValue(callee))
+			if ((!ignoreResult && !setter && (!destination || !destination->canWrite(frame))) || !isPurecapExecutionValue(callee))
 				return { Status::InvalidOperand, start, std::nullopt };
 			uint32_t argc;
 			int64_t thisSlot = 0;
@@ -816,9 +825,9 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			if (accessor) {
 				receiver = accessorBase;
 				argc = setter ? 2 : 1;
-			} else if (opcode == Opcode::op_call) {
-				argc = unsignedOperand(2);
-				thisSlot = CallFrame::thisArgumentOffset() - static_cast<int64_t>(unsignedOperand(3));
+			} else if (opcode == Opcode::op_call || ignoreResult) {
+				argc = unsignedOperand(calleeIndex + 1);
+				thisSlot = CallFrame::thisArgumentOffset() - static_cast<int64_t>(unsignedOperand(calleeIndex + 2));
 				if (!argc || thisSlot < INT32_MIN || thisSlot >= 0
 					|| thisSlot + argc > 0 || static_cast<uint64_t>(-thisSlot) > frame.localCount())
 					return { Status::InvalidOperand, start, std::nullopt };
@@ -854,6 +863,11 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 					return { Status::CallFailed, start, std::nullopt };
 				argc = static_cast<uint32_t>(arguments.size()) + 1;
 			}
+			if (bytecodeCalls.checkCallable && !bytecodeCalls.checkCallable(bytecodeCalls.context, *callee)) {
+				if (auto failure = callbackFailure(start))
+					return *failure;
+				continue;
+			}
 			if (!callee->isCell())
 				return { Status::UnsupportedValueType, start, std::nullopt };
 
@@ -862,8 +876,11 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 
 			auto* target = bytecodeCalls.resolve ? bytecodeCalls.resolve(bytecodeCalls.context, callee->asCell()) : nullptr;
 			PurecapLinkedCode linked;
-			if (!target && bytecodeCalls.prepare && !bytecodeCalls.prepare(bytecodeCalls.context, callee->asCell(), linked, target))
-				return { Status::CallFailed, start, std::nullopt };
+			if (!target && bytecodeCalls.prepare && !bytecodeCalls.prepare(bytecodeCalls.context, callee->asCell(), linked, target)) {
+				if (auto failure = callbackFailure(start))
+					return *failure;
+				continue;
+			}
 			if (!target && !hostCall.callback)
 				return { Status::CallFailed, start, std::nullopt };
 			size_t capacity = target ? std::max<size_t>(argc, target->formalParametersIncludingThis) : argc;
@@ -907,7 +924,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 				return result;
 			if (!isPurecapExecutionValue(result.value))
 				return { Status::CallFailed, start, std::nullopt };
-			if (!setter && !destination->write(frame, *result.value))
+			if (!ignoreResult && !setter && !destination->write(frame, *result.value))
 				return { Status::InvalidOperand, start, std::nullopt };
 			continue;
 		}

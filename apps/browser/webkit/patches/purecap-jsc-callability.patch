@@ -1,0 +1,38 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -45,6 +45,7 @@
+ #include "RegExpObject.h"
+ #include <JavaScriptCore/DeferGCInlines.h>
+ #include <JavaScriptCore/Error.h>
++#include <JavaScriptCore/ExceptionHelpers.h>
+ #include <JavaScriptCore/ThrowScope.h>
+ #include <wtf/text/MakeString.h>
+ #include <JavaScriptCore/JSGlobalObject.h>
+@@ -508,6 +509,12 @@
+             }
+             if (opcode == PurecapOpcode::op_typeof)
+                 return JSValue(jsTypeStringForValue(global, base));
++            if (opcode == PurecapOpcode::op_is_object)
++                return jsBoolean(base.isObject());
++            if (opcode == PurecapOpcode::op_is_callable)
++                return jsBoolean(base.isCallable());
++            if (opcode == PurecapOpcode::op_is_constructor)
++                return jsBoolean(base.isConstructor());
+             if (opcode == PurecapOpcode::op_typeof_is_object)
+                 return jsBoolean(jsTypeofIsObject(global, base));
+             if (opcode == PurecapOpcode::op_typeof_is_function)
+@@ -792,6 +799,14 @@
+     };
+     PurecapBytecodeCalls calls;
+     calls.context = proto.globalObject;
++    calls.checkCallable = [](void* context, JSValue callee) {
++        if (callee.isCallable())
++            return true;
++        auto* global = static_cast<JSGlobalObject*>(context);
++        auto scope = DECLARE_THROW_SCOPE(global->vm());
++        throwException(global, scope, createNotAFunctionError(global, callee));
++        return false;
++    };
+     calls.createTDZError = [](void* context) -> JSCell* {
+         return createTDZError(static_cast<JSGlobalObject*>(context));
+     };
