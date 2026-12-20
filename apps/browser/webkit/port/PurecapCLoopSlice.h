@@ -696,6 +696,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 
 		// Standalone frames can classify primitives without a VM. Linked
 		// code uses JSC metadata for callable objects and host objects.
+		bool createsFunction = opcode == Opcode::op_new_func || opcode == Opcode::op_new_func_exp;
 		bool linkedTypeTest = properties && properties->access && (opcode == Opcode::op_typeof_is_object
 			|| opcode == Opcode::op_typeof_is_function || opcode == Opcode::op_typeof_is_undefined);
 		if (opcode == Opcode::op_typeof || opcode == Opcode::op_is_cell_with_type || linkedTypeTest
@@ -703,7 +704,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			|| opcode == Opcode::op_instanceof || opcode == Opcode::op_in_by_id || opcode == Opcode::op_in_by_val
 			|| opcode == Opcode::op_del_by_id || opcode == Opcode::op_del_by_val
 			|| opcode == Opcode::op_get_by_val || opcode == Opcode::op_get_by_id || opcode == Opcode::op_put_by_id
-			|| opcode == Opcode::op_new_func_exp || opcode == Opcode::op_to_this
+			|| createsFunction || opcode == Opcode::op_to_this
 			|| opcode == Opcode::op_put_to_scope || opcode == Opcode::op_to_string
 			|| opcode == Opcode::op_to_property_key || opcode == Opcode::op_to_property_key_or_number
 			|| opcode == Opcode::op_to_primitive || opcode == Opcode::op_create_lexical_environment
@@ -720,6 +721,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_to_property_key)] == 2);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_to_property_key_or_number)] == 2);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_put_to_scope)] == 7);
+			static_assert(lengths[static_cast<unsigned>(Opcode::op_new_func)] == 3);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_new_func_exp)] == 3);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_to_this)] == 4);
 			static_assert(lengths[static_cast<unsigned>(Opcode::op_resolve_scope)] == 6);
@@ -742,6 +744,8 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 			auto source = (store || opcode == Opcode::op_to_this) ? first : operand(1);
 			auto base = source ? source->read(frame, constants) : std::nullopt;
 			if (!isPurecapExecutionValue(base) || (!store && (!first || !first->canWrite(frame))))
+				return { Status::InvalidOperand, start, std::nullopt };
+			if (createsFunction && !base->isCell())
 				return { Status::InvalidOperand, start, std::nullopt };
 			if ((opcode == Opcode::op_new_array_buffer || opcode == Opcode::op_new_reg_exp)
 				&& (source->frameSlot() || !base->isCell()))
@@ -783,7 +787,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 						continue;
 					}
 				}
-				if (!isPurecapExecutionValue(result) || (opcode == Opcode::op_new_reg_exp && !result.isCell())
+				if (!isPurecapExecutionValue(result) || ((createsFunction || opcode == Opcode::op_new_reg_exp) && !result.isCell())
 					|| (opcode == Opcode::op_instanceof && !result.isBoolean()))
 					return { Status::CallFailed, start, std::nullopt };
 				if (!store && !first->write(frame, result))

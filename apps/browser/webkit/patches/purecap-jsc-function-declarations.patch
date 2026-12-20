@@ -1,0 +1,25 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -630,12 +630,17 @@
+                 RETURN_IF_EXCEPTION(scope, JSValue());
+                 return JSValue(environment);
+             }
+-            if (opcode == PurecapOpcode::op_new_func_exp) {
++            if (opcode == PurecapOpcode::op_new_func || opcode == PurecapOpcode::op_new_func_exp) {
+                 auto* lexical = dynamicDowncast<JSScope>(base);
+-                auto expression = pc->as<OpNewFuncExp>().m_functionDecl;
+-                if (!lexical || expression >= block->functionExprs().size())
+-                    return { };
+-                auto* function = JSFunction::create(vm, global, block->functionExpr(expression), lexical);
++                if (!lexical)
++                    return { };
++                // Declarations and expressions have independent executable tables.
++                auto functions = opcode == PurecapOpcode::op_new_func ? block->functionDecls() : block->functionExprs();
++                unsigned index = opcode == PurecapOpcode::op_new_func
++                    ? pc->as<OpNewFunc>().m_functionDecl : pc->as<OpNewFuncExp>().m_functionDecl;
++                if (index >= functions.size() || !functions[index].get())
++                    return { };
++                auto* function = JSFunction::create(vm, global, functions[index].get(), lexical);
+                 RETURN_IF_EXCEPTION(scope, JSValue());
+                 return JSValue(function);
+             }

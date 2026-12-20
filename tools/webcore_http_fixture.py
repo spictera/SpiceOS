@@ -28,8 +28,8 @@ def serve():
     css = (b'body{background:#2468ac}'
            b'input{position:absolute;left:160px;top:20px;margin:0;width:120px;height:40px;'
            b'border:0;appearance:none;background:#555}'
-           b'.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy-ordered-unary-keys-instance-switch input{background:#17b890}.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy-ordered-unary-keys-instance-switch input.clicked-toggle-7:checked{background:#ef6a35}'
-           b'.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy-ordered-unary-keys-instance-switch input.clicked-toggle-8:not(:checked){background:#9256db}/*'
+           b'.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy-ordered-unary-keys-instance-switch-declared input{background:#17b890}.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy-ordered-unary-keys-instance-switch-declared input.clicked-toggle-7:checked{background:#ef6a35}'
+           b'.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy-ordered-unary-keys-instance-switch-declared input.clicked-toggle-8:not(:checked){background:#9256db}/*'
            + rng.randbytes(70000).hex().encode() + b'*/')
     encoded = gzip.compress(css, mtime=0)
     rows = b''.join(b'\0' + rng.randbytes(128 * 3) for _ in range(128))
@@ -147,6 +147,15 @@ def serve():
               b'if(letter("b")!==2||letter("c")!==2||letter("ab")!==3||letter(97)!==3)return "wrong";'
               b'if(word(part+"een")!==2||word("gray")!==4||word(3)!==4)return "wrong";'
               b'return "switch";};'
+              # Hoisted declarations must capture each invocation's own environment.
+              b'var declarationChecks=function(){'
+              b'var first=counter(2);var second=counter(9);'
+              b'var expression=function(){return "declared";};'
+              b'if(first===second||first()!==3||second()!==10||first()!==4)return "wrong";'
+              b'return label(expression);'
+              b'function counter(n){return increment;function increment(){n=n+1;return n;}}'
+              b'function label(fn){return fn();}'
+              b'};'
               b'var pageClass=function(page,options){'
               b'if(!(delete options.prefix))return "delete-failed";'
               b'if(!("prefix" in options))return "missing-getter";'
@@ -154,7 +163,7 @@ def serve():
               b'+"-"+readLocal(true)+"-"+readLocal(false)+"-"+types(page,readLocal,page.title,removed,Symbol("probe"))+"-"+regexState()'
               b'+"-"+compare("07",7,{valueOf:0,toString:0})'
               b'+"-"+truth("",page.title,page,readLocal)'
-              b'+"-"+ordered()+"-"+unary("7")+"-"+keyChecks()+"-"+instanceChecks(counts)+"-"+switchChecks("gr");};'
+              b'+"-"+ordered()+"-"+unary("7")+"-"+keyChecks()+"-"+instanceChecks(counts)+"-"+switchChecks("gr")+"-"+declarationChecks();};'
               b'var setClass=function(node,key,value){var classes=[];classes[0]=value;node[key]=classes[0];};'
               b'var titleArgs=[document,pageConfig];'
               b'setClass(document.getElementById("controls"),pageKeys[1],pageClass(...titleArgs));'

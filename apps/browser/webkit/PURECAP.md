@@ -535,6 +535,13 @@ making Empty available to ordinary value operations.
 The primitive `typeof` predicates distinguish Undefined and Null.
 Object, callable, and constructor predicates return false for primitives.
 These predicates require live heap metadata for cell operands.
+Linked `op_new_func` and `op_new_func_exp` create ordinary JavaScript
+functions using the declaration and expression tables respectively.
+The interpreter validates the destination and lexical scope before
+allocation. Each evaluation creates a function bound to the current
+scope, so closures from separate calls retain independent state.
+The bytecode generator determines when hoisted declarations are created.
+
 Linked `instanceof` uses JavaScriptCore's `JSObject::hasInstance` for
 prototype-chain checks and custom `Symbol.hasInstance` methods. The
 interpreter validates the destination, both operands and the checkpoint

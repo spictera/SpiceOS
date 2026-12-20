@@ -574,6 +574,53 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     const std::array accessorConstants { Register(JSValue(calleeConstant)), Register(JSValue(7)), Register(JSValue(callee)) };
     constexpr uint8_t receiverIndex = FirstConstantRegisterIndex8 + 2;
     state.function.constants = accessorConstants;
+    struct FunctionState {
+        JSCell* scope;
+        JSCell* function;
+        PurecapOpcode expected;
+        unsigned calls { 0 };
+    } creation { callee, calleeConstant, PurecapOpcode::op_new_func };
+    PurecapPropertyAccess functionAccess {
+        &creation, 0, nullptr,
+        [](void* context, size_t offset, PurecapOpcode opcode, JSValue scope, JSValue) -> JSValue {
+            auto& creation = *static_cast<FunctionState*>(context);
+            ++creation.calls;
+            if (offset || opcode != creation.expected || !scope.isCell()
+                || !__builtin_cheri_equal_exact(scope.asCell(), creation.scope))
+                return { };
+            return creation.function ? JSValue(creation.function) : jsUndefined();
+        }
+    };
+    auto functionBody = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_new_func), 0xff, receiverIndex, 0,
+        byte(PurecapOpcode::op_ret), 0xff
+    });
+    state.function.properties = &functionAccess;
+    state.function.code = functionBody;
+    for (auto opcode : { PurecapOpcode::op_new_func, PurecapOpcode::op_new_func_exp }) {
+        creation.expected = opcode;
+        functionBody[0] = byte(opcode);
+        result = run(100);
+        CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+        CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    }
+    functionBody[0] = byte(PurecapOpcode::op_new_func);
+    creation.expected = PurecapOpcode::op_new_func;
+    functionBody[1] = FirstConstantRegisterIndex8;
+    CHECK(run(100).status == Status::InvalidOperand);
+    functionBody[1] = 0xff;
+    functionBody[2] = FirstConstantRegisterIndex8 + 1;
+    CHECK(run(100).status == Status::InvalidOperand);
+    functionBody[2] = receiverIndex;
+    state.function.code = std::span(functionBody).first(3);
+    CHECK(run(100).status == Status::Truncated && creation.calls == 2);
+    state.function.code = functionBody;
+    creation.function = nullptr;
+    CHECK(run(100).status == Status::CallFailed && creation.calls == 3);
+    state.function.properties = nullptr;
+    CHECK(run(100).status == Status::UnsupportedOpcode);
+    std::puts("newlib JSC function declarations and expressions preserve lexical scope capabilities");
+
     auto typeBody = std::to_array<uint8_t>({
         byte(PurecapOpcode::op_typeof), 0xff, receiverIndex,
         byte(PurecapOpcode::op_ret), 0xff

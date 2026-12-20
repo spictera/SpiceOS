@@ -921,6 +921,7 @@ WEBKIT_APPLICATION_CHECKS = --require-marker 'newlib WTF CompactVariant preserve
 	--require-marker 'newlib JSC spread preserves the buffer and checks source ranges' \
 	--require-marker 'newlib JSC spread calls preserve receivers and argument capabilities' \
 	--require-marker 'newlib JSC object literals validate destinations before allocation' \
+	--require-marker 'newlib JSC function declarations and expressions preserve lexical scope capabilities' \
 	--require-marker 'newlib JSC named accessors preserve receivers and setter arguments' \
 	--require-marker 'newlib JSC computed accessors preserve keys and route setter arguments' \
 	--require-marker 'newlib JSC membership and deletion validate operands and bypass accessors' \

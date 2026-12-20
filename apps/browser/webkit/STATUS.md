@@ -2175,3 +2175,19 @@ checks passed in build/webcore-network/instanceof/run1. This targeted
 build reused Web Audio-disabled archives and the extended-watchdog
 kernel. Both loads passed make test-webkit-application, including
 malformed operand checks and exception routing.
+
+Switch dispatch. Both loads passed make test-webkit-application with
+wide table indices, invalid targets and budget-limited self-loops.
+The WebCore HTTP fixture exercised dense and sparse integer cases,
+single characters, dynamically assembled strings and strict default
+matching. The script pixel was ff17b890 and both click checks passed.
+The targeted build reused Web Audio-disabled archives and the extended
+watchdog kernel. See build/webcore-network/switch/run1/result.json.
+
+Ordinary function declarations. Both loads passed make test-webkit-application
+with checks for scope and result capabilities, invalid operands and
+truncated instructions. The WebCore HTTP test called functions before
+their declarations and verified independent state in two returned
+closures. The script pixel was ff17b890 and both click checks passed.
+The targeted build reused Web Audio-disabled archives and the extended
+watchdog kernel. See build/webcore-network/functions/run1/result.json.
