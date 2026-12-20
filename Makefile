@@ -935,6 +935,7 @@ WEBKIT_APPLICATION_CHECKS = --require-marker 'newlib WTF CompactVariant preserve
 	--require-marker 'newlib JSC abstract equality dispatches cell and null comparisons' \
 	--require-marker 'newlib JSC linked cell truthiness drives negation and conditional jumps' \
 	--require-marker 'newlib JSC linked relational comparisons handle cell values, branches and exceptions' \
+	--require-marker 'newlib JSC instanceof validates operands and catches linked exceptions' \
 	--require-marker 'newlib JSC linked number conversion and addition route coercion exceptions' \
 	--require-marker 'newlib JSC linked ToNumeric preserves VM-verified BigInt capabilities' \
 	--require-marker 'newlib JSC linked binary arithmetic and bitwise operations validate numeric results' \
@@ -953,6 +954,7 @@ WEBKIT_APPLICATION_CHECKS = --require-marker 'newlib WTF CompactVariant preserve
 	--require-marker 'newlib JSC C-loop executes nullish predicates and branches' \
 	--require-marker 'newlib JSC C-loop executes primitive logical operations' \
 	--require-marker 'newlib JSC C-loop executes bounded branches and validates targets' \
+	--require-marker 'newlib JSC switch tables validate branch boundaries and share the instruction budget' \
 	--require-marker 'newlib JSC C-loop stores numeric comparison results' \
 	--require-marker 'newlib JSC C-loop executes numeric comparison branches and loop hints' \
 	--require-marker 'newlib JSC C-loop resolves out-of-line branch targets' \

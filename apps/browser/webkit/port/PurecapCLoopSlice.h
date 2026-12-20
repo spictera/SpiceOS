@@ -130,6 +130,7 @@ struct PurecapPropertyAccess {
 		JSValue singleBuffer, Vector<JSValue, 8>&) { nullptr };
 	bool (*cellToBoolean)(void*, JSValue) { nullptr };
 	bool (*cellIsBigInt)(JSValue) { nullptr };
+	std::optional<int32_t> (*switchOffset)(void*, PurecapOpcode, uint32_t tableIndex, JSValue) { nullptr };
 };
 
 struct PurecapBytecodeFunction {
@@ -994,14 +995,32 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 		bool equalityBranch = strictEqualityBranch || opcode == Opcode::op_jeq || opcode == Opcode::op_jneq;
 		bool nullEqualityBranch = opcode == Opcode::op_jeq_null || opcode == Opcode::op_jneq_null;
 		bool nullishBranch = opcode == Opcode::op_jundefined_or_null || opcode == Opcode::op_jnundefined_or_null;
-		if ((compareNumbers && relationalBranch) || unsignedBranch || equalityBranch || nullEqualityBranch || nullishBranch
+		static_assert(lengths[static_cast<unsigned>(Opcode::op_switch_imm)] == 2);
+		static_assert(lengths[static_cast<unsigned>(Opcode::op_switch_char)] == 2);
+		static_assert(lengths[static_cast<unsigned>(Opcode::op_switch_string)] == 2);
+		bool tableBranch = opcode == Opcode::op_switch_imm || opcode == Opcode::op_switch_char || opcode == Opcode::op_switch_string;
+		if (tableBranch || (compareNumbers && relationalBranch) || unsignedBranch || equalityBranch || nullEqualityBranch || nullishBranch
 			|| opcode == Opcode::op_jmp || opcode == Opcode::op_jtrue || opcode == Opcode::op_jfalse) {
 			auto readOperand = [&](size_t offset) {
 				auto operand = Operand::decode(code.subspan(offset, operandBytes), width);
 				return operand ? operand->read(frame, constants) : std::nullopt;
 			};
 			size_t labelOffset = payload;
-			if (nullishBranch) {
+			int64_t displacement = 0;
+			if (tableBranch) {
+				if (!properties || !properties->switchOffset)
+					return { Status::UnsupportedOpcode, start, std::nullopt, opcode };
+				auto value = readOperand(payload + operandBytes);
+				if (!isPurecapExecutionValue(value))
+					return { Status::InvalidOperand, start, std::nullopt };
+				auto offset = properties->switchOffset(properties->context, opcode, unsignedOperand(0), *value);
+				if (!offset) {
+					if (auto failure = callbackFailure(start))
+						return *failure;
+					continue;
+				}
+				displacement = *offset;
+			} else if (nullishBranch) {
 				auto value = readOperand(payload);
 				if (!isPurecapExecutionValue(value))
 					return { Status::InvalidOperand, start, std::nullopt };
@@ -1053,8 +1072,10 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 				labelOffset += operandBytes;
 			}
 
-			int64_t displacement = *Operand::decodeSigned(code.subspan(labelOffset, operandBytes), width);
-			if (!displacement) {
+			// Switch tables already contain full displacements, including self-loops.
+			if (!tableBranch)
+				displacement = *Operand::decodeSigned(code.subspan(labelOffset, operandBytes), width);
+			if (!tableBranch && !displacement) {
 				auto entry = std::lower_bound(outOfLineJumps.begin(), outOfLineJumps.end(), start,
 					[](const PurecapOutOfLineJump& jump, size_t offset) { return jump.instructionOffset < offset; });
 				if (entry == outOfLineJumps.end() || entry->instructionOffset != start)

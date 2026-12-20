@@ -824,6 +824,34 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
             CHECK(__builtin_cheri_equal_exact(result.value->asCell(), taken ? calleeConstant : callee));
         }
     }
+    auto instanceBody = std::to_array<uint8_t>({
+        byte(PurecapOpcode::op_instanceof), 0xff, receiverIndex, FirstConstantRegisterIndex8, 0xfe, 0, 0, 0,
+        byte(PurecapOpcode::op_ret), 0xff,
+        byte(PurecapOpcode::op_catch), 0xff, 0xfe, 0,
+        byte(PurecapOpcode::op_ret), 0xfe
+    });
+    state.function.code = instanceBody;
+    state.function.locals = 2;
+    relState.expectedOp = PurecapOpcode::op_instanceof;
+    for (bool matches : { false, true }) {
+        relState.result = jsBoolean(matches);
+        result = run(100);
+        CHECK(result.status == Status::Returned && result.value && result.value->isBoolean());
+        CHECK(result.value->asBoolean() == matches);
+    }
+    relState.result = JSValue(1);
+    CHECK(run(100).status == Status::CallFailed);
+    auto instanceCalls = relState.calls;
+    for (unsigned index : { 1u, 3u, 4u }) {
+        auto saved = instanceBody[index];
+        instanceBody[index] = index == 3 ? FirstConstantRegisterIndex8 + 3 : receiverIndex;
+        CHECK(run(100).status == Status::InvalidOperand && relState.calls == instanceCalls);
+        instanceBody[index] = saved;
+    }
+    state.function.code = std::span(instanceBody).first(7);
+    CHECK(run(100).status == Status::Truncated && relState.calls == instanceCalls);
+    state.function.code = relJump;
+    state.function.locals = 1;
     // Missing callback returns UnsupportedValueType for cell relational ops.
     relAccess.access = nullptr;
     CHECK(run(100).status == Status::UnsupportedValueType);
@@ -865,6 +893,13 @@ static int TestCLoopBytecodeCall(JSCell* callee, JSCell* calleeConstant)
     result = executePurecapSlice(caller, arguments, 3, callerConstants, 0, 100, {}, safepoint, {}, relResolver);
     CHECK(result.status == Status::Returned && result.value && result.value->isCell());
     CHECK(__builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    const auto instanceHandlers = std::to_array<PurecapExceptionHandler>({ { 0, 8, 10 } });
+    state.function.code = instanceBody;
+    state.function.handlers = instanceHandlers;
+    result = executePurecapSlice(caller, arguments, 3, callerConstants, 0, 100, {}, safepoint, {}, relResolver);
+    CHECK(result.status == Status::Returned && result.value && result.value->isCell());
+    CHECK(!relState.thrown && __builtin_cheri_equal_exact(result.value->asCell(), calleeConstant));
+    std::puts("newlib JSC instanceof validates operands and catches linked exceptions");
     state.function.handlers = { };
     state.function.locals = 1;
     std::puts("newlib JSC linked relational comparisons handle cell values, branches and exceptions");
@@ -1536,6 +1571,56 @@ static int TestCLoopProtoEntry(JSCell* cell)
     CHECK(result.status == Status::Returned && result.value && result.value->isCell());
     CHECK(__builtin_cheri_equal_exact(result.value->asCell(), cell) && !publishedTop);
     std::puts("newlib JSC string and property key conversion preserve nested cell capabilities");
+    struct SwitchState {
+        PurecapOpcode expected;
+        JSCell* input;
+        uint32_t index;
+        int32_t offset;
+        unsigned calls { 0 };
+    } table { PurecapOpcode::op_switch_imm, cell, 200, 5 };
+    PurecapPropertyAccess tables { &table, 0, nullptr, nullptr };
+    tables.switchOffset = [](void* context, PurecapOpcode opcode, uint32_t index, JSValue value) -> std::optional<int32_t> {
+        auto& table = *static_cast<SwitchState*>(context);
+        ++table.calls;
+        if (opcode != table.expected || index != table.index || !value.isCell()
+            || !__builtin_cheri_equal_exact(value.asCell(), table.input))
+            return std::nullopt;
+        return table.offset;
+    };
+    auto dispatch = [&](std::span<const uint8_t> code) {
+        return executePurecapProtoCall(proto, { code, {}, {}, 0, 0, {}, 0, &tables }, 5, {}, {}, {}, &publishedTop);
+    };
+    std::array<uint8_t, 7> cases { 0, 200, 6, ret, 6, ret, 5 };
+    for (auto op : { PurecapOpcode::op_switch_imm, PurecapOpcode::op_switch_char, PurecapOpcode::op_switch_string }) {
+        table.expected = op;
+        cases[0] = static_cast<uint8_t>(op);
+        result = dispatch(cases);
+        CHECK(result.status == Status::Returned && result.offset == 5 && result.value->asInt32() == 42 && !publishedTop);
+    }
+    for (auto offset : { -1, 1, 4, 7, INT32_MAX }) {
+        table.offset = offset;
+        CHECK(dispatch(cases).status == Status::InvalidBranchTarget);
+    }
+    table.offset = 0;
+    auto calls = table.calls;
+    CHECK(dispatch(cases).status == Status::InstructionLimit && table.calls == calls + 5);
+    cases[1] = 201;
+    CHECK(dispatch(cases).status == Status::CallFailed);
+    cases[2] = FirstConstantRegisterIndex8;
+    calls = table.calls;
+    CHECK(dispatch(cases).status == Status::InvalidOperand && table.calls == calls);
+    CHECK(dispatch(std::span(cases).first(2)).status == Status::Truncated);
+    table.index = 0x8123;
+    table.offset = 6;
+    const std::array<uint8_t, 8> wideSwitch {
+        static_cast<uint8_t>(PurecapOpcode::op_wide16), cases[0], 0x23, 0x81, 6, 0, ret, 6
+    };
+    result = dispatch(wideSwitch);
+    CHECK(result.status == Status::Returned && result.offset == 6 && result.value->isCell());
+    CHECK(__builtin_cheri_equal_exact(result.value->asCell(), cell) && !publishedTop);
+    tables.switchOffset = nullptr;
+    CHECK(dispatch(wideSwitch).status == Status::UnsupportedOpcode);
+    std::puts("newlib JSC switch tables validate branch boundaries and share the instruction budget");
     struct TraceState {
         CallFrame** top;
         unsigned polls { 0 };

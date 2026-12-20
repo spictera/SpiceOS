@@ -535,6 +535,13 @@ making Empty available to ordinary value operations.
 The primitive `typeof` predicates distinguish Undefined and Null.
 Object, callable, and constructor predicates return false for primitives.
 These predicates require live heap metadata for cell operands.
+Linked `instanceof` uses JavaScriptCore's `JSObject::hasInstance` for
+prototype-chain checks and custom `Symbol.hasInstance` methods. The
+interpreter validates the destination, both operands and the checkpoint
+temporary before user code can run. The synchronous helper handles both
+lookups internally, so the temporary stays untouched. A non-object right
+operand raises TypeError. Exceptions from custom methods reach the active
+bytecode handler.
 Relational operations accept Numbers, Boolean, Null, and Undefined. Boolean
 values become 0 or 1, Null becomes 0, and Undefined is unordered. The
 value-producing forms write a Boolean to the destination slot. The branch
@@ -543,6 +550,15 @@ when either operand is NaN. The internal unsigned comparison and branch
 bytecodes require Int32 operands and compare their payloads as unsigned
 32-bit integers. Loop hints consume instruction budget without
 running VM tiering logic.
+Linked `switch` instructions use the CodeBlock's integer, character and
+string jump tables. Dense and sparse numeric tables match only integral
+Numbers in the Int32 range. Character tables require a single UTF-16
+code unit. String tables compare string contents, including ropes.
+Other input types take the default branch without coercion. Each table
+supplies a complete relative offset, so zero means a self-loop. The
+interpreter validates the target and polls back edges just as it does
+for ordinary branches.
+
 Taken branches use signed offsets relative to the start of the instruction,
 including its width prefix, and check that targets fall on instruction
 boundaries. A zero field resolves through an optional sorted table of

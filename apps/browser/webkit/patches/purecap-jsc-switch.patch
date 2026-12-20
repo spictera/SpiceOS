@@ -1,0 +1,62 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -312,6 +312,59 @@
+         properties.cellIsBigInt = [](JSValue value) {
+             return value.isBigInt();
+         };
++        properties.switchOffset = [](void* context, PurecapOpcode opcode, uint32_t index, JSValue input) -> std::optional<int32_t> {
++            auto* block = static_cast<CodeBlock*>(context);
++            auto* global = block->globalObject();
++            auto scope = DECLARE_THROW_SCOPE(block->vm());
++            if (index > INT32_MAX)
++                return std::nullopt;
++            if (opcode == PurecapOpcode::op_switch_string) {
++                if (index >= block->numberOfUnlinkedStringSwitchJumpTables())
++                    return std::nullopt;
++                auto& table = block->unlinkedStringSwitchJumpTable(index);
++                if (!input.isString())
++                    return table.defaultOffset();
++                auto* string = asString(input);
++                if (string->length() < table.minLength() || string->length() > table.maxLength())
++                    return table.defaultOffset();
++                auto text = string->value(global);
++                RETURN_IF_EXCEPTION(scope, std::nullopt);
++                return table.offsetForValue(text.data.impl());
++            }
++            if (index >= block->numberOfUnlinkedSwitchJumpTables())
++                return std::nullopt;
++            auto& table = block->unlinkedSwitchJumpTable(index);
++            int32_t key;
++            if (opcode == PurecapOpcode::op_switch_char) {
++                if (!input.isString() || asString(input)->length() != 1)
++                    return table.defaultOffset();
++                auto text = asString(input)->value(global);
++                RETURN_IF_EXCEPTION(scope, std::nullopt);
++                key = text.data[0];
++            } else {
++                if (!input.isNumber())
++                    return table.defaultOffset();
++                double number = input.asNumber();
++                if (!(number >= INT32_MIN && number <= INT32_MAX) || number != static_cast<int32_t>(number))
++                    return table.defaultOffset();
++                key = static_cast<int32_t>(number);
++            }
++            auto& offsets = table.m_branchOffsets;
++            if (table.isList()) {
++                if (offsets.size() % 2)
++                    return std::nullopt;
++                for (size_t i = 0; i < offsets.size(); i += 2) {
++                    if (offsets[i] == key)
++                        return offsets[i + 1];
++                }
++                return table.defaultOffset();
++            }
++            // Widen before subtracting so distant keys cannot overflow int32_t.
++            int64_t slot = static_cast<int64_t>(key) - table.m_min;
++            if (slot < 0 || static_cast<size_t>(slot) >= offsets.size() || !offsets[slot])
++                return table.defaultOffset();
++            return offsets[slot];
++        };
+         properties.access = [](void* context, size_t offset, PurecapOpcode opcode, JSValue base, JSValue value) -> JSValue {
+             auto* block = static_cast<CodeBlock*>(context);
+             auto* global = block->globalObject();

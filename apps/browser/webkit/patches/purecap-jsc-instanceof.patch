@@ -1,0 +1,16 @@
+--- a/Source/JavaScriptCore/llint/LLIntCLoop.h
++++ b/Source/JavaScriptCore/llint/LLIntCLoop.h
+@@ -471,6 +471,13 @@
+             auto pc = block->instructions().at(BytecodeIndex(static_cast<unsigned>(offset)));
+             if (opcode == PurecapOpcode::op_is_cell_with_type)
+                 return jsBoolean(base.isCell() && base.asCell()->type() == pc->as<OpIsCellWithType>().m_type);
++            if (opcode == PurecapOpcode::op_instanceof) {
++                if (!value.isObject())
++                    return throwException(global, scope, createTypeError(global, "Right hand side of instanceof is not an object"_s));
++                bool matches = asObject(value)->hasInstance(global, base);
++                RETURN_IF_EXCEPTION(scope, JSValue());
++                return jsBoolean(matches);
++            }
+             if (opcode == PurecapOpcode::op_in_by_id || opcode == PurecapOpcode::op_in_by_val) {
+                 if (!base.isObject())
+                     return throwException(global, scope, createInvalidInParameterError(global, base));

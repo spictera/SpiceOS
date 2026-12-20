@@ -2166,3 +2166,12 @@ Both loads passed make test-webkit-application. The targeted WebCore
 HTTP run reused the Web Audio-disabled archives and extended-watchdog
 kernel. The script pixel was ff17b890 and both click checks passed.
 See build/webcore-network/keys/run1/result.json and serial.log.
+
+Linked instanceof. The HTTP fixture checks Array and Object prototype
+chains, a primitive left operand, a custom Symbol.hasInstance method
+returning truthy and falsy strings, a thrown value and a TypeError for
+a numeric right operand. The script pixel was ff17b890 and both click
+checks passed in build/webcore-network/instanceof/run1. This targeted
+build reused Web Audio-disabled archives and the extended-watchdog
+kernel. Both loads passed make test-webkit-application, including
+malformed operand checks and exception routing.
