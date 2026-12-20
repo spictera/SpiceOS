@@ -84,12 +84,22 @@ static void *Load(const char *path,int *error)
 	}
 	int64_t file_size = dos->SeekFile(file,0,2);
 	ProgramImageHeader header;
+	size_t image_limit = PROGRAM_IMAGE_LIMIT;
+	uint64_t address = PROGRAM_LINK_ADDRESS;
+#ifdef SPICEOS_WEBKIT_BROWSER
+	// Only the installed renderer uses the large WebCore linker layout.
+	if(!strcmp(slot->path,PROGRAM_WEBCORE_PATH))
+	{
+		image_limit = 128u*1024u*1024u;
+		address = UINT64_C(0x20000);
+	}
+#endif
 
 	if(file_size < (int64_t)sizeof(header) ||
-		file_size > PROGRAM_IMAGE_LIMIT ||
+		file_size > (int64_t)image_limit ||
 		dos->SeekFile(file,0,0) ||
 		dos->ReadFile(file,&header,sizeof(header)) != sizeof(header) ||
-		!ProgramImageValid(&header,file_size))
+		!ProgramImageValidFor(&header,file_size,address,image_limit))
 	{
 		failure = DOS_EINVAL;
 		goto done;

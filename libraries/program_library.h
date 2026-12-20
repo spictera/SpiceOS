@@ -5,6 +5,7 @@
 
 #define PROGRAM_LIBRARY_NAME    "program.library"
 #define PROGRAM_LIBRARY_VERSION 1
+#define PROGRAM_WEBCORE_PATH "/System/WebCore"
 
 /* Loaded images remain resident while their tasks/widgets/callbacks are alive. */
 typedef struct ProgramLibrary {

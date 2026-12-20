@@ -25,22 +25,27 @@ typedef struct ProgramCapReloc {
 _Static_assert(sizeof(ProgramImageHeader) == 64,"program header layout");
 _Static_assert(sizeof(ProgramCapReloc) == 40,"program relocation layout");
 
-static inline int ProgramImageValid(const ProgramImageHeader *h,size_t file_size)
+static inline int ProgramImageValidFor(const ProgramImageHeader *h,size_t file_size,uint64_t address,size_t limit)
 {
 	return h &&
 		h->magic        == PROGRAM_IMAGE_MAGIC &&
 		h->version      == PROGRAM_IMAGE_VERSION &&
-		h->link_address == PROGRAM_LINK_ADDRESS &&
+		h->link_address == address &&
 		h->image_size   >= sizeof(*h) &&
 		h->image_size   == file_size &&
 		h->image_size   <= h->memory_size &&
-		h->memory_size  <= PROGRAM_IMAGE_LIMIT &&
+		h->memory_size  <= limit &&
 		h->entry_offset >= sizeof(*h) &&
 		h->entry_offset <  h->image_size &&
 		h->reloc_offset <= h->image_size &&
 		!(h->reloc_offset%16) &&
 		h->reloc_size<=h->image_size-h->reloc_offset &&
 		!(h->reloc_size%sizeof(ProgramCapReloc));
+}
+
+static inline int ProgramImageValid(const ProgramImageHeader *h,size_t file_size)
+{
+	return ProgramImageValidFor(h,file_size,PROGRAM_LINK_ADDRESS,PROGRAM_IMAGE_LIMIT);
 }
 
 static inline int ProgramRelocValid(const ProgramImageHeader *h,const ProgramCapReloc *r)
