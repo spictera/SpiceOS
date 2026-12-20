@@ -52,8 +52,14 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@https://github.com"
+          
+          if git diff --quiet SPONSORS.md; then
+            echo "No sponsor changes to commit."
+            exit 0
+          fi
+          
           git add SPONSORS.md
-          git commit -m "chore: update SPONSORS.md" || exit 0
+          git commit -m "chore: update SPONSORS.md"
           git pull --rebase origin main
           git push origin main
 
