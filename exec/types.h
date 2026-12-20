@@ -27,8 +27,8 @@ typedef struct Task
 	int8_t       tc_Priority;
 	uint8_t      tc_State;
 	uint8_t      tc_Hart;
-    uint8_t      tc_PreemptMask; /* Uses existing padding; Task/context ABI unchanged. */
-    uint8_t      tc_PlicThreshold;
+	uint8_t      tc_PreemptMask; /* Uses existing padding; Task/context ABI unchanged. */
+	uint8_t      tc_PlicThreshold;
 	/* Occupies alignment padding before tc_Context, preserving the Task ABI. */
 	uint64_t     tc_RuntimeTicks;
 
