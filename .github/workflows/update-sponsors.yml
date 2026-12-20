@@ -53,6 +53,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@https://github.com"
           git add SPONSORS.md
-          git diff --staged --quiet || git commit -m "chore: update SPONSORS.md"
-          git push
+          git commit -m "chore: update SPONSORS.md" || exit 0
+          git pull --rebase origin main
+          git push origin main
 
