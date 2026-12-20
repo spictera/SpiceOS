@@ -73,6 +73,14 @@ sidebar. Indicators refresh from the service/device every two seconds.
   returns no coordinates. This is groundwork for the browser, not an implemented
   Web Geolocation API: per-origin consent, watch lifetimes, provider freshness
   and GPS/Wi-Fi positioning remain future integration work.
+* Voice Control: each recognized command phrase is listed with a dropdown of
+  desktop actions (Open SpiceNet, Open Notepad, Volume up/down, Mute/Unmute,
+  Play/pause, Start/Stop gestures, Previous/Next track, Start/Stop casting,
+  Disabled) and a Test button that runs the selection immediately. Save writes
+  the per-user record `/ENVARC/sys/voice-<uid>.prefs`; Reset defaults restores
+  the built-in bindings. The phrase vocabulary and default mapping live in
+  `apps/whisper/voice.h`, shared with the Whisper service so recognition and
+  Preferences cannot drift.
 
 Changes apply before they are saved. A failed save is reported as session-only;
 invalid inputs leave active settings intact. The binary preference records carry
