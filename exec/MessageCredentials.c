@@ -99,6 +99,16 @@ int ExecSetTaskCredentials(Task_t *task, uint64_t user_id, uint64_t group_id, ui
 	{
 		return 0;
 	}
+	/* Only the kernel task (the hart's idle task, which runs the boot
+	 * sequence) may assign credentials. Resident programs currently share
+	 * the kernel code root and could otherwise rewrite their own
+	 * application identity before sending a filesystem request. */
+	Task_t *caller = CurrentTask();
+	if (!caller || caller->tc_Hart >= MAX_HARTS ||
+		caller != &IdleTasks[caller->tc_Hart])
+	{
+		return 0;
+	}
 	uint64_t interrupts = DisableTimerInterrupts();
 	Lock(&credentials_lock);
 	TaskCredentials_t *entry = FindTaskCredentials(task, 1);
@@ -129,7 +139,9 @@ int ExecInheritTaskCredentials(Task_t *task, Task_t *creator)
 		return 1;
 	}
 	child = FindTaskCredentials(task, 1);
-	TaskCredentials_t *parent = creator ? FindTaskCredentials(creator, 1) : 0;
+	/* Do not create a zeroed entry for an unregistered creator; treat its
+	 * children as unprivileged (0,0,0) instead of leaking a slot. */
+	TaskCredentials_t *parent = creator ? FindTaskCredentials(creator, 0) : 0;
 	if (child && parent) 
 	{
 		child->user_id        = parent->user_id;
