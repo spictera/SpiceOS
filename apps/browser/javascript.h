@@ -12,6 +12,7 @@ int BrowserScriptsNext(BrowserScripts *,char url[HTTP_URL_SIZE]);
 void BrowserScriptsLoaded(BrowserScripts *,const char *,size_t,const char *final_url,int failed);
 int BrowserScriptsPoll(BrowserScripts *);
 int BrowserScriptsClick(BrowserScripts *,dom_node *);
+int BrowserScriptsTimedOut(const BrowserScripts *);
 int BrowserScriptsActive(const BrowserScripts *);
 int BrowserScriptsNextData(BrowserScripts *,char url[HTTP_URL_SIZE]);
 const HttpScriptHeaders *BrowserScriptsDataHeaders(const BrowserScripts *);
