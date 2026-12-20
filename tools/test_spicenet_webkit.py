@@ -19,8 +19,13 @@ def main():
     engine.add_argument('--builtin', type=Path, help='Standard Workbench binary for the NetSurf comparison')
     parser.add_argument('--output', type=Path, required=True, help='New directory for the disk and screenshots')
     parser.add_argument('--timeout', type=int, default=900)
-    parser.add_argument('--interactive', action='store_true', help='Open QEMU for manual browsing')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--frontend-input', action='store_true', help='Test the SDL desktop shortcut under xvfb-run')
+    mode.add_argument('--interactive', action='store_true', help='Open QEMU for manual browsing')
     args = parser.parse_args()
+    if args.frontend_input and args.builtin:
+        parser.error('--frontend-input tests the WebKit desktop')
+    pointer = 'virtio-tablet-device' if args.interactive or args.frontend_input else 'virtio-mouse-device'
     work = args.output.resolve()
     work.mkdir(parents=True, exist_ok=False)
     disk = work / 'disk.img'
@@ -39,19 +44,25 @@ def main():
                '-bios', 'none', '-kernel', str(args.desktop / 'kernel.elf'), '-global', 'virtio-mmio.force-legacy=false',
                '-drive', f'if=none,id=disk0,format=raw,file={disk}', '-device', 'virtio-blk-device,drive=disk0',
                '-device', 'virtio-keyboard-device', '-device', 'virtio-gpu-device,xres=640,yres=480',
-               '-device', 'virtio-mouse-device', '-netdev', 'user,id=net0', '-device', 'virtio-net-device,netdev=net0',
+               '-device', pointer, '-netdev', 'user,id=net0', '-device', 'virtio-net-device,netdev=net0',
                '-object', 'rng-random,id=rng0,filename=/dev/urandom', '-device', 'virtio-rng-device,rng=rng0']
     serial.touch()
+    command.extend(['-display', 'sdl' if args.interactive or args.frontend_input else 'none'])
     if args.interactive:
         subprocess.run(command, check=True)
         return
-    command.extend(['-display', 'none'])
     with (work / 'qemu.log').open('w') as log:
         process = subprocess.Popen(command, stdout=log, stderr=log, stdin=subprocess.PIPE)
+        frontend = None
         try:
+            if args.frontend_input:
+                from qemu_x11_input import QemuX11Input
+                frontend = QemuX11Input(640, 480, process.pid, absolute_motion=True)
             verify_preview(process, work, serial, time.monotonic() + args.timeout, standalone=True,
-                           builtin=args.builtin is not None)
+                           builtin=args.builtin is not None, frontend=frontend)
         finally:
+            if frontend:
+                frontend.close()
             process.terminate()
             try:
                 process.wait(timeout=5)

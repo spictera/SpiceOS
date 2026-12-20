@@ -32,6 +32,8 @@ int main(void)
 	VoicePrefsRecord defaults;
 	VoiceDefaultPrefs(&defaults);
 	assert(defaults.magic == VOICE_PREFS_MAGIC);
+	/* Voice control is opt-in: a fresh record must have it disabled. */
+	assert(defaults.enabled == 0);
 	for (unsigned command = 1; command < VC_COUNT; ++command)
 	{
 		assert(VoiceActionFor(command, &defaults) == VoiceDefaultAction(command));
@@ -67,9 +69,10 @@ int main(void)
 	assert(VoiceActionFor(VC_OPEN_BROWSER, NULL) == VOA_OPEN_BROWSER);
 
 	/* The serialized record is fixed-size regardless of struct padding. */
-	assert(offsetof(VoicePrefsRecord, action) == sizeof(uint32_t));
+	assert(offsetof(VoicePrefsRecord, enabled) == sizeof(uint32_t));
+	assert(offsetof(VoicePrefsRecord, action) == sizeof(uint32_t) + 1);
 	assert(sizeof(defaults.action) == VC_COUNT - 1);
-	assert(VOICE_PREFS_SIZE == sizeof(uint32_t) + (VC_COUNT - 1));
+	assert(VOICE_PREFS_SIZE == sizeof(uint32_t) + 1 + (VC_COUNT - 1));
 
 	/* Every canonical phrase resolves to exactly one command through the
 	 * same matcher the whisper worker uses. */

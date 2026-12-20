@@ -107,7 +107,7 @@ def main():
             checked([sdk / 'llvm-ar', 'rcsT', archive, *objects], f'archive-{target}')
             object_archives.append(archive)
         checked([sdk / 'clang++', *FLAGS, '-mno-relax', '-nostdlib', '-static', '-fPIC',
-                 *(['-Wl,--wrap=_realloc_r'] if args.profile else []),
+                 *(['-Wl,--wrap=_realloc_r,--wrap=spiceOSFetchURL,--wrap=BrowserGzipDecode'] if args.profile else []),
                  '-fuse-ld=lld', '-T', ROOT / 'apps/common/program.ld',
                  '-Wl,--build-id=none,--gc-sections,--icf=safe,--defsym=__webcore_smoke=1,--error-limit=0', '-Xlinker', '-Map',
                  '-Xlinker', output / f'{name}.map', args.header.resolve(), app, probe, strategies,

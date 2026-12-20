@@ -3,10 +3,14 @@
 import time
 
 
-def verify_preview(process, work, serial, deadline, *, standalone=False, builtin=False):
+def verify_preview(process, work, serial, deadline, *, standalone=False, builtin=False, frontend=None):
     cursor = [320, 240]
 
     def command(text, delay=.2):
+        if frontend and text.startswith('mouse_'):
+            frontend.command(text)
+            time.sleep(delay)
+            return
         process.stdin.write((text + '\n').encode())
         process.stdin.flush()
         time.sleep(delay)
@@ -47,7 +51,13 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
     if standalone:
         wait_for('Workbench: directory /')
         time.sleep(2)
-    click(554 - 320, 432 - 240)
+    if frontend:
+        command(f'screendump "{work}/desktop.ppm"', 1)
+        click(48 - 320, 330 - 240)
+        command(f'screendump "{work}/opened.ppm"', 1)
+        wait_for('Workbench: opening SpiceNet')
+    else:
+        click(554 - 320, 432 - 240)
     wait_for('Browser: rendered about:welcome')
     if builtin:
         # The standard desktop has no renderer startup delay. Wait for
@@ -71,7 +81,7 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
     if standalone:
         wait_for('Program: loaded /System/WebCore')
         wait_for('WebCore live session ready')
-    click(335 - 554, 95 - 432)
+    click(335 - cursor[0], 95 - cursor[1])
     command('sendkey end')
     for _ in 'about:welcome':
         command('sendkey backspace 20', .12)
@@ -154,6 +164,17 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
         navigate('about:webkit', origin + '/start')
         final = origin + '/page/index.html'
         wait_for('Browser: WebCore painted ' + final)
+        log = serial.read_text(errors='replace')
+        if ' gzip_calls=' in log:
+            # One document (including its redirect), CSS, image and script.
+            # Only the stylesheet is gzipped. It must inflate in one pass.
+            phases = log.rsplit('WebCore ordinary HTML route passed', 1)[-1]
+            samples = [dict(item.split('=', 1) for item in line.split()[3:])
+                       for line in phases.splitlines() if line.startswith('WebCore profile ')]
+            requests = sum(int(sample['requests']) for sample in samples)
+            inflates = sum(int(sample['gzip_calls']) for sample in samples)
+            if (requests, inflates) != (4, 1):
+                raise AssertionError(f'Unexpected HTTP profile: {requests} fetches, {inflates} gzip calls')
         time.sleep(1)
         network = work / 'network.ppm'
         command(f'screendump "{network}"', 1)

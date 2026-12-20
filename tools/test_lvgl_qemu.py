@@ -380,20 +380,39 @@ def main():
                 # Rebind "open browser" from Open SpiceNet to Open Notepad
                 # (second list entry), scroll the panel to Save, and check
                 # the per-user record written to /ENVARC/sys.
-                click(440,262)
+                click(420,290)
                 settle();capture('voice-dropdown-open')
-                click(370,308)
+                click(390,140)
                 settle();capture('voice-rebound')
                 move(232,300)
                 for _ in range(24):hmp('mouse_move 0 0 -3');time.sleep(.05)
                 settle();capture('voice-panel-bottom')
-                click(263,113)
-                wait_for(lambda:'Workbench: voice action preferences applied' in serial.read_text(),'voice action preferences saved')
+                click(263,143)
+                wait_for(lambda:'Workbench: voice preferences applied' in serial.read_text(),'voice preferences saved')
                 voice_record=saved_record('voice-')
-                # struct { uint32 magic; uint8 action[13]; } plus 3 bytes of
-                # trailing alignment padding as stored on disk.
-                assert len(voice_record)==20 and struct.unpack_from('<I',voice_record)[0]==0x564f4331
-                assert voice_record[4:17]==bytes([2,2]+list(range(3,14))),voice_record[4:17]
+                # struct { uint32 magic; uint8 enabled; uint8 action[13]; } plus
+                # 3 bytes of trailing alignment padding as stored on disk.
+                assert len(voice_record)==20 and struct.unpack_from('<I',voice_record)[0]==0x564f4332
+                assert voice_record[4]==0,'voice control must be opt-in via Preferences'
+                assert voice_record[5:18]==bytes([2,2]+list(range(3,14))),voice_record[5:18]
+                # Scroll back up and use Test: it must now run the saved
+                # binding (Open Notepad) rather than the old default.
+                for _ in range(24):hmp('mouse_move 0 0 3');time.sleep(.05)
+                settle()
+                click(516,290)
+                wait_for(lambda:'VoiceControl: open notepad' in serial.read_text(),'voice rebound test action')
+                assert 'VoiceControl: open browser' not in serial.read_text()
+                move(232,300)
+                for _ in range(24):hmp('mouse_move 0 0 -3');time.sleep(.05)
+                settle();capture('voice-panel-bottom')
+                click(263,113)
+                wait_for(lambda:'Workbench: voice preferences applied' in serial.read_text(),'voice preferences saved')
+                voice_record=saved_record('voice-')
+                # struct { uint32 magic; uint8 enabled; uint8 action[13]; } plus
+                # 3 bytes of trailing alignment padding as stored on disk.
+                assert len(voice_record)==20 and struct.unpack_from('<I',voice_record)[0]==0x564f4332
+                assert voice_record[4]==0,'voice control must be opt-in via Preferences'
+                assert voice_record[5:18]==bytes([2,2]+list(range(3,14))),voice_record[5:18]
                 # Scroll back up and use Test: it must now run the saved
                 # binding (Open Notepad) rather than the old default.
                 for _ in range(24):hmp('mouse_move 0 0 3');time.sleep(.05)
