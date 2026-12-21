@@ -225,6 +225,16 @@ static const char live_home[] =
 	"<a style='margin-top:152px' href='about:webkit/details'>Explore the chart &#8594;</a>"
 	"<p style='margin:12px'>Scroll down for session controls.</p>"
 	"<a style='margin-top:142px' href='about:webkit/stop'>End WebCore session</a>";
+static const char live_help[] =
+	"<!doctype html><title>SpiceNet Help</title>"
+	"<style>body{margin:16px;background:white;color:#102845;font:16px DejaVu Sans}"
+	"h1{background:#154c79;color:white;padding:10px;font-size:22px}a{color:#175ca0}</style>"
+	"<h1>SpiceNet Help</h1><p>Enter a web address and press Enter or Go. "
+	"SpiceNet uses HTTPS when you omit the scheme.</p>"
+	"<p>WebCore displays web pages and JavaScriptCore runs their scripts. "
+	"Click a text field to type. Use Back, Forward and Reload to navigate.</p>"
+	"<p>Open local HTML with file:/docs/example.html. Local files up to 32 KiB "
+	"use the built-in browser.</p><a href='about:welcome'>Return to welcome</a>";
 static const char live_details[] =
 	"<!doctype html><style>body{margin:12px;font:16px DejaVu Sans;color:#102845;background:white}"
 	"h1{background:#102845;color:white;font-size:22px;padding:12px}a{color:#175ca0}</style>"
@@ -692,7 +702,7 @@ static void Navigate(const char *url,int mode,unsigned index)
 	if(renderer_starting)
 	{
 		renderer_url[0] = 0;
-		if(!strncasecmp(copy,"http://",7) || !strncasecmp(copy,"https://",8) || !strncmp(copy,"about:webkit",12))
+		if(!strncasecmp(copy,"http://",7) || !strncasecmp(copy,"https://",8) || !strncmp(copy,"about:webkit",12) || !strcmp(copy,"about:help"))
 		{
 			strcpy(renderer_url,copy);
 			renderer_mode = mode;
@@ -750,7 +760,8 @@ static void Navigate(const char *url,int mode,unsigned index)
 		uart_puts("Browser: closed WebCore session\r\n");
 		return;
 	}
-	if(!strcmp(copy,"about:webkit") || !strcmp(copy,"about:webkit/details"))
+	int show_help = !strcmp(copy,"about:help") && LiveAvailable();
+	if(show_help || !strcmp(copy,"about:webkit") || !strcmp(copy,"about:webkit/details"))
 	{
 		int details = !strcmp(copy,"about:webkit/details");
 		if(!LiveAvailable())
@@ -762,11 +773,11 @@ static void Navigate(const char *url,int mode,unsigned index)
 		pending_preview = malloc(sizeof(*pending_preview));
 		if(!pending_preview){Status("Not enough memory for WebCore.");return;}
 		session->url[0]=0;
-		pending_route = details ? "about:webkit/details" : "about:webkit";
+		pending_route = show_help ? "about:help" : details ? "about:webkit/details" : "about:webkit";
 		pending_mode = mode;
 		pending_index = index;
-		_Static_assert(sizeof(live_home)<=sizeof(session->html) && sizeof(live_details)<=sizeof(session->html),"WebCore page too large");
-		strcpy(session->html,details ? live_details : live_home);
+		_Static_assert(sizeof(live_home)<=sizeof(session->html) && sizeof(live_help)<=sizeof(session->html) && sizeof(live_details)<=sizeof(session->html),"WebCore page too large");
+		strcpy(session->html,show_help ? live_help : details ? live_details : live_home);
 		webcore_busy = 1;
 		UpdateHistory();
 		Status("Rendering with WebCore...");
@@ -920,7 +931,8 @@ static void PollWebCore(void)
 	char resolved[HTTP_URL_SIZE];
 	if(state==WC_LINK)
 	{
-		if(!strcmp(session->link,"about:webkit"))link="about:webkit";
+		if(!strcmp(session->link,"about:welcome"))link="about:welcome";
+		else if(!strcmp(session->link,"about:webkit"))link="about:webkit";
 		else if(!strcmp(session->link,"about:webkit/details"))link="about:webkit/details";
 		else if(!strcmp(session->link,"about:webkit/stop"))link="about:webkit/stop";
 		else
