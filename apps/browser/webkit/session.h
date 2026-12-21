@@ -11,8 +11,32 @@
 /* One Workbench producer and one WebCore consumer. Release/acquire on
  * state transfers ownership of the inline request and result buffers. */
 enum WebCoreState {
-	WC_OFFLINE, WC_IDLE, WC_LOAD, WC_HIT, WC_STOP, WC_PAINTED, WC_LINK, WC_MISS, WC_ERROR,
-	WC_RESIZE, WC_SCROLL, WC_NAVIGATE /* Fetch session.url directly, ignoring the inline HTML buffer. */
+	WC_OFFLINE, 
+	WC_IDLE, 
+	WC_LOAD, 
+	WC_HIT, 
+	WC_STOP, 
+	WC_PAINTED, 
+	WC_LINK, 
+	WC_MISS, 
+	WC_ERROR,
+	WC_RESIZE, 
+	WC_SCROLL, 
+	WC_NAVIGATE, /* Fetch session.url directly, ignoring the inline HTML buffer. */
+	WC_KEY /* Deliver one key press from session.key_text to the focused page element. */
+};
+/* Key commands understood by the renderer. Text keys carry a UTF-8 character. */
+enum WebCoreKey {
+	WC_KEY_TEXT      = 0, 
+	WC_KEY_BACKSPACE = 1, 
+	WC_KEY_DELETE    = 2, 
+	WC_KEY_ENTER     = 3,
+	WC_KEY_TAB       = 4, 
+	WC_KEY_ESCAPE    = 5, 
+	WC_KEY_LEFT      = 6, 
+	WC_KEY_RIGHT     = 7,
+	WC_KEY_UP        = 8, 
+	WC_KEY_DOWN      = 9
 };
 typedef struct WebCoreSession {
 	unsigned state;
@@ -23,7 +47,16 @@ typedef struct WebCoreSession {
 	char url[256];
 	char link[128];
 	uint32_t pixels[WEBCORE_MAX_HEIGHT][WEBCORE_MAX_WIDTH];
+	/* Library revision 2 extension. Keep the revision 1 prefix intact. */
+	unsigned key;      /* WebCoreKey command. */
+	char key_text[8];  /* NUL-terminated UTF-8 text for WC_KEY_TEXT. */
 } WebCoreSession;
+
+#define WEBCORE_KEYBOARD_VERSION 2
+typedef char WebCoreV3LayoutCheck[
+	__builtin_offsetof(WebCoreSession, html) == 28 &&
+	__builtin_offsetof(WebCoreSession, pixels) == 33184 &&
+	__builtin_offsetof(WebCoreSession, key) == 3178912 ? 1 : -1];
 
 #ifndef __cplusplus
 #include <exec/types.h>
