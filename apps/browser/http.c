@@ -78,11 +78,53 @@ int HttpResolveURL(const char *base,const char *reference,char out[HTTP_URL_SIZE
     HttpURL check;return HttpParseURL(out,&check);
 }
 typedef struct Reader { const HttpTransport *io; unsigned char bytes[2048];size_t pos,end,budget;int error; } Reader;
+static int Buffered(Reader *r)
+{
+	if(r->pos == r->end)
+	{
+		int n = r->io->read(r->io->context,r->bytes,sizeof(r->bytes));
+
+		if(n < 0)
+		{
+			r->error = n;
+			return 0;
+		}
+		if(!n)
+			return 0;
+		if(n > (int)sizeof(r->bytes))
+		{
+			r->error = HTTP_EIO;
+			return 0;
+		}
+
+		r->pos = 0;
+		r->end = n;
+	}
+	return 1;
+}
+
 static int Byte(Reader *r)
 {
-    if(r->pos==r->end){int n=r->io->read(r->io->context,r->bytes,sizeof(r->bytes));if(n<0){r->error=n;return -1;}if(!n)return -1;if(n>(int)sizeof(r->bytes)){r->error=HTTP_EIO;return -1;}r->pos=0;r->end=n;}
-    return r->bytes[r->pos++];
+	return Buffered(r) ? r->bytes[r->pos++] : -1;
 }
+
+/* Consume only the requested body range. Leave chunk delimiters and
+ * subsequent headers in the reader even when they share the last read. */
+static int ReadBody(Reader *r,char *out,size_t bytes)
+{
+	while(bytes)
+	{
+		if(!Buffered(r)) return r->error ? r->error : HTTP_EPROTOCOL;
+		size_t n = r->end - r->pos;
+		if(n > bytes)n = bytes;
+		memcpy(out,r->bytes + r->pos,n);
+		r->pos += n;
+		out += n;
+		bytes -= n;
+	}
+	return 0;
+}
+
 static int Line(Reader *r,char *out,size_t cap)
 {
     size_t n=0;int c;
@@ -205,16 +247,49 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
             if(bytes>SIZE_MAX-result->length)return HTTP_ELIMIT;
             e=Reserve(io,gzip,&received,&receive_limit,result->length+bytes);if(e)return e;
             if(!bytes){r.budget=4096;do{e=Line(&r,line,sizeof(line));if(e)return e;}while(line[0]);break;}
-            while(bytes--){int c=Byte(&r);if(c<0)return r.error?r.error:HTTP_EPROTOCOL;received[result->length++]=c;}
-            if(Byte(&r)!='\r'||Byte(&r)!='\n')return HTTP_EPROTOCOL;
+            e = ReadBody(&r,received + result->length,bytes);
+            if(e)return e;
+            result->length += bytes;
+            if(Byte(&r) != '\r' || Byte(&r) != '\n') return HTTP_EPROTOCOL;
         }
-    }else if(has_length) {
-        e=Reserve(io,gzip,&received,&receive_limit,length);if(e)return e;
-        while(result->length<length){int c=Byte(&r);if(c<0)return r.error?r.error:HTTP_EPROTOCOL;received[result->length++]=c;}
-    }else {
-        int c;while((c=Byte(&r))>=0){if(result->length==SIZE_MAX)return HTTP_ELIMIT;e=Reserve(io,gzip,&received,&receive_limit,result->length+1);if(e)return e;received[result->length++]=c;}if(r.error)return r.error;
     }
-    if(gzip){
+    else if(has_length)
+    {
+        e = Reserve(io,gzip,&received,&receive_limit,length);
+
+        if(e)return e;
+
+        e = ReadBody(&r,received,length);
+        if(e)return e;
+        result->length = length;
+    }
+    else
+    {
+        while(Buffered(&r))
+        {
+            size_t n = r.end - r.pos;
+            if(n > SIZE_MAX - result->length)return HTTP_ELIMIT;
+            e = Reserve(io,gzip,&received,&receive_limit,result->length + n);
+            if(e)return e;
+            memcpy(received + result->length,r.bytes + r.pos,n);
+            r.pos += n;
+            result->length += n;
+        }
+        if(r.error)return r.error;
+    }
+    if(gzip)
+    {
+        /* ISIZE describes only the last gzip member, modulo 2^32. Use
+         * it as a bounded hint so common responses inflate just once.
+         * Leave fixed buffers alone and retain growth and CRC checks. */
+        if(io->reserve && result->length >= 18)
+        {
+            const unsigned char *tail = (const unsigned char *)received + result->length - 4;
+            uint32_t hint = (uint32_t)tail[0] | ((uint32_t)tail[1] << 8)
+                | ((uint32_t)tail[2] << 16) | ((uint32_t)tail[3] << 24);
+            if(hint > cap && hint <= 1024u * 1024u)
+                (void)Reserve(io,0,&body,&cap,hint);
+        }
         size_t decoded=0;
         for(;;){
             e=BrowserGzipDecode(received,result->length,body,cap,&decoded);
