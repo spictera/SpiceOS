@@ -2378,3 +2378,11 @@ tokenizer. In the full desktop gp6 run it painted https://www.gp.se/ in
 separate. A screenshot taken during scrolling showed partially drawn text.
 These observations use changing live content and host load. They do not
 establish a controlled speedup or a JavaScript execution deadline.
+
+The installed desktop also painted gp.se with JavaScript enabled (gp7)
+in 280.9 seconds after dispatch. The status line reported skipped resources
+after the cumulative fetch budget was exhausted. The request counter
+stopped at nine while parsing and script processing continued past 205
+seconds. The screenshot shows the masthead and headlines. This confirms
+a first paint, not complete site functionality. The next performance step
+is to split parser and JavaScript timings and bound long-running scripts.

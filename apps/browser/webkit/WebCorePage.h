@@ -123,6 +123,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument)
 	bool plain = false;
 #ifdef SPICEOS_LIVE_BROWSER
 	NavigationBudget budget(fetchDocument ? &session : nullptr);
+	auto started = NavigationBudget::now();
 	plain = fetchDocument && session.plain;
 #endif
 	String html;
@@ -139,9 +140,11 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument)
 		return nullptr;
 	profile.phase(fetchDocument ? "fetch" : "inline");
 #ifdef SPICEOS_LIVE_BROWSER
+	auto received = NavigationBudget::now();
 	budget.phase(WC_PARSE);
 	if (plain)
 		html = plainDocument(html);
+	auto extracted = NavigationBudget::now();
 #endif
 	auto configuration = pageConfigurationWithEmptyClients(std::nullopt, PAL::SessionID::defaultSessionID());
 	// EmptyClients starts with every sandbox restriction, including scripts.
@@ -171,6 +174,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument)
 	writer.end();
 	profile.phase("parse-resources-scripts");
 #ifdef SPICEOS_LIVE_BROWSER
+	auto parsed = NavigationBudget::now();
 	budget.phase(WC_LAYOUT);
 #endif
 	RefPtr document = frame->document();
@@ -179,11 +183,18 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument)
 	document->updateLayoutIgnorePendingStylesheets();
 	profile.phase("layout");
 #ifdef SPICEOS_LIVE_BROWSER
+	auto laidOut = NavigationBudget::now();
 	budget.phase(WC_PAINT);
 #endif
 	if (!paintSession(*frame, session))
 		return nullptr;
 	profile.phase("paint");
+#ifdef SPICEOS_LIVE_BROWSER
+	if (plain)
+		printf("WebCore Plain ms fetch=%lu extract=%lu parse=%lu layout=%lu paint=%lu chars=%u\n",
+			received - started, extracted - received, parsed - extracted, laidOut - parsed,
+			NavigationBudget::now() - laidOut, html.length());
+#endif
 	if (fetchDocument) {
 		auto finalURL = documentURL.string().utf8();
 		if (finalURL.length() >= sizeof(session.url))
