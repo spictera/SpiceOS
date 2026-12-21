@@ -108,7 +108,30 @@ static bool validViewport(const WebCoreSession& session)
 	return session.width > 0 && session.width <= WEBCORE_MAX_WIDTH && session.height > 0 && session.height <= WEBCORE_MAX_HEIGHT;
 }
 
-static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument)
+#ifdef SPICEOS_LIVE_BROWSER
+// Retain the source until the final chunk has been consumed. The renderer
+// owns one live page. A failed navigation leaves its stream intact.
+
+static void extendPlain(LocalFrame& frame, PlainDocument& source, int bottom)
+{
+	RefPtr loader = frame.loader().activeDocumentLoader();
+	if (!loader)
+		return;
+	auto& writer = loader->writer();
+	while (!source.done() && frame.view()->contentsHeight() <= bottom) {
+		writer.insertDataSynchronously(source.next());
+		if (source.done())
+			writer.end();
+		frame.document()->updateLayoutIgnorePendingStylesheets();
+	}
+}
+#endif
+
+static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
+#ifdef SPICEOS_LIVE_BROWSER
+	, std::unique_ptr<PlainDocument>& remainingPlain
+#endif
+)
 {
 	if (!validViewport(session))
 		return nullptr;
@@ -142,8 +165,11 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument)
 #ifdef SPICEOS_LIVE_BROWSER
 	auto received = NavigationBudget::now();
 	budget.phase(WC_PARSE);
-	if (plain)
-		html = plainDocument(html);
+	std::unique_ptr<PlainDocument> stream;
+	if (plain) {
+		stream = std::make_unique<PlainDocument>(html);
+		html = stream->next();
+	}
 	auto extracted = NavigationBudget::now();
 #endif
 	auto configuration = pageConfigurationWithEmptyClients(std::nullopt, PAL::SessionID::defaultSessionID());
@@ -171,7 +197,10 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument)
 		writer.begin();
 	profile.phase("frame");
 	writer.insertDataSynchronously(html);
-	writer.end();
+#ifdef SPICEOS_LIVE_BROWSER
+	if (!stream || stream->done())
+#endif
+		writer.end();
 	profile.phase("parse-resources-scripts");
 #ifdef SPICEOS_LIVE_BROWSER
 	auto parsed = NavigationBudget::now();
@@ -183,6 +212,8 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument)
 	document->updateLayoutIgnorePendingStylesheets();
 	profile.phase("layout");
 #ifdef SPICEOS_LIVE_BROWSER
+	if (stream)
+		extendPlain(*frame, *stream, session.height * 2);
 	auto laidOut = NavigationBudget::now();
 	budget.phase(WC_PAINT);
 #endif
@@ -202,6 +233,11 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument)
 		memcpy(session.url, finalURL.data(), finalURL.length());
 		session.url[finalURL.length()] = 0;
 	}
+#ifdef SPICEOS_LIVE_BROWSER
+	remainingPlain = WTF::move(stream);
+	if (remainingPlain && remainingPlain->done())
+		remainingPlain.reset();
+#endif
 	return page;
 }
 
@@ -365,6 +401,9 @@ static unsigned sendKeyAtFocus(Page& page, WebCoreSession& session)
 static void serve(WebCoreSession& session)
 {
 	RefPtr<Page> page;
+#ifdef SPICEOS_LIVE_BROWSER
+	std::unique_ptr<PlainDocument> remainingPlain;
+#endif
 	__atomic_store_n(&session.state, WC_IDLE, __ATOMIC_RELEASE);
 	puts("WebCore live session ready");
 	for (;;) 
@@ -382,7 +421,11 @@ static void serve(WebCoreSession& session)
 					puts("WebCore ordinary HTML route passed");
 				if (state == WC_LOAD && (strstr(session.html, "<link") || strstr(session.html, "<img") || strstr(session.html, "url(")))
 					puts("WebCore external resource request observed");
-				if (auto next = renderPage(session, state == WC_NAVIGATE)) 
+				if (auto next = renderPage(session, state == WC_NAVIGATE
+#ifdef SPICEOS_LIVE_BROWSER
+					, remainingPlain
+#endif
+				))
 				{
 					page = WTF::move(next);
 					result = WC_PAINTED;
@@ -404,6 +447,16 @@ static void serve(WebCoreSession& session)
 				else
 					frame->view()->setScrollPosition({ 0, session.scroll_y });
 				frame->document()->updateLayoutIgnorePendingStylesheets();
+#ifdef SPICEOS_LIVE_BROWSER
+				if (remainingPlain) {
+					int previous = frame->view()->contentsHeight();
+					extendPlain(*frame, *remainingPlain, frame->view()->scrollY() + session.height * 2);
+					if (frame->view()->contentsHeight() > previous)
+						puts("WebCore Plain extended document");
+					if (remainingPlain->done())
+						remainingPlain.reset();
+				}
+#endif
 				if (paintSession(*frame, session))
 					result = WC_PAINTED;
 				break;
