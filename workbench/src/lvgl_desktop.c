@@ -2811,7 +2811,15 @@ static void ApplyGesturePrefs(lv_event_t *event)
 		lv_obj_has_state(gesture_voice_switch, LV_STATE_CHECKED);
 	updated.apps_only = gesture_apps_only_switch &&
 		lv_obj_has_state(gesture_apps_only_switch, LV_STATE_CHECKED);
+	bool was_enabled = gesture_prefs.enabled != 0;
 	gesture_prefs = updated;
+	/* Turning gesture control off ends an active camera session. */
+	if (was_enabled && !gesture_prefs.enabled && gestures.open && !gesture_manual)
+	{
+		GestureStop(&gestures);
+		camera_failed = false;
+		uart_puts("GestureControl: disabled in Preferences; camera stopped\r\n");
+	}
 	int saved = GesturePrefsSave();
 	if (gesture_status_label)
 		lv_label_set_text(gesture_status_label, saved ?
