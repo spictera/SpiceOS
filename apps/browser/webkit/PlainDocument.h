@@ -10,6 +10,32 @@ class PlainDocument {
 	WebCore::HTMLInputStream input;
 	WebCore::HTMLTokenizer tokenizer;
 	AtomString hidden;
+	UTF8CString link;
+	UTF8CString pending;
+	size_t offset = 0;
+
+	bool flushText(WebCoreTextBatch& batch)
+	{
+		while (offset < pending.length() && batch.count < WEBCORE_TEXT_ROWS) 
+		{
+			auto& row = batch.rows[batch.count++];
+			auto length = std::min<size_t>(pending.length() - offset, sizeof(row.text) - 1);
+			while (offset + length < pending.length() && (pending.data()[offset + length] & 0xc0) == 0x80)
+				--length;
+			memcpy(row.text, pending.data() + offset, length);
+			row.text[length] = 0;
+			offset += length;
+			row.href[0] = 0;
+			if (link.length() && link.length() < sizeof(row.href))
+				memcpy(row.href, link.data(), link.length() + 1);
+		}
+		if (offset == pending.length()) 
+		{
+			pending = UTF8CString();
+			offset = 0;
+		}
+		return batch.count == WEBCORE_TEXT_ROWS;
+	}
 	bool first = true;
 	bool finished = false;
 	bool atBreak = true;
@@ -24,11 +50,17 @@ public:
 
 	// Keep tokenizer state between viewports. Stop only after complete
 	// tokens so raw text, quoted attributes and entities stay intact.
-	String next()
+	String next(WebCoreTextBatch* native = nullptr)
 	{
 		using namespace WebCore;
 		StringBuilder out;
-		if (first)
+		if (native) 
+		{
+			native->count = 0;
+			if (flushText(*native))
+				return { };
+		}
+		if (first && !native)
 			out.append("<!doctype html><style>body{margin:12px;background:white;color:#102845;font:16px DejaVu Sans;overflow-wrap:anywhere}a{color:#175ca0}h1,h2,h3{font-size:20px}</style>"_s);
 		auto escape = [&](auto characters)
 		{
@@ -50,12 +82,16 @@ public:
 			using Type = HTMLToken::Type;
 			if (token->type() == Type::Character)
 			{
-				if (hidden.isNull()) {
+				if (hidden.isNull()) 
+				{
 					auto text = token->characters().span();
-					bool whitespace = atBreak;
-					if (whitespace) {
-						for (auto ch : text) {
-							if (ch > ' ') {
+					bool whitespace = native || atBreak;
+					if (whitespace) 
+					{
+						for (auto ch : text) 
+						{
+							if (ch > ' ') 
+							{
 								whitespace = false;
 								break;
 							}
@@ -63,7 +99,13 @@ public:
 					}
 					if (whitespace)
 						continue;
-					escape(text);
+					if (native) 
+					{
+						pending = StringView(text).utf8();
+						if (flushText(*native))
+							return { };
+					} else
+						escape(text);
 					atBreak = false;
 				}
 				continue;
@@ -83,6 +125,25 @@ public:
 			if (start && (tag == "script"_s || tag == "style"_s || tag == "title"_s || tag == "iframe"_s))
 			{
 				hidden = tag;
+				continue;
+			}
+			if (native) 
+			{
+				if (tag == "a"_s) 
+				{
+					link = UTF8CString();
+					if (start) 
+					{
+						for (auto& attr : token->attributes()) 
+						{
+							if (StringView(attr.name.span()) == "href"_s) 
+							{
+								link = StringView(attr.value.span()).utf8();
+								break;
+							}
+						}
+					}
+				}
 				continue;
 			}
 			if (tag == "a"_s)
