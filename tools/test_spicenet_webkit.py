@@ -17,7 +17,7 @@ def main():
     parser.add_argument('--desktop', type=Path, default=Path('build/spicenet'))
     engine = parser.add_mutually_exclusive_group(required=True)
     engine.add_argument('--renderer', type=Path)
-    engine.add_argument('--installed', type=Path, help='Copy a full desktop disk with WebCore installed')
+    engine.add_argument('--installed', type=Path, help='Test a full desktop disk with WebCore installed')
     engine.add_argument('--builtin', type=Path, help='Standard Workbench binary for the NetSurf comparison')
     parser.add_argument('--output', type=Path, required=True, help='New directory for the disk and screenshots')
     parser.add_argument('--timeout', type=int, default=900)
@@ -35,7 +35,12 @@ def main():
     if args.interactive:
         print(f'Preparing a fresh SpiceNet disk in {work}', flush=True)
     if args.installed:
-        shutil.copyfile(args.installed, disk)
+        if args.interactive:
+            shutil.copyfile(args.installed, disk)
+        else:
+            # Automated runs discard guest writes. Avoid copying a 256 MiB
+            # desktop image for every run on the same host.
+            disk = args.installed.resolve()
     else:
         with disk.open('xb') as stream:
             stream.truncate(160 * 1024 * 1024)
@@ -53,6 +58,8 @@ def main():
                '-device', 'virtio-keyboard-device', '-device', 'virtio-gpu-device,xres=640,yres=480',
                '-device', pointer, '-netdev', 'user,id=net0', '-device', 'virtio-net-device,netdev=net0',
                '-object', 'rng-random,id=rng0,filename=/dev/urandom', '-device', 'virtio-rng-device,rng=rng0']
+    if args.installed and not args.interactive:
+        command.append('-snapshot')
     serial.touch()
     command.extend(['-display', 'sdl' if args.interactive or args.frontend_input else 'none'])
     if args.interactive:

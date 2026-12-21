@@ -279,6 +279,16 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             if request_log[before:] != ['/page/index.html']:
                 raise AssertionError(f'Unexpected Plain requests: {request_log[before:]}')
             print('PASS: WebCore Plain reloaded only the document')
+            if 'Browser: WebCore native text ready' in log:
+                reader = origin + '/reader'
+                navigate(final, reader)
+                wait_for('Browser: WebCore painted ' + reader)
+                scroll_down()
+                wait_for('WebCore Plain extended document')
+                if request_log[before:] != ['/page/index.html', '/reader']:
+                    raise AssertionError('Plain scroll fetched extra resources')
+                final = reader
+                print('PASS: WebCore supplied more text on scroll')
         if installed:
             navigate(final, 'about:help')
             wait_for('Browser: WebCore painted about:help')

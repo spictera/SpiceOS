@@ -192,6 +192,10 @@ def serve(request_log=None):
     routes = {
         '/page/toggle.js': ('text/javascript; charset=utf-8', script),
         '/page/index.html': ('text/html; charset=utf-8', html),
+        '/reader': ('text/html; charset=utf-8',
+                    b'<!doctype html><script src="/unexpected.js"></script>'
+                    + b''.join(f'<p><a href="/page/index.html">Länk {i} &amp; text</a></p>'.encode()
+                               for i in range(80))),
         '/probe/style.css': ('text/css; charset=utf-8', encoded),
         '/probe/image.png': ('image/png', png),
     }
