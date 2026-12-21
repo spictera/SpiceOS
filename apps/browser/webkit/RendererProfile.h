@@ -51,7 +51,7 @@ extern "C" int __wrap_BrowserGzipDecode(const void* input, size_t length, void* 
 extern "C" int __wrap_spiceOSFetchURL(const char* url, char** body, HttpResult* result)
 {
 	auto start = profileMilliseconds();
-	int status = __real_spiceOSFetchURL(url, body, result);
+	int status = fetchWithBudget(url, body, result);
 	fetchTime += profileMilliseconds() - start;
 	++fetchCount;
 	return status;

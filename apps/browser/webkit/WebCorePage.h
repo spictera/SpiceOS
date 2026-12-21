@@ -1,5 +1,8 @@
 #pragma once
 #include "session.h"
+#ifdef SPICEOS_LIVE_BROWSER
+#include "NavigationBudget.h"
+#endif
 #include "RendererProfile.h"
 #include "Element.h"
 #include "ElementInlines.h"
@@ -116,6 +119,11 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument)
 		if (!documentURL.isValid())
 			return nullptr;
 	}
+	bool plain = false;
+#ifdef SPICEOS_LIVE_BROWSER
+	NavigationBudget budget(fetchDocument ? &session : nullptr);
+	plain = fetchDocument && session.plain;
+#endif
 	String html;
 	if (fetchDocument)
 		html = fetchHTML(documentURL);
@@ -129,14 +137,17 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument)
 	if (html.isNull())
 		return nullptr;
 	profile.phase(fetchDocument ? "fetch" : "inline");
+#ifdef SPICEOS_LIVE_BROWSER
+	budget.phase(WC_PARSE);
+#endif
 	auto configuration = pageConfigurationWithEmptyClients(std::nullopt, PAL::SessionID::defaultSessionID());
 	// EmptyClients starts with every sandbox restriction, including scripts.
 	// Keep the opaque origin and all other restrictions on downloaded pages.
-	if (fetchDocument)
+	if (fetchDocument && !plain)
 		std::get<PageConfiguration::LocalMainFrameCreationParameters>(configuration.mainFrameCreationParameters).effectiveSandboxFlags.remove(SandboxFlag::Scripts);
 	Ref page = Page::create(WTF::move(configuration));
-	page->settings().setScriptEnabled(fetchDocument);
-	page->settings().setLoadsImagesAutomatically(true);
+	page->settings().setScriptEnabled(fetchDocument && !plain);
+	page->settings().setLoadsImagesAutomatically(!plain);
 	page->settings().setAcceleratedCompositingEnabled(false);
 	RefPtr frame = page->localMainFrame();
 	if (!frame)
@@ -156,11 +167,17 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument)
 	writer.insertDataSynchronously(html);
 	writer.end();
 	profile.phase("parse-resources-scripts");
+#ifdef SPICEOS_LIVE_BROWSER
+	budget.phase(WC_LAYOUT);
+#endif
 	RefPtr document = frame->document();
 	if (!document)
 		return nullptr;
 	document->updateLayoutIgnorePendingStylesheets();
 	profile.phase("layout");
+#ifdef SPICEOS_LIVE_BROWSER
+	budget.phase(WC_PAINT);
+#endif
 	if (!paintSession(*frame, session))
 		return nullptr;
 	profile.phase("paint");

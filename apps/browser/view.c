@@ -203,7 +203,9 @@ typedef struct {
 } WebCorePreview;
 
 static WebCoreSession *session;
-static int renderer_keyboard;
+static int renderer_keyboard,renderer_progress,webcore_plain;
+static unsigned progress_second;
+static char navigation_url[BROWSER_URL_SIZE];
 static uint32_t key_queue[32];
 static unsigned key_count;
 static WebCorePreview *pending_preview;
@@ -248,6 +250,8 @@ static int LiveAvailable(void)
 		WebCoreLibrary *lib = OpenLibrary(WEBCORE_SESSION_NAME,1);
 		if(!lib)return 0;
 		// The renderer image remains resident even after it goes offline.
+		renderer_progress = lib->library.version >= WEBCORE_PROGRESS_VERSION;
+		if(renderer_progress)uart_puts("Browser: WebCore Plain mode ready\r\n");
 		renderer_keyboard = lib->library.version >= WEBCORE_KEYBOARD_VERSION;
 		if(renderer_keyboard)uart_puts("Browser: WebCore keyboard ready\r\n");
 		session = lib->session;
@@ -732,6 +736,17 @@ static void Navigate(const char *url,int mode,unsigned index)
 			lv_textarea_set_text(address,copy);
 			Status("Loading page with WebCore...");
 			UpdateHistory();
+			strcpy(navigation_url,copy);
+			progress_second = 0;
+			if(renderer_progress)
+			{
+				session->plain = webcore_plain;
+				session->limited = 0;
+				__atomic_store_n(&session->requests,0,__ATOMIC_RELAXED);
+				__atomic_store_n(&session->phase,WC_DOCUMENT,__ATOMIC_RELAXED);
+				__atomic_store_n(&session->skip_resources,0,__ATOMIC_RELAXED);
+				if(webcore_plain)uart_puts("Browser: WebCore Plain navigation\r\n");
+			}
 			webcore_navigation = 1;
 			RequestWebCore(WC_NAVIGATE);
 			return;
@@ -880,8 +895,27 @@ static void OpenQueuedPage(void)
 static void PollWebCore(void)
 {
 	unsigned state = __atomic_load_n(&session->state,__ATOMIC_ACQUIRE);
+	if(state==WC_NAVIGATE && renderer_progress && webcore_navigation)
+	{
+		unsigned elapsed = (NavigationTime()-navigation_start)/1000;
+		if(elapsed != progress_second)
+		{
+			static const char *phases[] = {"Downloading HTML","Parsing HTML and scripts","Fetching resources","Layout","Painting"};
+			unsigned phase = __atomic_load_n(&session->phase,__ATOMIC_ACQUIRE);
+			unsigned count = __atomic_load_n(&session->requests,__ATOMIC_RELAXED);
+			if(phase > WC_PAINT)phase = WC_DOCUMENT;
+			progress_second = elapsed;
+			char line[128];
+			lv_snprintf(line,sizeof(line),"%s (%u s, %u resources)%s",phases[phase],elapsed,count,
+				queued_url[0] ? " - reload queued" : !session->plain && elapsed >= 10 ? " - try Plain" : "");
+			Status(line);
+			if(elapsed%5 == 0){uart_puts("Browser: WebCore ");uart_puts(line);uart_puts("\r\n");}
+		}
+		return;
+	}
 	if(state==WC_LOAD || state==WC_NAVIGATE || state==WC_HIT || state==WC_KEY || state==WC_RESIZE || state==WC_SCROLL)return;
 	webcore_busy = 0;
+	int network_page = webcore_navigation;
 	if(webcore_navigation)
 	{
 		webcore_navigation = 0;
@@ -918,7 +952,11 @@ static void PollWebCore(void)
 		pending_preview = NULL;
 		lv_textarea_set_text(address,pending_route);
 		Commit(pending_route,pending_mode,pending_index);
-		Status("WebCore live session");
+		if(network_page && renderer_progress && session->plain)
+			Status("WebCore Plain - scripts and external resources disabled");
+		else if(network_page && renderer_progress && session->limited)
+			Status("WebCore - some resources skipped after timeout");
+		else Status("WebCore live session");
 		uart_puts("Browser: WebCore painted ");uart_puts(pending_route);uart_puts("\r\n");
 	}
 	else if(pending_preview)
@@ -1279,6 +1317,32 @@ static void Reload(lv_event_t *e)
 static void TogglePlainView(lv_event_t *event)
 {
 	(void)event;
+	if(renderer_progress && !BrowserFetchBusy() && (webcore_navigation || live_image ||
+	   (history_count && !strcmp(history[history_index],"about:welcome"))))
+	{
+		if(webcore_busy && !webcore_navigation)
+		{
+			Status("Wait for the current interaction to finish.");
+			return;
+		}
+		webcore_plain = !webcore_plain;
+		if(webcore_plain)lv_obj_add_state(plain_button,LV_STATE_CHECKED);
+		else lv_obj_remove_state(plain_button,LV_STATE_CHECKED);
+		if(webcore_navigation)
+		{
+			/* The renderer owns session.url until it publishes a result. */
+			__atomic_store_n(&session->skip_resources,1,__ATOMIC_RELEASE);
+			strcpy(queued_url,navigation_url);
+			queued_mode = pending_mode;
+			queued_index = pending_index;
+			Status("Reload queued. Waiting for the current operation.");
+		}
+		else if(live_image && history_count && (!strncasecmp(history[history_index],"http://",7) ||
+			!strncasecmp(history[history_index],"https://",8)))
+			Reload(NULL);
+		else Status(webcore_plain ? "Plain enabled for the next web address." : "Full web pages enabled.");
+		return;
+	}
 	if(BrowserFetchBusy())
 	{
 		Status("Wait for the current resource to finish.");

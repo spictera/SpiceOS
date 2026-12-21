@@ -1,4 +1,5 @@
 #include "config.h"
+#define SPICEOS_LIVE_BROWSER 1
 #include "WebCorePage.h"
 
 // The Workbench renderer owns WebCore on this task for the entire session.

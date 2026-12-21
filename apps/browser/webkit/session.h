@@ -38,6 +38,13 @@ enum WebCoreKey {
 	WC_KEY_UP        = 8, 
 	WC_KEY_DOWN      = 9
 };
+enum WebCorePhase { 
+	WC_DOCUMENT, 
+	WC_PARSE, 
+	WC_RESOURCE, 
+	WC_LAYOUT, 
+WC_PAINT 
+};
 typedef struct WebCoreSession {
 	unsigned state;
 	int x, y;
@@ -50,9 +57,14 @@ typedef struct WebCoreSession {
 	/* Library revision 2 extension. Keep the revision 1 prefix intact. */
 	unsigned key;      /* WebCoreKey command. */
 	char key_text[8];  /* NUL-terminated UTF-8 text for WC_KEY_TEXT. */
+	/* Revision 3. Only atomic fields may change while a request is active. */
+	unsigned plain;
+	unsigned phase, requests, skip_resources;
+	unsigned limited;
 } WebCoreSession;
 
 #define WEBCORE_KEYBOARD_VERSION 2
+#define WEBCORE_PROGRESS_VERSION 3
 typedef char WebCoreV3LayoutCheck[
 	__builtin_offsetof(WebCoreSession, html) == 28 &&
 	__builtin_offsetof(WebCoreSession, pixels) == 33184 &&
