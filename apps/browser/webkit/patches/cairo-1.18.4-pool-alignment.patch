@@ -1,0 +1,21 @@
+--- a/src/cairo-tor-scan-converter.c
++++ b/src/cairo-tor-scan-converter.c
+@@ -283,7 +283,8 @@
+ 
+ /* The int64_t data member of _pool_chunk just exists to enforce alignment,
+  * it shouldn't be included in the allocated size for the struct. */
+-#define SIZEOF_POOL_CHUNK (sizeof(struct _pool_chunk) - sizeof(int64_t))
++/* Purecap pointers can add tail padding beyond data. */
++#define SIZEOF_POOL_CHUNK offsetof(struct _pool_chunk, data)
+ 
+ /* A memory pool.  This is supposed to be embedded on the stack or
+  * within some other structure.	 It may optionally be followed by an
+@@ -308,7 +309,7 @@
+      * array so that the 'int64_t data' member of _pool_chunk isn't
+      * included. This way embedding struct pool in other structs works
+      * without wasting space. */
+-    char sentinel[SIZEOF_POOL_CHUNK];
++    _Alignas(struct _pool_chunk) char sentinel[SIZEOF_POOL_CHUNK];
+ };
+ 
+ /* A polygon edge. */

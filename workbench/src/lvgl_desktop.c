@@ -15,6 +15,7 @@
 #include <string.h>
 #include "apps/browser/view.h"
 #include "apps/whisper/voice.h"
+#include "apps/whisper/gesture_prefs.h"
 #include "apps/wasm/wb_wasm_host.h"
 #include "services/gesture.h"
 #include "apps/common/application.h"
@@ -855,12 +856,8 @@ static void ApplicationMediaKeys(lv_obj_t *content, bool (*handler)(uint32_t, bo
 
 static bool GestureNavigateDrawer(uint32_t key);
 
-static bool DispatchMediaKey(uint32_t key, bool repeat, bool gesture)
+static DesktopWindow *FrontWindow(void)
 {
-	if (media_overlay && !lv_obj_has_flag(media_overlay, LV_OBJ_FLAG_HIDDEN) && media_key_handler)
-		return media_key_handler(key, repeat);
-	if (menu && !lv_obj_has_flag(menu, LV_OBJ_FLAG_HIDDEN)) return false;
-
 	DesktopWindow *windows[] = { &browser, &prefs, &notes, &web, &mime_editor,
 		&app_windows[0], &app_windows[1], &app_windows[2], &app_windows[3] };
 	DesktopWindow *front = NULL;
@@ -871,6 +868,32 @@ static bool DispatchMediaKey(uint32_t key, bool repeat, bool gesture)
 			(!front || lv_obj_get_index(window->frame) > lv_obj_get_index(front->frame)))
 			front = window;
 	}
+	return front;
+}
+
+/* The allowlist entry for the application currently in front, or GA_COUNT
+ * when the front window is not one of the listed applications. */
+static unsigned FrontGestureApp(void)
+{
+	if (media_overlay && !lv_obj_has_flag(media_overlay, LV_OBJ_FLAG_HIDDEN) && media_key_handler)
+	{
+		for (unsigned i = 0; i < sizeof(app_windows) / sizeof(app_windows[0]); ++i)
+			if (app_windows[i].media_keys == media_key_handler)
+				return GestureAppForTitle(app_windows[i].title_label ?
+					lv_label_get_text(app_windows[i].title_label) : NULL);
+	}
+	DesktopWindow *front = FrontWindow();
+	if (!front || !front->title_label) return GA_COUNT;
+	return GestureAppForTitle(lv_label_get_text(front->title_label));
+}
+
+static bool DispatchMediaKey(uint32_t key, bool repeat, bool gesture)
+{
+	if (media_overlay && !lv_obj_has_flag(media_overlay, LV_OBJ_FLAG_HIDDEN) && media_key_handler)
+		return media_key_handler(key, repeat);
+	if (menu && !lv_obj_has_flag(menu, LV_OBJ_FLAG_HIDDEN)) return false;
+
+	DesktopWindow *front = FrontWindow();
 	if (gesture && front == &browser) return GestureNavigateDrawer(key);
 	if (!front || !front->media_keys) return false;
 
@@ -976,6 +999,12 @@ static unsigned voice_command;
 static VoicePrefsRecord voice_prefs;
 static unsigned voice_prefs_loaded, voice_prefs_file_ok;
 
+/* Gesture Control preferences: enable the camera gestures, decide whether
+ * voice control may start the camera, restrict gestures to listed
+ * applications and bind each gesture to a task. */
+static GesturePrefsRecord gesture_prefs;
+static unsigned gesture_prefs_loaded, gesture_prefs_file_ok;
+
 static int VoiceEnabled(void)
 {
 	/* The microphone never runs unless the user enabled voice control in
@@ -1065,48 +1094,91 @@ static bool gesture_manual, gesture_hand_seen;
 #define GESTURE_ACTIVE_MS 30000u
 static bool ChangeMasterVolume(enum VoiceEvent action);
 
-static void HandleGesture(GestureAction action, bool spoken)
+/* Map a recognized speaking gesture back to its Preferences row. */
+static unsigned GestureIdForAction(GestureAction action)
 {
-	const char *label;
-	const char *message;
 	switch (action)
 	{
-	case GESTURE_PREVIOUS:
-		label = "left swipe";
-		message = DispatchMediaKey(APP_MEDIA_PREVIOUS,false,true) ?
-			"Previous item" : "No previous item in the front window";
-		break;
-	case GESTURE_NEXT:
-		label = "right swipe";
-		message = DispatchMediaKey(APP_MEDIA_NEXT,false,true) ?
-			"Next item" : "No next item in the front window";
-		break;
-	case GESTURE_PLAY_PAUSE:
-		label = "raised palm";
-		message = DispatchMediaKey(APP_MEDIA_PLAY_PAUSE,false,true) ?
-			"Playback toggled" : "Raised palm detected · no active player";
-		break;
-	case GESTURE_LOUDER:
-	case GESTURE_QUIETER:
-	case GESTURE_MUTE:
-		label = action == GESTURE_MUTE ? "closed fist" :
-			action == GESTURE_LOUDER ? "clockwise circle" : "anticlockwise circle";
-		message = ChangeMasterVolume(action == GESTURE_MUTE ? VOICE_MUTE :
-			action == GESTURE_LOUDER ? VOICE_VOLUME_UP : VOICE_VOLUME_DOWN) ?
-			(action == GESTURE_MUTE ? "Audio muted" :
-			 action == GESTURE_LOUDER ? "Volume up" : "Volume down") : "Audio output unavailable";
-		break;
-	case GESTURE_CAST:
-	case GESTURE_UNCAST:
-		label = action == GESTURE_CAST ? "up swipe" : "down swipe";
-		if (!gestures.open) message = "Start gestures before changing casting";
-		else if (GestureMirror(&gestures,action == GESTURE_CAST))
-			message = action == GESTURE_CAST ? "External display on" : "External display off";
-		else message = "Casting requires a configured external display";
-		break;
-	default:
-		return;
+		case GESTURE_PREVIOUS:    return GS_LEFT_SWIPE;
+		case GESTURE_NEXT:        return GS_RIGHT_SWIPE;
+		case GESTURE_CAST:        return GS_UP_SWIPE;
+		case GESTURE_UNCAST:      return GS_DOWN_SWIPE;
+		case GESTURE_PLAY_PAUSE:  return GS_PALM;
+		case GESTURE_MUTE:        return GS_FIST;
+		case GESTURE_LOUDER:      return GS_CLOCKWISE;
+		case GESTURE_QUIETER:     return GS_ANTICLOCKWISE;
+		default:                  return GS_COUNT;
 	}
+}
+
+/* Run one gesture task. `gesture` is the triggered GestureId (for the camera
+ * cast toggle message); `spoken` is a voice-command swipe. */
+static const char *RunGestureTask(unsigned task, unsigned gesture, bool spoken)
+{
+	switch (task)
+	{
+		case GT_PREVIOUS:
+			return DispatchMediaKey(APP_MEDIA_PREVIOUS,false,true) ?
+				"Previous item" : "No previous item in the front window";
+		case GT_NEXT:
+			return DispatchMediaKey(APP_MEDIA_NEXT,false,true) ?
+				"Next item" : "No next item in the front window";
+		case GT_PLAY_PAUSE:
+			return DispatchMediaKey(APP_MEDIA_PLAY_PAUSE,false,true) ?
+				"Playback toggled" : "No active player";
+		case GT_VOLUME_UP:
+		case GT_VOLUME_DOWN:
+		case GT_MUTE:
+			return ChangeMasterVolume(task == GT_MUTE ? VOICE_MUTE :
+				task == GT_VOLUME_UP ? VOICE_VOLUME_UP : VOICE_VOLUME_DOWN) ?
+				(task == GT_MUTE ? "Audio muted" :
+				 task == GT_VOLUME_UP ? "Volume up" : "Volume down") : "Audio output unavailable";
+		case GT_CAST_ON:
+		case GT_CAST_OFF:
+			if (!gestures.open) return "Start gestures before changing casting";
+			if (!GestureMirror(&gestures,task == GT_CAST_ON))
+				return "Casting requires a configured external display";
+			return task == GT_CAST_ON ? "External display on" : "External display off";
+		case GT_OPEN_BROWSER:
+			OpenWeb(NULL);
+			return "Opening SpiceNet";
+		case GT_OPEN_NOTEPAD:
+			OpenNotes(NULL);
+			return "Opening Notepad";
+		case GT_STOP_GESTURES:
+			GestureStop(&gestures);
+			camera_failed = false;
+			gesture_manual = false;
+			return "Camera off";
+		default:
+			return NULL;
+	}
+}
+
+static void HandleGesture(GestureAction action, bool spoken)
+{
+	unsigned gesture = GestureIdForAction(action);
+	if (gesture >= GS_COUNT) return;
+	const char *label = GestureName(gesture);
+	const char *message;
+	if (!spoken)
+	{
+		/* The camera gestures only act when enabled in Preferences and, for an
+		 * allowlist, when the front window is a listed application. */
+		if (!gesture_prefs.enabled) return;
+		if (!GestureAppAllowed(FrontGestureApp(), &gesture_prefs))
+		{
+			uart_puts("GestureControl: ");
+			uart_puts(label);
+			uart_puts(" ignored · application not in the gesture list\r\n");
+			return;
+		}
+	}
+	/* Spoken swipes and camera gestures both follow the Preferences mapping; a
+	 * fresh record resolves to the built-in task. */
+	unsigned task = GestureTaskFor(gesture, &gesture_prefs);
+	message = RunGestureTask(task, gesture, spoken);
+	if (!message) return;
 	uart_puts(spoken ? "VoiceControl: " : "GestureControl: ");
 	uart_puts(label);
 	uart_puts(" -> ");
@@ -1156,6 +1228,14 @@ static void StartGestureCamera(bool manual)
 	if (gestures.open)
 	{
 		VoiceBadge("Gesture camera already active");
+		return;
+	}
+	/* Gesture control is opt-in via Preferences. The top-bar Cam button is a
+	 * manual override; voice/clap starts require the Voice link option. */
+	if (!manual && !gesture_prefs.enabled)
+	{
+		uart_puts("GestureControl: disabled in Preferences\r\n");
+		VoiceBadge("Enable Gesture control in Preferences first");
 		return;
 	}
 	if (GestureStart(&gestures))
@@ -1250,6 +1330,12 @@ static void ExecuteVoiceAction(unsigned action)
 	}
 	if (action == VOA_START_GESTURES)
 	{
+		if (!gesture_prefs.enabled || !gesture_prefs.voice_link)
+		{
+			uart_puts("GestureControl: voice activation disabled in Preferences\r\n");
+			VoiceBadge("Voice cannot start gestures · enable the link in Preferences");
+			return;
+		}
 		uart_puts("GestureControl: voice activation requested\r\n");
 		StartGestureCamera(false);
 		return;
@@ -1389,8 +1475,16 @@ static void VoiceTimer(lv_timer_t *timer)
 		}
 		if (requested && VoiceEnabled() == VOICE_CLAPS && !gestures.open)
 		{
-			uart_puts("GestureControl: double clap detected\r\n");
-			StartGestureCamera(false);
+			if (!gesture_prefs.voice_link)
+			{
+				uart_puts("GestureControl: double clap ignored · voice link disabled\r\n");
+				VoiceBadge("Voice cannot start gestures · enable the link in Preferences");
+			}
+			else
+			{
+				uart_puts("GestureControl: double clap detected\r\n");
+				StartGestureCamera(false);
+			}
 		}
 	}
 	RefreshVoiceIndicators();
@@ -2506,7 +2600,14 @@ static void KeyboardPreferences(void)
 	AssociationFieldStyle(test);
 }
 
-enum { PREF_SCREEN = 13, PREF_BLANKER, PREF_INPUT, PREF_SYSTEM, PREF_VOICE };
+enum { 
+	PREF_SCREEN = 13, 
+	PREF_BLANKER, 
+	PREF_INPUT, 
+	PREF_SYSTEM, 
+	PREF_VOICE, 
+	PREF_GESTURE 
+};
 
 static void ScreenPreferences(void)
 {
@@ -2673,6 +2774,144 @@ static void VoicePreferences(void)
 	lv_obj_set_width(voice_status_label, lv_pct(100));
 }
 
+/* Gesture Control preferences: enable the camera gestures, link them to voice
+ * control, restrict them to listed applications and bind each gesture to a
+ * task. The gesture and task tables live in apps/whisper/gesture_prefs.h. */
+static lv_obj_t *gesture_task_dropdowns[GS_COUNT];
+static lv_obj_t *gesture_status_label, *gesture_enable_switch, *gesture_voice_switch;
+static lv_obj_t *gesture_apps_only_switch, *gesture_app_switches[GA_COUNT];
+
+static void GestureDropdownChanged(lv_event_t *event)
+{
+	(void)event;
+	if (gesture_status_label)
+		lv_label_set_text(gesture_status_label, "Changes apply when saved.");
+}
+
+static void ApplyGesturePrefs(lv_event_t *event)
+{
+	(void)event;
+	GesturePrefsRecord updated;
+	GestureDefaultPrefs(&updated);
+	for (unsigned gesture = 0; gesture < GS_COUNT; ++gesture)
+	{
+		lv_obj_t *dropdown = gesture_task_dropdowns[gesture];
+		if (!dropdown) continue;
+		unsigned task = lv_dropdown_get_selected(dropdown);
+		updated.task[gesture] = (uint8_t)(task < GT_COUNT ? task : GT_NONE);
+	}
+	updated.app_mask = 0;
+	for (unsigned app = 0; app < GA_COUNT; ++app)
+		if (gesture_app_switches[app] &&
+		    lv_obj_has_state(gesture_app_switches[app], LV_STATE_CHECKED))
+			updated.app_mask |= (uint8_t)(1u << app);
+	updated.enabled = gesture_enable_switch &&
+		lv_obj_has_state(gesture_enable_switch, LV_STATE_CHECKED);
+	updated.voice_link = gesture_voice_switch &&
+		lv_obj_has_state(gesture_voice_switch, LV_STATE_CHECKED);
+	updated.apps_only = gesture_apps_only_switch &&
+		lv_obj_has_state(gesture_apps_only_switch, LV_STATE_CHECKED);
+	gesture_prefs = updated;
+	int saved = GesturePrefsSave();
+	if (gesture_status_label)
+		lv_label_set_text(gesture_status_label, saved ?
+			"Gesture preferences saved for this user." :
+			"Applied for this session; saving failed.");
+	uart_puts("Workbench: gesture preferences applied\r\n");
+}
+
+static void ResetGesturePrefs(lv_event_t *event)
+{
+	(void)event;
+	GestureDefaultPrefs(&gesture_prefs);
+	GesturePrefsSave();
+	if (gesture_enable_switch) lv_obj_remove_state(gesture_enable_switch, LV_STATE_CHECKED);
+	if (gesture_voice_switch) lv_obj_add_state(gesture_voice_switch, LV_STATE_CHECKED);
+	if (gesture_apps_only_switch) lv_obj_remove_state(gesture_apps_only_switch, LV_STATE_CHECKED);
+	for (unsigned app = 0; app < GA_COUNT; ++app)
+		if (gesture_app_switches[app]) lv_obj_add_state(gesture_app_switches[app], LV_STATE_CHECKED);
+	for (unsigned gesture = 0; gesture < GS_COUNT; ++gesture)
+		if (gesture_task_dropdowns[gesture])
+			lv_dropdown_set_selected(gesture_task_dropdowns[gesture],
+				GestureDefaultTask(gesture));
+	if (gesture_status_label)
+		lv_label_set_text(gesture_status_label, "Defaults restored and saved.");
+}
+
+static void TestGestureTask(lv_event_t *event)
+{
+	unsigned gesture = (unsigned)(uintptr_t)lv_event_get_user_data(event);
+	if (gesture >= GS_COUNT) return;
+	/* Exercise the task the row's dropdown currently shows, including an
+	 * unsaved change, so a binding can be tried before saving it. */
+	unsigned task = GestureTaskFor(gesture, &gesture_prefs);
+	if (gesture_task_dropdowns[gesture])
+		task = lv_dropdown_get_selected(gesture_task_dropdowns[gesture]);
+	const char *message = RunGestureTask(task, gesture, true);
+	if (!message) return;
+	uart_puts("GestureControl: test ");
+	uart_puts(GestureName(gesture));
+	uart_puts(" -> ");
+	uart_puts(message);
+	uart_puts("\r\n");
+	VoiceBadge(message);
+}
+
+static void GesturePreferences(void)
+{
+	uart_puts("Workbench: gesture control panel opened\r\n");
+	lv_obj_t *mode = PreferenceGroup("Gesture Control");
+	gesture_enable_switch = SettingSwitch(mode, "Enable gesture control", gesture_prefs.enabled);
+	gesture_voice_switch = SettingSwitch(mode, "Voice control can start the camera", gesture_prefs.voice_link);
+	lv_obj_set_width(Label(mode,
+		"Gesture control stays off until this option is enabled. The Cam button in "
+		"the top bar can still start the camera manually. When the voice link is on, "
+		"a voice command or double clap can start the camera and act on gestures."), lv_pct(100));
+
+	lv_obj_t *apps = PreferenceGroup("Applications");
+	gesture_apps_only_switch = SettingSwitch(apps, "Only listed applications", gesture_prefs.apps_only);
+	for (unsigned app = 0; app < GA_COUNT; ++app)
+	{
+		lv_obj_t *checkbox = SettingSwitch(apps, GestureAppName(app),
+			gesture_prefs.app_mask & (1u << app));
+		gesture_app_switches[app] = checkbox;
+	}
+
+	lv_obj_t *bindings = PreferenceGroup("Gesture to Task");
+	char tasks[GT_COUNT * 24];
+	size_t used = 0;
+	tasks[0] = 0;
+	for (unsigned task = 0; task < GT_COUNT; ++task)
+	{
+		int length = lv_snprintf(tasks + used, sizeof(tasks) - used, "%s%s",
+			task ? "\n" : "", GestureTaskName(task));
+		if (length < 0 || (size_t)length >= sizeof(tasks) - used) break;
+		used += (size_t)length;
+	}
+	for (unsigned gesture = 0; gesture < GS_COUNT; ++gesture)
+	{
+		lv_obj_t *row = PreferenceRow(bindings, GestureName(gesture));
+		lv_obj_t *dropdown = lv_dropdown_create(row);
+		lv_dropdown_set_options(dropdown, tasks);
+		lv_dropdown_set_selected(dropdown, GestureTaskFor(gesture, &gesture_prefs));
+		lv_obj_set_width(dropdown, 160);
+		AssociationFieldStyle(dropdown);
+		lv_obj_set_style_bg_color(lv_dropdown_get_list(dropdown), lv_color_white(), 0);
+		lv_obj_set_style_bg_opa(lv_dropdown_get_list(dropdown), LV_OPA_COVER, 0);
+		lv_obj_add_event_cb(dropdown, GestureDropdownChanged, LV_EVENT_VALUE_CHANGED, NULL);
+		gesture_task_dropdowns[gesture] = dropdown;
+		Button(row, "Test", 52, TestGestureTask, (void *)(uintptr_t)gesture);
+	}
+
+	lv_obj_t *buttons = PreferenceRow(pref_panel, NULL);
+	Button(buttons, "Save", 92, ApplyGesturePrefs, NULL);
+	Button(buttons, "Reset defaults", 130, ResetGesturePrefs, NULL);
+	gesture_status_label = Label(pref_panel,
+		gesture_prefs_file_ok ? "Saved preferences loaded." :
+		"Using built-in defaults; changes are per user.");
+	lv_obj_set_width(gesture_status_label, lv_pct(100));
+}
+
 static void SystemPreferences(void)
 {
 	lv_obj_t *dropdown = PreferenceDropdown(PreferenceGroup("System & Locale"),"Subject",
@@ -2728,6 +2967,7 @@ static const struct {
 	{"Input & Type", LV_SYMBOL_KEYBOARD},
 	{"System",       LV_SYMBOL_SETTINGS},
 	{"Voice Control",LV_SYMBOL_AUDIO},
+	{"Gesture Control",LV_SYMBOL_VIDEO},
 };
 
 static lv_obj_t *preference_rows[sizeof(preference_subjects)/sizeof(preference_subjects[0])];
@@ -2824,6 +3064,8 @@ static void Panel(int index)
 		SystemPreferences();
 	else if(index == PREF_VOICE)
 		VoicePreferences();
+	else if(index == PREF_GESTURE)
+		GesturePreferences();
 	else
 	{
 		lv_obj_t *group = PreferenceGroup("Workbench for ExecSG");

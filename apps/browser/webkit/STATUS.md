@@ -2351,3 +2351,30 @@ navigation, scripts, text entry, deletion and scrolling. The local HTTP
 paint measurements were 35,642 and 19,438 ms respectively. The SDL run
 overlapped a build. Host load, display and input mode varied, so these
 observations cannot establish a change in engine performance.
+
+### WebCore defaults and slow pages, 2026-12-21
+
+Interactive `make run` prefers the full WebKit disk when it exists. An
+explicit disk still wins. The native welcome screen, WebCore Help, HTTP
+pages and WebCore Plain reload ran without a NetSurf page in the SDL
+fixture (click18). Only the main HTML was requested on the Plain reload.
+The legacy browser still passed the HTTP fixture on a disk without
+WebCore (speed6). Local files and the QuickJS demo retain the built-in
+engine. The renderer library now advertises revision 3 for progress and
+Plain mode while retaining the original session prefix.
+
+The real gp.se test initially failed with a misaligned store in the
+WebCore task during painting (gp1). The matching Cairo tor scan converter
+instruction stored a capability at offset 1176, eight bytes off the
+required 16-byte alignment. The port patch aligns the sentinel and uses
+the actual data offset instead of assuming no struct tail padding. The
+rebuilt instruction uses offset 1184. Replaying with scripts and external
+resources off but the original HTML layout intact painted the masthead
+and headlines in 128.6 seconds (gp4).
+
+The simplified Plain renderer extracts text and links with WebCore's
+tokenizer. In the full desktop gp6 run it painted https://www.gp.se/ in
+59.1 seconds after dispatch, with zero subresource requests. Startup is
+separate. A screenshot taken during scrolling showed partially drawn text.
+These observations use changing live content and host load. They do not
+establish a controlled speedup or a JavaScript execution deadline.

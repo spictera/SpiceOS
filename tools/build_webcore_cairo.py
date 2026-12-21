@@ -91,6 +91,8 @@ libdir = 'lib'
         cairo = unpack(args.cairo_archive, staging, CAIRO)
         patch = ROOT / 'apps/browser/webkit/patches/cairo-1.18.4-typed-pointer-atomics.patch'
         checked(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-d', cairo, '-i', patch], 'cairo-patch')
+        alignment = ROOT / 'apps/browser/webkit/patches/cairo-1.18.4-pool-alignment.patch'
+        checked(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-d', cairo, '-i', alignment], 'cairo-pool-patch')
         cairo_options = ['-Dfreetype=enabled']
         if (target / 'lib/pkgconfig/fontconfig.pc').is_file():
             cairo_options.append('-Dfontconfig=enabled')

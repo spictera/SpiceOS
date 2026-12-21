@@ -71,6 +71,39 @@ static int VoicePrefsSave(void)
 	return voice_prefs_file_ok;
 }
 
+/* Gesture Control preferences: enable the camera gestures, link them to voice
+ * control, restrict them to listed applications and bind them to tasks.
+ * Fixed-size per-user record beside the voice record; defaults apply until
+ * saved. */
+static void GesturePrefsLoad(void)
+{
+	GestureDefaultPrefs(&gesture_prefs);
+	gesture_prefs_loaded = 1;
+	gesture_prefs_file_ok = 0;
+	char name[64];
+	UserSettingPath(name,"gesture");
+	if(!name[0]) return;
+	GesturePrefsRecord saved;
+	if(!ReadSetting(name,&saved,sizeof(saved)) || saved.magic != GESTURE_PREFS_MAGIC) return;
+	gesture_prefs = saved;
+	for(unsigned i = 0;i < GS_COUNT;i++)
+		if(gesture_prefs.task[i] >= GT_COUNT) gesture_prefs.task[i] = (uint8_t)GestureDefaultTask(i);
+	gesture_prefs.app_mask &= (uint8_t)((1u << GA_COUNT) - 1u);
+	gesture_prefs.enabled = gesture_prefs.enabled ? 1 : 0;
+	gesture_prefs.voice_link = gesture_prefs.voice_link ? 1 : 0;
+	gesture_prefs.apps_only = gesture_prefs.apps_only ? 1 : 0;
+	gesture_prefs_file_ok = 1;
+}
+static int GesturePrefsSave(void)
+{
+	char name[64];
+	UserSettingPath(name,"gesture");
+	if(!name[0]) return 0;
+	gesture_prefs.magic = GESTURE_PREFS_MAGIC;
+	gesture_prefs_file_ok = SaveSetting(name,&gesture_prefs,sizeof(gesture_prefs));
+	return gesture_prefs_file_ok;
+}
+
 
 static int MixerCall(unsigned command,uint64_t volume,uint64_t muted)
 {
@@ -166,6 +199,7 @@ static void SystemSettingsLoad(void)
 	if(location_settings && name[0] && ReadSetting(name,&loc,sizeof(loc)) && loc.magic == 0x4c4f4331)
 		location_settings->SetSettings(&loc.value);
 	VoicePrefsLoad();
+	GesturePrefsLoad();
 }
 
 static lv_obj_t *SettingsLabel(const char *text)
