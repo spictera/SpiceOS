@@ -439,6 +439,14 @@ static void ShowWindow(DesktopWindow *window)
 	RaiseDock();
 }
 
+static int WindowBottom(DesktopWindow *w,int margin)
+{
+	/* The dock stays in front of the window, including after maximize. */
+	if(w == &web && BrowserViewWebKitEnabled() && dock && !lv_obj_has_flag(dock,LV_OBJ_FLAG_HIDDEN))
+		return ScreenHeight() - lv_obj_get_height(dock) - 12;
+	return ScreenHeight() - margin;
+}
+
 static void Maximize(lv_event_t *e)
 {
 	DesktopWindow *w = lv_event_get_user_data(e);
@@ -449,7 +457,7 @@ static void Maximize(lv_event_t *e)
 		w->w = lv_obj_get_width(w->frame);
 		w->h = lv_obj_get_height(w->frame);
 		lv_obj_set_pos(w->frame, 0, 28);
-		lv_obj_set_size(w->frame, ScreenWidth(), ScreenHeight()-76);
+		lv_obj_set_size(w->frame, ScreenWidth(), WindowBottom(w,48)-28);
 	}
 	else
 	{
@@ -874,6 +882,7 @@ static bool DispatchMediaKey(uint32_t key, bool repeat, bool gesture)
 
 bool WB_DesktopKey(uint32_t key, bool repeat)
 {
+	if(BrowserViewKey(key))return true;
 	return DispatchMediaKey(key, repeat, false);
 }
 
@@ -949,7 +958,7 @@ static void OpenWeb(lv_event_t *e)
 	(void)e;
 	HideMenu();
 	uart_puts("Workbench: opening SpiceNet\r\n");
-	Window(&web,"SpiceNet",72,48,ScreenWidth()-88,ScreenHeight()-100);
+	Window(&web,"SpiceNet",72,48,ScreenWidth()-88,WindowBottom(&web,52)-48);
 	BrowserViewCreate(web.content);
 }
 
@@ -3235,4 +3244,12 @@ void WB_DesktopCreate(void)
 	}
 
 	lv_obj_delete(splash);
+
+	/* Start the dedicated browser desktop without requiring a pointer grab.
+	 * Resolve the dock height before placing the first browser window. */
+	if(BrowserViewAutoStart())
+	{
+		lv_obj_update_layout(dock);
+		OpenWeb(NULL);
+	}
 }
