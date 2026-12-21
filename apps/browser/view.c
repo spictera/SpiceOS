@@ -8,9 +8,7 @@
 #include "http.h"
 #include "image.h"
 #include "libraries/dos_library.h"
-#ifdef SPICEOS_WEBKIT_BROWSER
 #include "libraries/program_library.h"
-#endif
 #include <proto/exec.h>
 #include <exec/execbase.h>
 #include <string.h>
@@ -29,6 +27,15 @@ static unsigned queued_index;
 extern void uart_puts(const char *);
 static BrowserReallocStats load_start;
 static int measuring_load;
+static uint32_t navigation_start,document_ms,layout_ms;
+static int timing_navigation,layout_recorded,webcore_navigation;
+
+static uint32_t NavigationTime(void)
+{
+	uint64_t ticks;
+	__asm__ volatile("rdtime %0":"=r"(ticks));
+	return ticks / 10000;
+}
 
 static int LoadBuiltinPage(const char *html,size_t length,const char *url)
 {
@@ -46,10 +53,18 @@ static void ReportBuiltinLoad(void)
 	lv_snprintf(line,sizeof(line),"Browser: NetSurf page realloc=%u moved=%u copied_bytes=%u\r\n",
 		end.calls-load_start.calls,end.moves-load_start.moves,end.copied-load_start.copied);
 	uart_puts(line);
+	if(timing_navigation)
+	{
+		lv_snprintf(line,sizeof(line),"Browser: NetSurf navigation document_ms=%u layout_ms=%u complete_ms=%u\r\n",
+			document_ms,layout_ms,NavigationTime()-navigation_start);
+		uart_puts(line);
+		timing_navigation = 0;
+	}
 }
 
 static void LoadNextResource(void);
 
+#ifndef SPICEOS_WEBKIT_BROWSER
 static const char welcome[]=
 "<!doctype html><html><head><title>SpiceNet</title></head><body>"
 "<h1>Welcome to SpiceNet</h1>"
@@ -57,6 +72,7 @@ static const char welcome[]=
 "<p><a href='about:javascript'>Try the JavaScript demo</a></p>"
 "<p><a href='about:help'>Open the browser help page</a></p>"
 "</body></html>";
+#endif
 static const char javascript_demo[]=
 "<!doctype html><html><head><title>JavaScript demo</title><style>"
 "body{font-family:sans-serif;color:#16283c}"
@@ -187,6 +203,9 @@ typedef struct {
 } WebCorePreview;
 
 static WebCoreSession *session;
+static int renderer_keyboard;
+static uint32_t key_queue[32];
+static unsigned key_count;
 static WebCorePreview *pending_preview;
 static WebCorePreview *live_preview;
 static lv_obj_t *live_image;
@@ -219,13 +238,14 @@ static int LiveAvailable(void)
 		WebCoreLibrary *lib = OpenLibrary(WEBCORE_SESSION_NAME,1);
 		if(!lib)return 0;
 		// The renderer image remains resident even after it goes offline.
+		renderer_keyboard = lib->library.version >= WEBCORE_KEYBOARD_VERSION;
+		if(renderer_keyboard)uart_puts("Browser: WebCore keyboard ready\r\n");
 		session = lib->session;
 		CloseLibrary(&lib->library);
 	}
 	return __atomic_load_n(&session->state,__ATOMIC_ACQUIRE)==WC_IDLE;
 }
 
-#ifdef SPICEOS_WEBKIT_BROWSER
 // Keep loading and WebCore's event loop off the Workbench UI task.
 static Task_t renderer_task = { .tc_Name = "SpiceNet.WebCore" };
 static _Alignas(16) uint8_t renderer_stack[256 * 1024];
@@ -234,6 +254,67 @@ static char renderer_url[BROWSER_URL_SIZE];
 static int renderer_mode;
 static unsigned renderer_index;
 static unsigned renderer_exited;
+static uint32_t renderer_start_tick, renderer_seconds;
+
+static void RendererProgress(void)
+{
+	lv_label_set_text_fmt(status,renderer_url[0] ?
+		"Starting WebCore (%u s). Page queued." :
+		"Starting WebCore (%u s). You can enter an address now.",renderer_seconds);
+}
+
+static void WelcomeAction(lv_event_t *event)
+{
+	BrowserViewNavigate(lv_event_get_user_data(event));
+}
+
+static void WelcomeButton(lv_obj_t *row,const char *caption,const char *url,int primary)
+{
+	lv_obj_t *button = lv_button_create(row);
+	lv_obj_set_size(button,LV_SIZE_CONTENT,38);
+	lv_obj_set_style_pad_hor(button,16,0);
+	lv_obj_set_style_bg_opa(button,LV_OPA_COVER,0);
+	lv_obj_set_style_bg_color(button,lv_color_hex(0x346995),LV_STATE_PRESSED);
+	lv_obj_set_style_radius(button,6,0);
+	lv_obj_set_style_shadow_width(button,0,0);
+	lv_obj_set_style_bg_color(button,lv_color_hex(primary ? 0x175ca0 : 0xe5ebf2),0);
+	lv_obj_set_style_text_color(button,lv_color_hex(primary ? 0xffffff : 0x172536),0);
+	lv_obj_add_event_cb(button,WelcomeAction,LV_EVENT_CLICKED,(void *)url);
+	lv_obj_t *label = lv_label_create(button);
+	lv_label_set_text(label,caption);
+	lv_obj_center(label);
+}
+
+static void ShowNativeWelcome(void)
+{
+	BrowserPageClear(page);
+	lv_obj_set_style_bg_opa(page,LV_OPA_COVER,0);
+	lv_obj_t *panel = lv_obj_create(page);
+	lv_obj_remove_style_all(panel);
+	lv_obj_set_width(panel,lv_pct(100));
+	lv_obj_set_height(panel,LV_SIZE_CONTENT);
+	lv_obj_set_style_pad_all(panel,20,0);
+	lv_obj_set_style_pad_row(panel,14,0);
+	lv_obj_set_flex_flow(panel,LV_FLEX_FLOW_COLUMN);
+	lv_obj_t *title = lv_label_create(panel);
+	lv_obj_set_style_text_font(title,&lv_font_montserrat_24,0);
+	lv_obj_set_style_text_color(title,lv_color_hex(0x102845),0);
+	lv_label_set_text(title,"Welcome to SpiceNet");
+	lv_obj_t *hint = lv_label_create(panel);
+	lv_obj_set_width(hint,lv_pct(100));
+	lv_label_set_text(hint,"Enter a web address above or try the local WebKit demo.");
+	lv_obj_t *row = lv_obj_create(panel);
+	lv_obj_remove_style_all(row);
+	lv_obj_set_size(row,lv_pct(100),LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(row,LV_FLEX_FLOW_ROW_WRAP);
+	lv_obj_set_style_pad_gap(row,8,0);
+	WelcomeButton(row,"Open the WebKit demo","about:webkit",1);
+	WelcomeButton(row,"Help","about:help",0);
+	lv_textarea_set_text(address,"about:welcome");
+	if(renderer_starting)RendererProgress();
+	else Status(LiveAvailable() ? "WebCore ready" : "SpiceNet");
+	uart_puts("Browser: rendered about:welcome with native LVGL controls\r\n");
+}
 
 static void RendererWorker(void)
 {
@@ -251,7 +332,52 @@ static void RendererWorker(void)
 	}
 	__atomic_store_n(&renderer_exited,1,__ATOMIC_RELEASE);
 }
-#endif
+
+static void SendQueuedKey(void)
+{
+	if(!key_count || webcore_busy)return;
+	if(!renderer_keyboard || !live_image || lv_group_get_focused(lv_group_get_default()) != live_image ||
+	   BrowserFetchBusy() || !LiveAvailable())
+	{
+		key_count = 0;
+		return;
+	}
+	uint32_t key = key_queue[0];
+	memmove(key_queue,key_queue+1,--key_count * sizeof(key));
+	switch(key)
+	{
+		case LV_KEY_BACKSPACE: session->key = WC_KEY_BACKSPACE; break;
+		case LV_KEY_DEL: session->key = WC_KEY_DELETE; break;
+		case LV_KEY_ENTER: session->key = WC_KEY_ENTER; break;
+		case LV_KEY_ESC: session->key = WC_KEY_ESCAPE; break;
+		case LV_KEY_LEFT: session->key = WC_KEY_LEFT; break;
+		case LV_KEY_RIGHT: session->key = WC_KEY_RIGHT; break;
+		case LV_KEY_UP: session->key = WC_KEY_UP; break;
+		case LV_KEY_DOWN: session->key = WC_KEY_DOWN; break;
+		default:
+			session->key = WC_KEY_TEXT;
+			/* KeyCode packs UTF-8 bytes into the LVGL key value. */
+			memcpy(session->key_text,&key,sizeof(key));
+			session->key_text[sizeof(key)] = 0;
+	}
+	webcore_busy = 1;
+	__atomic_store_n(&session->state,WC_KEY,__ATOMIC_RELEASE);
+}
+
+int BrowserViewKey(uint32_t key)
+{
+	if(!live_image || !renderer_keyboard || !lv_obj_is_visible(live_image) ||
+	   lv_group_get_focused(lv_group_get_default()) != live_image ||
+	   BrowserFetchBusy() || pending_preview)return 0;
+	/* Keep Tab traversal and unsupported control keys in Workbench. */
+	if(key < 32 && key != LV_KEY_BACKSPACE && key != LV_KEY_ENTER && key != LV_KEY_ESC &&
+	   key != LV_KEY_LEFT && key != LV_KEY_RIGHT && key != LV_KEY_UP && key != LV_KEY_DOWN &&
+	   key != LV_KEY_DEL)return 0;
+	if(key_count < sizeof(key_queue)/sizeof(key_queue[0]))
+		key_queue[key_count++] = key;
+	SendQueuedKey();
+	return 1;
+}
 
 static void WebCoreClick(lv_event_t *event)
 {
@@ -261,6 +387,11 @@ static void WebCoreClick(lv_event_t *event)
 	lv_area_t bounds;
 	lv_indev_get_point(input,&point);
 	lv_obj_get_coords(lv_event_get_target(event),&bounds);
+	if(renderer_keyboard)
+	{
+		if(!lv_obj_get_group(live_image))lv_group_add_obj(lv_group_get_default(),live_image);
+		lv_group_focus_obj(live_image);
+	}
 	session->x = point.x - bounds.x1;
 	session->y = point.y - bounds.y1;
 	webcore_busy = 1;
@@ -292,6 +423,7 @@ static void FreeWebCorePreview(lv_event_t *event)
 	WebCorePreview *preview = lv_event_get_user_data(event);
 	if(preview == live_preview)
 	{
+		key_count = 0;
 		live_image = NULL;
 		live_preview = NULL;
 	}
@@ -329,7 +461,7 @@ static void PlaceWebCoreImage(void)
 static void ShowWebCorePreview(WebCorePreview *preview,int live)
 {
 	DescribeWebCore(preview,live);
-	BrowserPageClear();
+	BrowserPageClear(page);
 	lv_obj_t *parent = page;
 	if(live)
 	{
@@ -388,12 +520,15 @@ static int Load(const char *url)
 	const char *html = NULL;
 	size_t length = 0;
 
+#ifndef SPICEOS_WEBKIT_BROWSER
 	if(!strcmp(url,"about:welcome"))
 	{
 		html = welcome;
 		length = sizeof(welcome)-1;
 	}
-	else if(!strcmp(url,"about:help"))
+	else
+#endif
+	if(!strcmp(url,"about:help"))
 	{
 		html = help;
 		length=sizeof(help)-1;
@@ -520,10 +655,10 @@ static void Commit(const char *url,int mode,unsigned index)
 
 static void Navigate(const char *url,int mode,unsigned index)
 {
-	if(!address||!url||webcore_busy)return;
-	if(BrowserFetchBusy())
+	if(!address||!url)return;
+	if(webcore_busy || BrowserFetchBusy())
 	{
-		if(loading_resource && strlen(url) < sizeof(queued_url))
+		if((updating_viewport || loading_resource) && strlen(url) < sizeof(queued_url))
 		{
 			strcpy(queued_url,url);
 			queued_mode = mode;
@@ -533,6 +668,7 @@ static void Navigate(const char *url,int mode,unsigned index)
 		else Status("A page is loading; please wait for it to finish.");
 		return;
 	}
+	timing_navigation = 0;
 	char copy[BROWSER_URL_SIZE];
 	size_t n = strlen(url);
 
@@ -553,7 +689,6 @@ static void Navigate(const char *url,int mode,unsigned index)
 	}
 	else memcpy(copy,url,n+1);
 
-#ifdef SPICEOS_WEBKIT_BROWSER
 	if(renderer_starting)
 	{
 		renderer_url[0] = 0;
@@ -562,11 +697,10 @@ static void Navigate(const char *url,int mode,unsigned index)
 			strcpy(renderer_url,copy);
 			renderer_mode = mode;
 			renderer_index = index;
-			Status("Starting WebCore...");
+			RendererProgress();
 			return;
 		}
 	}
-#endif
 	if(!strncasecmp(copy,"http://",7)||!strncasecmp(copy,"https://",8)) 
 	{
 		HttpURL parsed;
@@ -576,6 +710,7 @@ static void Navigate(const char *url,int mode,unsigned index)
 			Status(HttpErrorText(HTTP_EURL));
 			return;
 		}
+		navigation_start = NavigationTime();
 		if(LiveAvailable() && (pending_preview = malloc(sizeof(*pending_preview))))
 		{
 			_Static_assert(sizeof(copy)<=sizeof(session->url),"WebCore URL buffer too small");
@@ -587,6 +722,7 @@ static void Navigate(const char *url,int mode,unsigned index)
 			lv_textarea_set_text(address,copy);
 			Status("Loading page with WebCore...");
 			UpdateHistory();
+			webcore_navigation = 1;
 			RequestWebCore(WC_NAVIGATE);
 			return;
 		}
@@ -637,6 +773,12 @@ static void Navigate(const char *url,int mode,unsigned index)
 		RequestWebCore(WC_LOAD);
 		return;
 	}
+	if(!strcmp(copy,"about:welcome") && BrowserViewWebKitEnabled())
+	{
+		ShowNativeWelcome();
+		Commit(copy,mode,index);
+		return;
+	}
 	if(!Load(copy))return;
 	Commit(copy,mode,index);
 	LoadNextResource();
@@ -653,6 +795,11 @@ static void LoadNextResource(void)
 	{
 		char url[BROWSER_URL_SIZE];
 		int kind = BrowserPageNext(url);
+		if(timing_navigation && !layout_recorded && BrowserPageDrawn())
+		{
+			layout_ms = NavigationTime()-navigation_start;
+			layout_recorded = 1;
+		}
 
 		if(kind == PAGE_RESOURCE_ERROR)
 		{
@@ -711,11 +858,30 @@ static void LoadNextResource(void)
 	}
 }
 
+static void OpenQueuedPage(void)
+{
+	char url[BROWSER_URL_SIZE];
+	strcpy(url,queued_url);
+	queued_url[0] = 0;
+	Navigate(url,queued_mode,queued_index);
+}
+
 static void PollWebCore(void)
 {
 	unsigned state = __atomic_load_n(&session->state,__ATOMIC_ACQUIRE);
-	if(state==WC_LOAD || state==WC_NAVIGATE || state==WC_HIT || state==WC_RESIZE || state==WC_SCROLL)return;
+	if(state==WC_LOAD || state==WC_NAVIGATE || state==WC_HIT || state==WC_KEY || state==WC_RESIZE || state==WC_SCROLL)return;
 	webcore_busy = 0;
+	if(webcore_navigation)
+	{
+		webcore_navigation = 0;
+		if(state == WC_PAINTED)
+		{
+			char line[80];
+			lv_snprintf(line,sizeof(line),"Browser: WebCore navigation paint_ms=%u\r\n",
+				NavigationTime()-navigation_start);
+			uart_puts(line);
+		}
+	}
 	if(updating_viewport)
 	{
 		updating_viewport = 0;
@@ -766,7 +932,13 @@ static void PollWebCore(void)
 	}
 	if(state!=WC_OFFLINE)__atomic_store_n(&session->state,WC_IDLE,__ATOMIC_RELEASE);
 	UpdateHistory();
-	if(link)BrowserViewNavigate(link);
+	if(queued_url[0])
+	{
+		key_count = 0;
+		OpenQueuedPage();
+	}
+	else if(link)BrowserViewNavigate(link);
+	else SendQueuedKey();
 }
 
 static char WebCoreFold(char value)
@@ -908,7 +1080,15 @@ static void FetchComplete(lv_timer_t *timer)
 	const HttpResult *result;
 	const char *body,*error;
 
-#ifdef SPICEOS_WEBKIT_BROWSER
+	if(renderer_starting)
+	{
+		uint32_t seconds = lv_tick_elaps(renderer_start_tick) / 1000;
+		if(seconds != renderer_seconds)
+		{
+			renderer_seconds = seconds;
+			RendererProgress();
+		}
+	}
 	if(renderer_starting && (LiveAvailable() || __atomic_load_n(&renderer_exited,__ATOMIC_ACQUIRE)))
 	{
 		renderer_starting = 0;
@@ -922,7 +1102,6 @@ static void FetchComplete(lv_timer_t *timer)
 			return;
 		}
 	}
-#endif
 	if(webcore_busy){PollWebCore();return;}
 	if(live_image && !BrowserFetchBusy() && LiveAvailable())
 	{
@@ -980,10 +1159,7 @@ static void FetchComplete(lv_timer_t *timer)
 		{
 			if(kind==PAGE_RESOURCE_DATA)BrowserPageResourceDone(kind,result,body,bitmap);
 			else BrowserImageFree(bitmap);
-			char url[BROWSER_URL_SIZE];
-			strcpy(url,queued_url);
-			queued_url[0] = 0;
-			Navigate(url,queued_mode,queued_index);
+			OpenQueuedPage();
 			return;
 		}
 		if(kind == PAGE_RESOURCE_CSS && result->error)
@@ -1050,6 +1226,9 @@ static void FetchComplete(lv_timer_t *timer)
 			return;
 		}
 	}
+	document_ms = NavigationTime()-navigation_start;
+	timing_navigation = 1;
+	layout_recorded = 0;
 	if(!LoadBuiltinPage(body,result->length,result->url))
 	{
 		Status("HTML parsing failed.");
@@ -1100,13 +1279,31 @@ static void TogglePlainView(lv_event_t *event)
 	LoadNextResource();
 }
 
-int BrowserViewWebKitEnabled(void)
+int BrowserViewAutoStart(void)
 {
 #ifdef SPICEOS_WEBKIT_BROWSER
 	return 1;
 #else
 	return 0;
 #endif
+}
+
+/* Probe only when SpiceNet is first opened. The ordinary desktop can
+ * boot without WebCore and keeps its built-in browser on small disks. */
+int BrowserViewWebKitEnabled(void)
+{
+	static int installed = -1;
+	if(BrowserViewAutoStart())return 1;
+	if(installed < 0)
+	{
+		DOSLibrary_t *dos = OpenLibrary(DOS_LIBRARY_NAME,DOS_LIBRARY_VERSION);
+		if(!dos)return 0;
+		DOSFile_t *file = dos->OpenFile(PROGRAM_WEBCORE_PATH,DOS_MODE_READ);
+		installed = file != NULL;
+		if(file)dos->CloseFile(file);
+		CloseLibrary(&dos->library);
+	}
+	return installed;
 }
 
 void BrowserViewCreate(lv_obj_t *parent)
@@ -1177,11 +1374,14 @@ void BrowserViewCreate(lv_obj_t *parent)
 	lv_label_set_long_mode(status,LV_LABEL_LONG_WRAP);
 	lv_timer_create(FetchComplete,20,NULL);
 	BrowserViewNavigate("about:welcome");
-#ifdef SPICEOS_WEBKIT_BROWSER
+	if(!BrowserViewWebKitEnabled())return;
+	/* Keep startup feedback above the page, clear of the Workbench dock. */
+	lv_obj_move_to_index(status,1);
 	if(!LiveAvailable() && !session)
 	{
+		renderer_start_tick = lv_tick_get();
 		renderer_starting = AddTask(&renderer_task,RendererWorker,renderer_stack,sizeof(renderer_stack),1);
-		Status(renderer_starting ? "Starting WebCore..." : "WebCore unavailable. Using the built-in renderer.");
+		if(renderer_starting)RendererProgress();
+		else Status("WebCore unavailable. Using the built-in renderer.");
 	}
-#endif
 }
