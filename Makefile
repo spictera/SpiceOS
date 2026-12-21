@@ -393,7 +393,7 @@ build/installer/package.o: installer/package.c installer/package.h libraries/dos
 $(WORKBENCH_BUILD)/package.o: installer/package.c installer/package.h libraries/dos_library.h | $(WORKBENCH_BUILD)
 	$(CC) $(WB_CFLAGS) -c $< -o $@
 
-$(WORKBENCH_BUILD)/lvgl_desktop.o: workbench/src/spice_commands.inc workbench/src/spice_shell.inc workbench/src/desktop_settings.inc workbench/src/consent_prompt.inc installer/package.h apps/whisper/voice.h
+$(WORKBENCH_BUILD)/lvgl_desktop.o: workbench/src/spice_commands.inc workbench/src/spice_shell.inc workbench/src/desktop_settings.inc workbench/src/consent_prompt.inc installer/package.h apps/whisper/voice.h apps/whisper/gesture_prefs.h
 exec.o: installer/package.h
 
 kernel.elf: $(KERNEL_OBJECTS) filesystem_service.bin networking_service.bin kernel.ld
@@ -1192,6 +1192,11 @@ test-voice-preferences-host:
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -iquote . tools/test_voice_preferences_host.c -o build/tests/test-voice-preferences
 	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-voice-preferences
+.PHONY: test-gesture-preferences-host
+test-gesture-preferences-host:
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -iquote . tools/test_gesture_preferences_host.c -o build/tests/test-gesture-preferences
+	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-gesture-preferences
 .PHONY: test-desktop-settings-host test-desktop-settings
 test-desktop-settings-host:
 	mkdir -p build/tests
