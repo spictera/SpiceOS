@@ -203,7 +203,9 @@ typedef struct {
 } WebCorePreview;
 
 static WebCoreSession *session;
-static int renderer_keyboard,renderer_progress,webcore_plain;
+static int renderer_keyboard,renderer_progress,webcore_plain,renderer_text;
+static lv_obj_t *reader_panel;
+static int reader_more,reader_appending;
 static unsigned progress_second;
 static char navigation_url[BROWSER_URL_SIZE];
 static uint32_t key_queue[32];
@@ -250,6 +252,8 @@ static int LiveAvailable(void)
 		WebCoreLibrary *lib = OpenLibrary(WEBCORE_SESSION_NAME,1);
 		if(!lib)return 0;
 		// The renderer image remains resident even after it goes offline.
+		renderer_text = lib->library.version >= WEBCORE_TEXT_VERSION;
+		if(renderer_text)uart_puts("Browser: WebCore native text ready\r\n");
 		renderer_progress = lib->library.version >= WEBCORE_PROGRESS_VERSION;
 		if(renderer_progress)uart_puts("Browser: WebCore Plain mode ready\r\n");
 		renderer_keyboard = lib->library.version >= WEBCORE_KEYBOARD_VERSION;
@@ -672,7 +676,7 @@ static void Navigate(const char *url,int mode,unsigned index)
 	if(!address||!url)return;
 	if(webcore_busy || BrowserFetchBusy())
 	{
-		if((updating_viewport || loading_resource) && strlen(url) < sizeof(queued_url))
+		if((reader_appending || updating_viewport || loading_resource) && strlen(url) < sizeof(queued_url))
 		{
 			strcpy(queued_url,url);
 			queued_mode = mode;
@@ -748,7 +752,7 @@ static void Navigate(const char *url,int mode,unsigned index)
 				if(webcore_plain)uart_puts("Browser: WebCore Plain navigation\r\n");
 			}
 			webcore_navigation = 1;
-			RequestWebCore(WC_NAVIGATE);
+			RequestWebCore(renderer_text && webcore_plain ? WC_READ_TEXT : WC_NAVIGATE);
 			return;
 		}
 		if(!BrowserFetchStart(copy))
@@ -892,10 +896,68 @@ static void OpenQueuedPage(void)
 	Navigate(url,queued_mode,queued_index);
 }
 
+static void FreeReaderLink(lv_event_t *event)
+{
+	free(lv_event_get_user_data(event));
+}
+
+static void ReaderClosed(lv_event_t *event)
+{
+	(void)event;
+	reader_panel = NULL;
+	reader_more = 0;
+}
+
+/* WebCore returns decoded text and hrefs. Keep LVGL objects independent
+ * of the session buffer so the worker can fill it again while scrolling. */
+static void DisplayReaderBatch(int first,int more)
+{
+	if(first)
+	{
+		BrowserPageClear(page);
+		reader_panel = lv_obj_create(page);
+		lv_obj_remove_style_all(reader_panel);
+		lv_obj_set_size(reader_panel,lv_pct(100),LV_SIZE_CONTENT);
+		lv_obj_remove_flag(reader_panel,LV_OBJ_FLAG_SCROLLABLE);
+		lv_obj_set_flex_flow(reader_panel,LV_FLEX_FLOW_COLUMN);
+		lv_obj_set_style_pad_all(reader_panel,12,0);
+		lv_obj_set_style_pad_row(reader_panel,6,0);
+		lv_obj_add_event_cb(reader_panel,ReaderClosed,LV_EVENT_DELETE,NULL);
+	}
+	reader_more = more;
+	if(!reader_panel)return;
+	static lv_font_t font;
+	font = lv_font_montserrat_16;
+	font.fallback = LV_FONT_DEFAULT;
+	for(unsigned i=0;i<session->text.count && i<WEBCORE_TEXT_ROWS;i++)
+	{
+		session->text.rows[i].text[sizeof(session->text.rows[i].text)-1] = 0;
+		session->text.rows[i].href[sizeof(session->text.rows[i].href)-1] = 0;
+		const char *href = session->text.rows[i].href;
+		lv_obj_t *label = lv_label_create(reader_panel);
+		lv_obj_set_width(label,lv_pct(100));
+		lv_obj_set_style_text_font(label,&font,0);
+		lv_obj_set_style_text_color(label,lv_color_hex(0x102845),0);
+		lv_label_set_text(label,session->text.rows[i].text);
+		char resolved[HTTP_URL_SIZE];
+		if(!*href || *href=='#' || HttpResolveURL(first ? session->url : history[history_index],href,resolved))continue;
+		char *url = malloc(strlen(resolved)+1);
+		if(!url)continue;
+		strcpy(url,resolved);
+		lv_obj_set_style_text_color(label,lv_color_hex(0x175ca0),0);
+		lv_obj_add_flag(label,LV_OBJ_FLAG_CLICKABLE);
+		lv_obj_add_event_cb(label,WelcomeAction,LV_EVENT_CLICKED,url);
+		lv_obj_add_event_cb(label,FreeReaderLink,LV_EVENT_DELETE,url);
+	}
+	if(!more && !lv_obj_get_child_count(reader_panel))
+		lv_label_set_text(lv_label_create(reader_panel),"No readable text. Turn off Plain to load the full page.");
+	lv_obj_update_layout(reader_panel);
+}
+
 static void PollWebCore(void)
 {
 	unsigned state = __atomic_load_n(&session->state,__ATOMIC_ACQUIRE);
-	if(state==WC_NAVIGATE && renderer_progress && webcore_navigation)
+	if((state==WC_NAVIGATE || state==WC_READ_TEXT) && renderer_progress && webcore_navigation)
 	{
 		unsigned elapsed = (NavigationTime()-navigation_start)/1000;
 		if(elapsed != progress_second)
@@ -914,9 +976,23 @@ static void PollWebCore(void)
 		}
 		return;
 	}
-	if(state==WC_LOAD || state==WC_NAVIGATE || state==WC_HIT || state==WC_KEY || state==WC_RESIZE || state==WC_SCROLL)return;
+	if(state==WC_MORE_TEXT || state==WC_LOAD || state==WC_NAVIGATE || state==WC_HIT || state==WC_KEY || state==WC_RESIZE || state==WC_SCROLL)return;
 	webcore_busy = 0;
 	int network_page = webcore_navigation;
+	int text_result = renderer_text && (state==WC_TEXT || state==WC_TEXT_END);
+	int appended = reader_appending;
+	reader_appending = 0;
+	if(text_result)
+	{
+		DisplayReaderBatch(!appended,state==WC_TEXT);
+		if(appended)uart_puts("WebCore Plain extended document\r\n");
+		state = WC_PAINTED;
+	}
+	else if(appended)
+	{
+		reader_more = 0;
+		Status("Could not load more text.");
+	}
 	if(webcore_navigation)
 	{
 		webcore_navigation = 0;
@@ -940,7 +1016,7 @@ static void PollWebCore(void)
 			lv_obj_invalidate(page);
 		}
 	}
-	else if(state==WC_PAINTED && !pending_preview)
+	else if(state==WC_PAINTED && !pending_preview && !appended)
 	{
 		/* Click handlers can also change the document height. */
 		if(live_image)PlaceWebCoreImage();
@@ -949,7 +1025,8 @@ static void PollWebCore(void)
 	}
 	else if(state==WC_PAINTED && pending_preview)
 	{
-		ShowWebCorePreview(pending_preview,1);
+		if(text_result)free(pending_preview);
+		else ShowWebCorePreview(pending_preview,1);
 		pending_preview = NULL;
 		lv_textarea_set_text(address,pending_route);
 		Commit(pending_route,pending_mode,pending_index);
@@ -1166,6 +1243,13 @@ static void FetchComplete(lv_timer_t *timer)
 		}
 	}
 	if(webcore_busy){PollWebCore();return;}
+	if(reader_panel && reader_more && !BrowserFetchBusy() && LiveAvailable() &&
+	   lv_obj_get_scroll_bottom(page) < lv_obj_get_content_height(page))
+	{
+		reader_appending = webcore_busy = 1;
+		__atomic_store_n(&session->state,WC_MORE_TEXT,__ATOMIC_RELEASE);
+		return;
+	}
 	if(live_image && !BrowserFetchBusy() && LiveAvailable())
 	{
 		int resize = MeasureWebCore();
@@ -1330,7 +1414,7 @@ static void Reload(lv_event_t *e)
 static void TogglePlainView(lv_event_t *event)
 {
 	(void)event;
-	if((renderer_progress || renderer_starting) && !BrowserFetchBusy() && (webcore_navigation || live_image ||
+	if((renderer_progress || renderer_starting) && !BrowserFetchBusy() && (webcore_navigation || live_image || reader_panel ||
 	   (history_count && !strcmp(history[history_index],"about:welcome"))))
 	{
 		if(webcore_busy && !webcore_navigation)
@@ -1350,7 +1434,7 @@ static void TogglePlainView(lv_event_t *event)
 			queued_index = pending_index;
 			Status("Reload queued. Waiting for the current operation.");
 		}
-		else if(live_image && history_count && (!strncasecmp(history[history_index],"http://",7) ||
+		else if((live_image || reader_panel) && history_count && (!strncasecmp(history[history_index],"http://",7) ||
 			!strncasecmp(history[history_index],"https://",8)))
 			Reload(NULL);
 		else Status(webcore_plain ? "Plain enabled for the next web address." : "Full web pages enabled.");
