@@ -23,7 +23,11 @@ enum WebCoreState {
 	WC_RESIZE, 
 	WC_SCROLL, 
 	WC_NAVIGATE, /* Fetch session.url directly, ignoring the inline HTML buffer. */
-	WC_KEY /* Deliver one key press from session.key_text to the focused page element. */
+	WC_KEY, /* Deliver one key press from session.key_text to the focused page element. */
+	WC_READ_TEXT, 
+	WC_MORE_TEXT, 
+	WC_TEXT, 
+	WC_TEXT_END
 };
 /* Key commands understood by the renderer. Text keys carry a UTF-8 character. */
 enum WebCoreKey {
@@ -45,12 +49,19 @@ enum WebCorePhase {
 	WC_LAYOUT, 
 WC_PAINT 
 };
+/* Revision 4 reuses the inline HTML slot for text returned to Workbench.
+ * Keep the record byte-aligned for the original session layout. */
+#define WEBCORE_TEXT_ROWS 24
+typedef struct WebCoreTextBatch {
+	unsigned char count;
+	struct { char text[1024], href[256]; } rows[WEBCORE_TEXT_ROWS];
+} WebCoreTextBatch;
 typedef struct WebCoreSession {
 	unsigned state;
 	int x, y;
 	int width, height;
 	int scroll_y, document_height;
-	char html[32769];
+	union { char html[32769]; WebCoreTextBatch text; };
 	char url[256];
 	char link[128];
 	uint32_t pixels[WEBCORE_MAX_HEIGHT][WEBCORE_MAX_WIDTH];
@@ -65,6 +76,7 @@ typedef struct WebCoreSession {
 
 #define WEBCORE_KEYBOARD_VERSION 2
 #define WEBCORE_PROGRESS_VERSION 3
+#define WEBCORE_TEXT_VERSION 4
 typedef char WebCoreV3LayoutCheck[
 	__builtin_offsetof(WebCoreSession, html) == 28 &&
 	__builtin_offsetof(WebCoreSession, pixels) == 33184 &&
