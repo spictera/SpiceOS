@@ -191,7 +191,8 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             if bytes.fromhex('175ca0') in data[(640*y + 90)*3:(640*y + 300)*3]]
     if not rows:
         raise AssertionError('End session link missing after scroll')
-    with serve() as metadata:
+    request_log = []
+    with serve(request_log) as metadata:
         port = int(metadata.split()[0])
         origin = f'http://10.0.2.2:{port}'
         navigate('about:webkit', origin + '/start')
@@ -269,6 +270,15 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
         pixels = checked.read_bytes().split(b'\n', 3)[-1]
         if pixels[offset:offset + 240] != bytes.fromhex('14cedb') * 80:
             raise AssertionError('Scrolled checkbox did not toggle in place')
+        if 'Browser: WebCore Plain mode ready' in log:
+            # Reload without scripts, images or external stylesheets.
+            before = len(request_log)
+            click(224 - cursor[0], 101 - cursor[1])
+            wait_for('Browser: WebCore Plain navigation')
+            wait_for('Browser: WebCore painted ' + final, 2)
+            if request_log[before:] != ['/page/index.html']:
+                raise AssertionError(f'Unexpected Plain requests: {request_log[before:]}')
+            print('PASS: WebCore Plain reloaded only the document')
         if installed:
             navigate(final, 'about:help')
             wait_for('Browser: WebCore painted about:help')

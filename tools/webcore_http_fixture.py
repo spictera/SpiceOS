@@ -21,7 +21,7 @@ def png_chunk(kind, data):
 
 
 @contextmanager
-def serve():
+def serve(request_log=None):
     # Force growth of both encoded and decoded buffers. The PNG also
     # exercises the uncompressed binary path with embedded zero bytes.
     rng = random.Random(42)
@@ -200,6 +200,8 @@ def serve():
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
+            if request_log is not None:
+                request_log.append(self.path)
             if self.path == '/start':
                 self.send_response(302)
                 self.send_header('Location', '/page/index.html')
