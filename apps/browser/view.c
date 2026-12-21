@@ -904,9 +904,10 @@ static void PollWebCore(void)
 			unsigned phase = __atomic_load_n(&session->phase,__ATOMIC_ACQUIRE);
 			unsigned count = __atomic_load_n(&session->requests,__ATOMIC_RELAXED);
 			if(phase > WC_PAINT)phase = WC_DOCUMENT;
+			const char *activity = phase == WC_PARSE && session->plain ? "Extracting text and links" : phases[phase];
 			progress_second = elapsed;
 			char line[128];
-			lv_snprintf(line,sizeof(line),"%s (%u s, %u resources)%s",phases[phase],elapsed,count,
+			lv_snprintf(line,sizeof(line),"%s (%u s, %u resources)%s",activity,elapsed,count,
 				queued_url[0] ? " - reload queued" : !session->plain && elapsed >= 10 ? " - try Plain" : "");
 			Status(line);
 			if(elapsed%5 == 0){uart_puts("Browser: WebCore ");uart_puts(line);uart_puts("\r\n");}
@@ -964,6 +965,7 @@ static void PollWebCore(void)
 		free(pending_preview);
 		pending_preview = NULL;
 		Status("WebCore could not render this page.");
+		uart_puts("Browser: WebCore page failed\r\n");
 	}
 	const char *link = NULL;
 	char resolved[HTTP_URL_SIZE];
@@ -1142,7 +1144,18 @@ static void FetchComplete(lv_timer_t *timer)
 	if(renderer_starting && (LiveAvailable() || __atomic_load_n(&renderer_exited,__ATOMIC_ACQUIRE)))
 	{
 		renderer_starting = 0;
-		Status(LiveAvailable() ? "WebCore ready" : "WebCore unavailable. Using the built-in renderer.");
+		if(webcore_plain && !renderer_progress)
+		{
+			/* Do not silently run scripts on an older renderer. */
+			webcore_plain = 0;
+			lv_obj_remove_state(plain_button,LV_STATE_CHECKED);
+			if(renderer_url[0])lv_textarea_set_text(address,renderer_url);
+			renderer_url[0] = 0;
+			Status("Plain needs a newer WebCore. Press Go for full mode.");
+			return;
+		}
+		Status(LiveAvailable() ? (webcore_plain ? "WebCore ready - Plain enabled" : "WebCore ready") :
+			"WebCore unavailable. Using the built-in renderer.");
 		if(renderer_url[0])
 		{
 			char url[BROWSER_URL_SIZE];
@@ -1317,7 +1330,7 @@ static void Reload(lv_event_t *e)
 static void TogglePlainView(lv_event_t *event)
 {
 	(void)event;
-	if(renderer_progress && !BrowserFetchBusy() && (webcore_navigation || live_image ||
+	if((renderer_progress || renderer_starting) && !BrowserFetchBusy() && (webcore_navigation || live_image ||
 	   (history_count && !strcmp(history[history_index],"about:welcome"))))
 	{
 		if(webcore_busy && !webcore_navigation)

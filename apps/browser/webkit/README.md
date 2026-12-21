@@ -31,6 +31,33 @@ run the following command.
 make run-installed DISK_IMAGE=build/spicenet/desktop-webkit.img
 ```
 
+After installing the full WebKit image, `make run` prefers it when present.
+An explicit `DISK_IMAGE` still takes precedence. The small-disk desktop
+continues to work with `make run-standalone`.
+
+### Slow pages and Plain mode
+
+Use the **Plain** toolbar button before entering a URL to request a
+text-and-links view. The highlighted button stays selected for web
+navigation until you turn it off. A click on a loaded web page reloads it
+in the selected mode. A click during a network load queues a reload and
+asks WebCore to skip remaining subresources. This cannot preempt JavaScript,
+layout, painting or a network request already in progress.
+
+The version 3 renderer library logs `Browser: WebCore Plain mode ready`.
+Older renderer binaries need rebuilding for this feature. Plain uses the
+WebCore tokenizer and a simplified document with scripts and external
+resources disabled. Pages that generate content in JavaScript may have
+little readable text. Full mode stops starting new subresource requests
+after spending 45 seconds in those fetches. This budget excludes the main
+document, CPU work and the time by which the last request exceeds the
+budget. The status line reports the current stage and elapsed seconds.
+
+When updating an existing build, restage Cairo with
+`tools/build_webcore_cairo.py` before relinking the renderer to include
+the purecap scan converter alignment patch. A larger renderer may require
+a new `WEBKIT_DESKTOP_DISK` if the old disk lacks a contiguous extent.
+
 ## Dedicated SpiceNet test desktop
 
 Run `make run-spicenet-webkit` to build the experimental desktop and open
