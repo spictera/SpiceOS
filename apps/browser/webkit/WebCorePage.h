@@ -118,7 +118,8 @@ static void extendPlain(LocalFrame& frame, PlainDocument& source, int bottom)
 	if (!loader)
 		return;
 	auto& writer = loader->writer();
-	while (!source.done() && frame.view()->contentsHeight() <= bottom) {
+	while (!source.done() && frame.view()->contentsHeight() <= bottom) 
+	{
 		writer.insertDataSynchronously(source.next());
 		if (source.done())
 			writer.end();
@@ -166,7 +167,8 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	auto received = NavigationBudget::now();
 	budget.phase(WC_PARSE);
 	std::unique_ptr<PlainDocument> stream;
-	if (plain) {
+	if (plain) 
+	{
 		stream = std::make_unique<PlainDocument>(html);
 		html = stream->next();
 	}
@@ -226,7 +228,8 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 			received - started, extracted - received, parsed - extracted, laidOut - parsed,
 			NavigationBudget::now() - laidOut, html.length());
 #endif
-	if (fetchDocument) {
+	if (fetchDocument) 
+	{
 		auto finalURL = documentURL.string().utf8();
 		if (finalURL.length() >= sizeof(session.url))
 			return nullptr;
@@ -415,6 +418,39 @@ static void serve(WebCoreSession& session)
 			case WC_STOP:
 				__atomic_store_n(&session.state, WC_OFFLINE, __ATOMIC_RELEASE);
 				return;
+#ifdef SPICEOS_LIVE_BROWSER
+			case WC_READ_TEXT: {
+				NavigationBudget budget(&session);
+				URL url { String::fromUTF8(session.url) };
+				result = WC_ERROR;
+				if (!url.isValid())
+					break;
+				auto html = fetchHTML(url);
+				auto finalURL = url.string().utf8();
+				if (html.isNull() || finalURL.length() >= sizeof(session.url))
+					break;
+				budget.phase(WC_PARSE);
+				auto stream = std::make_unique<PlainDocument>(html);
+				stream->next(&session.text);
+				memcpy(session.url, finalURL.data(), finalURL.length() + 1);
+				page = nullptr;
+				result = stream->done() ? WC_TEXT_END : WC_TEXT;
+				remainingPlain = WTF::move(stream);
+				if (result == WC_TEXT_END)
+					remainingPlain.reset();
+				break;
+			}
+			case WC_MORE_TEXT:
+				result = WC_ERROR;
+				if (!page && remainingPlain) 
+				{
+					remainingPlain->next(&session.text);
+					result = remainingPlain->done() ? WC_TEXT_END : WC_TEXT;
+					if (result == WC_TEXT_END)
+						remainingPlain.reset();
+				}
+				break;
+#endif
 			case WC_NAVIGATE:
 			case WC_LOAD:
 				if (session.url[0])
@@ -448,7 +484,8 @@ static void serve(WebCoreSession& session)
 					frame->view()->setScrollPosition({ 0, session.scroll_y });
 				frame->document()->updateLayoutIgnorePendingStylesheets();
 #ifdef SPICEOS_LIVE_BROWSER
-				if (remainingPlain) {
+				if (remainingPlain) 
+				{
 					int previous = frame->view()->contentsHeight();
 					extendPlain(*frame, *remainingPlain, frame->view()->scrollY() + session.height * 2);
 					if (frame->view()->contentsHeight() > previous)
