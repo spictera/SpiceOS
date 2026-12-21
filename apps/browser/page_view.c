@@ -842,9 +842,15 @@ static void Clear(void)
 	cached_style_bytes = cached_styles = 0;
 }
 
-void BrowserPageClear(void)
+void BrowserPageClear(lv_obj_t *target)
 {
 	Clear();
+	/* A native start page may precede the first HTML document. Track its
+	 * container so the next navigation also releases native controls. */
+	viewport = target;
+	lv_obj_set_style_pad_all(target,0,0);
+	lv_obj_set_style_pad_row(target,0,0);
+	lv_obj_scroll_to_y(target,0,LV_ANIM_OFF);
 }
 
 int BrowserPageSet(lv_obj_t *target,const char *html,size_t length,const char *url)

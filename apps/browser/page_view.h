@@ -14,7 +14,7 @@ enum {
 	PAGE_RESOURCE_ERROR = -1
 };
 
-void BrowserPageClear(void);
+void BrowserPageClear(lv_obj_t *target);
 int BrowserPageSet(lv_obj_t *viewport,const char *html,size_t length,const char *url);
 int BrowserPageNext(char url[HTTP_URL_SIZE]);
 int BrowserPageStartData(const char *url);
