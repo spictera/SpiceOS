@@ -106,6 +106,20 @@ static bool checkNetworkFixture(FILE* file, WebCoreSession& session)
     if (activateAtPoint(*page, session) != WC_PAINTED || session.pixels[40][200] != 0xff9256db)
         return false;
     puts("WebCore mutable click closure passed");
+    session.x = 220;
+    session.y = 100;
+    if (activateAtPoint(*page, session) != WC_PAINTED || session.pixels[100][220] != 0xffd04daa)
+        return false;
+    puts("WebCore text field focus passed");
+    session.key = WC_KEY_TEXT;
+    strcpy(session.key_text, "a");
+    if (sendKeyAtFocus(*page, session) != WC_PAINTED || session.pixels[100][220] != 0xff95cd32)
+        return false;
+    puts("WebCore text field typing passed");
+    session.key = WC_KEY_BACKSPACE;
+    if (sendKeyAtFocus(*page, session) != WC_PAINTED || session.pixels[100][220] != 0xffd04daa)
+        return false;
+    puts("WebCore text field backspace passed");
     return true;
 }
 

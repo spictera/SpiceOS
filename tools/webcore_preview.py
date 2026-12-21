@@ -51,14 +51,24 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
     if standalone:
         wait_for('Workbench: directory /')
         time.sleep(2)
-    if frontend:
-        command(f'screendump "{work}/desktop.ppm"', 1)
-        click(48 - 320, 330 - 240)
-        command(f'screendump "{work}/opened.ppm"', 1)
+    if standalone and not builtin:
+        # The WebKit desktop must present the browser before any input.
         wait_for('Workbench: opening SpiceNet')
+        wait_for('Browser: rendered about:welcome with native LVGL controls')
+        command(f'screendump "{work}/autostart.ppm"', 1)
+        if frontend:
+            # Close and reopen with one desktop click during renderer startup.
+            click(91 - cursor[0], 62 - cursor[1])
+            command(f'screendump "{work}/desktop.ppm"', 1)
+            click(48 - cursor[0], 330 - cursor[1])
+            wait_for('Workbench: opening SpiceNet', 2)
+            command(f'screendump "{work}/opened.ppm"', 1)
+            click(91 - cursor[0], 62 - cursor[1])
+            click(554 - cursor[0], 432 - cursor[1])
+            wait_for('Workbench: opening SpiceNet', 3)
     else:
         click(554 - 320, 432 - 240)
-    wait_for('Browser: rendered about:welcome')
+        wait_for('Browser: rendered about:welcome')
     if builtin:
         # The standard desktop has no renderer startup delay. Wait for
         # networking and the welcome page before entering the fixture URL.
@@ -77,18 +87,29 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
                 raise AssertionError(log)
             print('PASS: built-in HTTP page and image loaded')
             print(counters[-1])
+            timing = next(line for line in log.splitlines() if line.startswith('Browser: NetSurf navigation '))
+            phases = dict(item.split('=') for item in timing.split()[3:])
+            if not int(phases['document_ms']) <= int(phases['layout_ms']) <= int(phases['complete_ms']):
+                raise AssertionError(timing)
+            print(timing)
         return
+    if frontend:
+        # Click the native demo button during startup.
+        welcome = work / 'welcome.ppm'
+        command(f'screendump "{welcome}"', 1)
+        frame = welcome.read_bytes().split(b'\n', 3)[-1]
+        button = bytes.fromhex('175ca0')
+        offset = frame.find(button * 100)
+        if offset < 0 or offset % 3:
+            raise AssertionError('No WebKit demo button in the welcome window')
+        y, x = divmod(offset // 3, 640)
+        click(x + 50 - cursor[0], y + 18 - cursor[1])
+        command(f'screendump "{work}/queued.ppm"', 1)
     if standalone:
         wait_for('Program: loaded /System/WebCore')
         wait_for('WebCore live session ready')
-    click(335 - cursor[0], 95 - cursor[1])
-    command('sendkey end')
-    for _ in 'about:welcome':
-        command('sendkey backspace 20', .12)
-    for char in 'about:webkit':
-        key = 'shift-semicolon' if char == ':' else char
-        command(f'sendkey {key} 20', .15)
-    command('sendkey ret', 2)
+    if not frontend:
+        navigate('about:welcome', 'about:webkit')
     target = work / 'webcore.ppm'
     displayed = 'Browser: WebCore painted about:webkit'
     wait_for(displayed)
@@ -122,9 +143,15 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
     for name, x, y, expected in [('maximized', 581, 64, width + 44), ('restored', 597, 44, width)]:
         click(x - cursor[0], y - cursor[1])
         screenshot = work / f'{name}.ppm'
-        command(f'screendump "{screenshot}"', 1)
-        frame = screenshot.read_bytes().split(b'\n', 3)[-1]
-        if blue * expected not in frame or blue * (expected + 1) in frame:
+        # Window geometry can change before the worker finishes painting.
+        # Wait for the CSS width to settle, keeping the exact pixel check.
+        resize_deadline = min(deadline, time.monotonic() + 15)
+        while time.monotonic() < resize_deadline:
+            command(f'screendump "{screenshot}"', 1)
+            frame = screenshot.read_bytes().split(b'\n', 3)[-1]
+            if blue * expected in frame and blue * (expected + 1) not in frame:
+                break
+        else:
             raise AssertionError(f'Expected a {expected}px WebCore header when {name}')
     click(168 - cursor[0], 101 - cursor[1])  # Reload
     wait_for(displayed, 2)
@@ -133,10 +160,11 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
     click(126 - 94, 0)  # Forward to the live renderer
     wait_for(displayed, 3)
     # Hit the anchor in the rendered document, then return via history.
-    click(159 - 126, 321 - 101)
+    chart_link_y = start // (640 * 3) + 200
+    click(159 - 126, chart_link_y - 101)
     wait_for('Browser: WebCore painted about:webkit/details')
     command(f'screendump "{work}/details.ppm"', 1)
-    click(94 - 159, 101 - 321)
+    click(94 - 159, 101 - chart_link_y)
     wait_for(displayed, 4)
     def scroll_down():
         move(200, 350)
@@ -165,6 +193,8 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
         final = origin + '/page/index.html'
         wait_for('Browser: WebCore painted ' + final)
         log = serial.read_text(errors='replace')
+        timing = next(line for line in log.splitlines() if line.startswith('Browser: WebCore navigation '))
+        print(timing)
         if ' gzip_calls=' in log:
             # One document (including its redirect), CSS, image and script.
             # Only the stylesheet is gzipped. It must inflate in one pass.
@@ -196,6 +226,26 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             updated = screenshot.read_bytes().split(b'\n', 3)[-1]
             if updated[offset:offset + 240] != bytes.fromhex(color) * 80:
                 raise AssertionError(f'Checkbox click {index} did not paint #{color}')
+        if 'Browser: WebCore keyboard ready' in serial.read_text(errors='replace'):
+            field = frame.find(bytes.fromhex('d04daa') * 80)
+            if field < 0 or field % 3:
+                raise AssertionError('Text field missing from WebCore page')
+            fy, fx = divmod(field // 3, 640)
+            click(fx + 40 - cursor[0], fy + 20 - cursor[1])
+            wait_for(repaint, previous + 3)
+            for count, (key, color) in enumerate([('a', '95cd32'), ('backspace', 'd04daa')], 4):
+                command(f'sendkey {key} 20')
+                wait_for(repaint, previous + count)
+                screenshot = work / f'field-{key}.ppm'
+                # The renderer reports completion before LVGL presents the frame.
+                paint_deadline = min(deadline, time.monotonic() + 12)
+                while time.monotonic() < paint_deadline:
+                    command(f'screendump "{screenshot}"', 1)
+                    pixels = screenshot.read_bytes().split(b'\n', 3)[-1]
+                    if bytes.fromhex(color) * 80 in pixels:
+                        break
+                else:
+                    raise AssertionError(f'Field did not update after {key}')
         # The second checkbox is below the maximum 768px backing surface.
         for _ in range(6):
             scroll_down()

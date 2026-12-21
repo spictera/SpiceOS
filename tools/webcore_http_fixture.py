@@ -28,6 +28,7 @@ def serve():
     css = (b'body{background:#2468ac}'
            b'input{position:absolute;left:160px;top:20px;margin:0;width:120px;height:40px;'
            b'border:0;appearance:none;background:#555}'
+           b'#edit{top:80px;background:#d04daa}#edit:not(:placeholder-shown){background:#95cd32}'
            b'#deep{top:1100px;background:#f3be26}#deep:checked{background:#14cedb}'
            b'.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy-ordered-unary-keys-instance-switch-declared-calls input{background:#17b890}.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy-ordered-unary-keys-instance-switch-declared-calls input.clicked-toggle-7:checked{background:#ef6a35}'
            b'.page-inline-TypeError-TypeError-cleaned-RangeError-ReferenceError-ready-object-function-string-number-symbol-re2-0-line-coerced-truthy-ordered-unary-keys-instance-switch-declared-calls input.clicked-toggle-8:not(:checked){background:#9256db}/*'
@@ -46,6 +47,7 @@ def serve():
             b'<link rel="stylesheet" href="style.css">'
             b'<body id="controls" style="margin:0"><img src="image.png">'
             b'<input id="toggle" type="checkbox" aria-label="Toggle color">'
+            b'<input id="edit" type="text" placeholder="Type">'
             b'<input id="deep" type="checkbox" aria-label="End of document">'
             b'<script src="toggle.js"></script>')
     # Require binary addition at load and a multi-part string with a number on click.

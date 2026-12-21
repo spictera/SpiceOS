@@ -47,7 +47,7 @@ extern int NewlibThreadsSelfTest(void);
 #include <proto/exec.h>
 extern int NewlibWebCoreSelfTest(WebCoreSession *);
 static WebCoreLibrary webCoreLibrary = {
-    .library = { .name = WEBCORE_SESSION_NAME, .version = 1 },
+    .library = { .name = WEBCORE_SESSION_NAME, .version = WEBCORE_KEYBOARD_VERSION },
 };
 #endif
 #ifdef SPICEOS_NEWLIB_WTF_TEST

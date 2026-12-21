@@ -382,7 +382,7 @@ def main():
                 # the per-user record written to /ENVARC/sys.
                 click(420,290)
                 settle();capture('voice-dropdown-open')
-                click(390,140)
+                click(390,116)
                 settle();capture('voice-rebound')
                 move(232,300)
                 for _ in range(24):hmp('mouse_move 0 0 -3');time.sleep(.05)

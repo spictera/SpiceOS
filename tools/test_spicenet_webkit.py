@@ -30,6 +30,8 @@ def main():
     work.mkdir(parents=True, exist_ok=False)
     disk = work / 'disk.img'
     serial = work / 'serial.log'
+    if args.interactive:
+        print(f'Preparing a fresh SpiceNet disk in {work}', flush=True)
     with disk.open('xb') as stream:
         stream.truncate(160 * 1024 * 1024)
     entries = [
@@ -49,16 +51,26 @@ def main():
     serial.touch()
     command.extend(['-display', 'sdl' if args.interactive or args.frontend_input else 'none'])
     if args.interactive:
+        if args.renderer:
+            print('SpiceNet opens automatically. You can enter a URL while WebCore starts.', flush=True)
+        print(f'Guest log at {serial}', flush=True)
         subprocess.run(command, check=True)
         return
     with (work / 'qemu.log').open('w') as log:
         process = subprocess.Popen(command, stdout=log, stderr=log, stdin=subprocess.PIPE)
         frontend = None
+        deadline = time.monotonic() + args.timeout
         try:
             if args.frontend_input:
                 from qemu_x11_input import QemuX11Input
+                # SDL replaces its initial window when the guest GPU comes up.
+                # Attach XTest only once the final display is presenting frames.
+                while 'Workbench: LVGL first frame presented' not in serial.read_text(errors='replace'):
+                    if process.poll() is not None or time.monotonic() >= deadline:
+                        raise AssertionError(f'No Workbench frame. See {serial}')
+                    time.sleep(.2)
                 frontend = QemuX11Input(640, 480, process.pid, absolute_motion=True)
-            verify_preview(process, work, serial, time.monotonic() + args.timeout, standalone=True,
+            verify_preview(process, work, serial, deadline, standalone=True,
                            builtin=args.builtin is not None, frontend=frontend)
         finally:
             if frontend:
