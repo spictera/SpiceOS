@@ -5,8 +5,17 @@ QEMU=/home/daleto/cheri/output/sdk/bin
 # Override explicitly to compare a private low-latency emulator build.
 QEMU_SYSTEM ?= $(QEMU)/qemu-system-riscv64cheri
 
-# Keep the legacy, often full, 32-entry image intact.
+# Prefer an installed full WebKit desktop for interactive runs. Explicit
+# disk overrides, installer targets and legacy tests keep their own disks.
+SPICENET_DIR = build/spicenet
+WEBKIT_DESKTOP_DISK ?= $(SPICENET_DIR)/desktop-webkit.img
+ifneq ($(filter run,$(MAKECMDGOALS)),)
+ifneq ($(wildcard $(WEBKIT_DESKTOP_DISK)),)
+DISK_IMAGE ?= $(WEBKIT_DESKTOP_DISK)
+endif
+endif
 DISK_IMAGE ?= qemu-spicefs-standalone.img
+DISK_IMAGE_SIZE ?= 16M
 DISPLAY_BACKEND ?= sdl
 CAMERA_SHM ?=
 CAMERA_QMP ?=
@@ -219,7 +228,7 @@ ESPEAK_CFLAGS = $(filter-out -I . -fno-pic,$(CFLAGS)) \
 
 all: $(DISK_IMAGE) $(EXEC_OBJECTS) kernel.elf workbench.bin modplayer.bin mp3player.bin videoplayer.bin narrator.bin icon-package host-espeak-data
 	python3 tools/prepare_standalone_image.py $(DISK_IMAGE)
-	python3 tools/install_workbench.py $(DISK_IMAGE) workbench.bin
+	python3 tools/install_workbench.py "$(DISK_IMAGE)" workbench.bin $(if $(DESKTOP_WEBCORE),"$(DESKTOP_WEBCORE)")
 	python3 tools/install_modplayer.py $(DISK_IMAGE) modplayer.bin
 	python3 tools/install_mp3player.py $(DISK_IMAGE) mp3player.bin
 	python3 tools/install_videoplayer.py $(DISK_IMAGE) videoplayer.bin
@@ -391,7 +400,7 @@ kernel.elf: $(KERNEL_OBJECTS) filesystem_service.bin networking_service.bin kern
 	$(CC) $(CFLAGS) $(LDFLAGS) $(KERNEL_OBJECTS) -o $@
 
 $(DISK_IMAGE):
-	@if [ ! -e "$@" ]; then truncate -s 16M "$@"; fi
+	@if [ ! -e "$@" ]; then truncate -s $(DISK_IMAGE_SIZE) "$@"; fi
 
 icon-package:
 	python3 tools/make_icons.py
@@ -506,6 +515,7 @@ run-standalone:
 	$(MAKE) run DISK_IMAGE=qemu-spicefs-standalone.img
 
 run: kernel.elf workbench.bin modplayer.bin mp3player.bin videoplayer.bin narrator.bin $(DISK_IMAGE) icon-package host-espeak-data
+	@echo "Starting Workbench on $(DISK_IMAGE)"
 	python3 tools/prepare_standalone_image.py $(DISK_IMAGE)
 	python3 tools/install_workbench.py $(DISK_IMAGE) workbench.bin
 	python3 tools/install_modplayer.py $(DISK_IMAGE) modplayer.bin
@@ -513,7 +523,7 @@ run: kernel.elf workbench.bin modplayer.bin mp3player.bin videoplayer.bin narrat
 	python3 tools/install_videoplayer.py $(DISK_IMAGE) videoplayer.bin
 	python3 tools/install_icons.py $(DISK_IMAGE)
 	python3 tools/install_espeak_data.py $(DISK_IMAGE) narrator.bin
-	$(MAKE) run-installed
+	$(MAKE) run-installed DISK_IMAGE="$(DISK_IMAGE)"
 
 .PHONY: run-installed
 run-installed: $(QEMU_BOOT_FILES)
@@ -1245,10 +1255,9 @@ $(WORKBENCH_BUILD)/gesture.o: services/gesture.c services/gesture.h devices/plat
 exec.o build/services/notification.o build/libraries/dos_library.o $(WORKBENCH_BUILD)/lvgl_desktop.o: services/notification.h
 $(WORKBENCH_BUILD)/lvgl_desktop.o: workbench/src/consent_prompt.inc
 
-# Opt-in desktop pair. Standard Workbench and kernel artifacts stay unchanged.
-SPICENET_DIR = build/spicenet
+# The dedicated test desktop auto-opens SpiceNet using the ordinary kernel.
 SPICENET_BROWSER_OBJECTS = $(filter-out build/browser/view.o,$(BROWSER_OBJECTS)) $(SPICENET_DIR)/view.o
--include $(SPICENET_DIR)/view.d $(SPICENET_DIR)/program_library.d
+-include $(SPICENET_DIR)/view.d
 
 $(SPICENET_DIR)/view.o: apps/browser/view.c | build/browser/libcss-native-patches.stamp
 	mkdir -p $(@D)
@@ -1260,13 +1269,9 @@ $(SPICENET_DIR)/workbench.elf: $(WORKBENCH_OBJECTS) $(LVGL_OBJECTS) $(BROWSER_EN
 $(SPICENET_DIR)/workbench.bin: $(SPICENET_DIR)/workbench.elf
 	$(OBJCOPY) -O binary $< $@
 
-$(SPICENET_DIR)/program_library.o: libraries/program_library.c
+$(SPICENET_DIR)/kernel.elf: kernel.elf
 	mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSPICEOS_WEBKIT_BROWSER -fno-builtin -MMD -MP -c $< -o $@
-
-SPICENET_KERNEL_OBJECTS = $(filter-out build/libraries/program_library.o,$(KERNEL_OBJECTS)) $(SPICENET_DIR)/program_library.o
-$(SPICENET_DIR)/kernel.elf: $(SPICENET_KERNEL_OBJECTS) filesystem_service.bin networking_service.bin kernel.ld
-	$(CC) $(CFLAGS) $(LDFLAGS) $(SPICENET_KERNEL_OBJECTS) -o $@
+	cp $< $@
 
 SPICENET_RENDERER ?= $(SPICENET_DIR)/$(if $(filter 1,$(SPICENET_PROFILE)),profile,renderer)/webcore.bin
 .PHONY: build-spicenet-webkit test-spicenet-webkit run-spicenet-webkit
@@ -1274,6 +1279,18 @@ build-spicenet-webkit: $(SPICENET_DIR)/kernel.elf $(SPICENET_DIR)/workbench.bin 
 
 $(SPICENET_DIR)/renderer/webcore.bin $(SPICENET_DIR)/profile/webcore.bin: build-webcore-spiceos build/tests/newlib-application-header.o
 	python3 tools/link_webcore_document_smoke.py --renderer $(if $(filter $(SPICENET_DIR)/profile/webcore.bin,$@),--profile) --sdk "$(CHERI)/.." --candidate "$(NEWLIB_PURECAP)" --webkit-build "$(WEBKIT_WEBCORE_OUTPUT)/build" --header build/tests/newlib-application-header.o --output "$(@D)"
+
+# Full desktop, ordinary kernel and Workbench. Keep the 16 MiB user disk intact.
+.PHONY: build-desktop-webkit run-desktop-webkit test-desktop-webkit
+build-desktop-webkit: $(SPICENET_RENDERER)
+	mkdir -p "$(dir $(WEBKIT_DESKTOP_DISK))"
+	$(MAKE) all DISK_IMAGE="$(WEBKIT_DESKTOP_DISK)" DISK_IMAGE_SIZE=256M DESKTOP_WEBCORE="$(SPICENET_RENDERER)"
+
+run-desktop-webkit: build-desktop-webkit
+	$(MAKE) run-installed DISK_IMAGE="$(WEBKIT_DESKTOP_DISK)"
+
+test-desktop-webkit: build-desktop-webkit
+	python3 tools/test_spicenet_webkit.py --qemu "$(QEMU_SYSTEM)" --desktop . --installed "$(WEBKIT_DESKTOP_DISK)" --output "$(or $(WEBKIT_RUNTIME_TEST_OUTPUT),$(SPICENET_DIR)/desktop-$$(date +%s))"
 
 .PHONY: test-spicenet-builtin
 test-spicenet-builtin: $(SPICENET_DIR)/kernel.elf workbench.bin

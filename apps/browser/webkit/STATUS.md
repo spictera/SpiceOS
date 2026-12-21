@@ -2282,3 +2282,72 @@ establish an end-to-end speedup or predict public site performance.
 The HTTP reader now treats the gzip trailer size as an optional allocation
 hint up to 1 MiB. The host HTTP tests verified one successful growth and
 recovery after a failed speculative allocation, with full validation retained.
+
+### Native startup and desktop input, 2026-12-21
+
+The WebKit desktop opens SpiceNet automatically with an LVGL welcome
+screen. The program loader reads WebCore in 1 MiB requests so DOS can
+serve other clients between requests. It clears the portion of the image
+beyond the file, avoiding a redundant clear of the entire executable.
+
+The SDL/XTest run under `build/spicenet/click10` used
+`build/webcore-network/spicenet/webcore.bin`. It passed automatic launch,
+single-click reopening from both desktop and dock, queued navigation,
+resize, history, HTTP resources, scrolling and checkbox interactions.
+The first WebCore demo screenshot followed the native welcome screenshot
+by 93 seconds. This single QEMU observation includes automation delays.
+
+### SpiceNet migration and page loading, 2026-12-21
+
+1. **Desktop integration verified.** The original v3 session prefix remains
+   compatible with the cached renderer. Library version 2 adds keyboard data.
+   SDL runs `click13` and `click15` covered the original and extended renderers.
+   The latter verified text insertion and Backspace in a downloaded field.
+2. **Navigation timing added.** Both Workbench builds report guest time from
+   URL dispatch. NetSurf records document receipt, first layout and resource
+   completion. WebCore records the first completed paint. See the README for
+   commands and measurement boundaries.
+3. **Built-in HTTP path optimized.** Buffered copies handle fixed, chunked
+   and close-delimited bodies. A bounded gzip size hint avoids repeated
+   decoding when possible. Both HTTP clients passed the sanitizer tests,
+   including fallback after a rejected allocation.
+4. **Next migration checks.** Separate script execution, CSS parsing and
+   resource waits on larger pages. Verify HTTPS navigation, forms, keyboard
+   editing and recovery after renderer failure before changing the default.
+
+The same local redirect, HTML, external script, gzip CSS and PNG fixture
+ran in fresh QEMU guests. Times are cumulative milliseconds.
+
+| Run under build/spicenet | HTTP client | Document | First layout | Complete |
+| --- | --- | ---: | ---: | ---: |
+| speed1 | Original | 772 | 5388 | 5837 |
+| speed2 | Buffered | 548 | 4455 | 5092 |
+| speed3 | Original | 468 | 5030 | 5703 |
+| speed4 | Buffered | 526 | 4326 | 4919 |
+
+All four runs counted 9,135 Workbench reallocations and 3,574 moves.
+Mean completion fell from 5,770 to 5,006 ms. Two runs per build on a
+local fixture give a preliminary result. Public sites and TLS were outside
+this comparison.
+
+WebCore run `click16` passed the SDL desktop and keyboard checks and
+reported `paint_ms=40085` for the HTTP fixture. This single observation
+excludes renderer startup. Profiling the interval before the first
+stylesheet request is a priority for the next WebCore performance pass.
+
+### WebCore on the standard desktop, 2026-12-21
+
+The standard kernel accepts the WebCore image layout at /System/WebCore.
+Workbench detects the installed renderer on first opening SpiceNet and
+prefers WebCore for web URLs. The dedicated preview still auto-opens.
+The full desktop target installs the renderer and font alongside the
+ordinary applications on a separate 256 MiB image. Local HTML, help and
+disks without the renderer still use the built-in engine.
+
+The standard kernel and Workbench passed the built-in fixture without
+WebCore (speed5). The installed desktop passed SDL input (click17) and
+the headless test-desktop-webkit target (desktop-verify), including page
+navigation, scripts, text entry, deletion and scrolling. The local HTTP
+paint measurements were 35,642 and 19,438 ms respectively. The SDL run
+overlapped a build. Host load, display and input mode varied, so these
+observations cannot establish a change in engine performance.

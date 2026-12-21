@@ -5,12 +5,41 @@ CHERI QEMU smoke application evaluated JavaScript, completed a full collection,
 and evaluated a second script. See [the port status](STATUS.md) and
 [the purecap audit](PURECAP.md) for the tested boundary.
 
-## Try WebCore in SpiceNet
+## WebCore on the full Workbench desktop
+
+The ordinary kernel and Workbench support WebCore. SpiceNet checks for
+`/System/WebCore` when first opened. With the renderer installed, open
+SpiceNet from the dock and enter a URL while the worker starts. Without it,
+the built-in browser remains available. The existing 16 MiB disk is too
+small for the renderer and stays unchanged.
+
+Build and launch a separate 256 MiB desktop with the standard apps, WebCore
+and DejaVu Sans. Use an existing renderer to skip the WebKit build.
+
+```sh
+make run-desktop-webkit SPICENET_RENDERER=build/webcore-network/keyboard/webcore.bin
+```
+
+Omit the override to build the renderer from source. Use
+`make build-desktop-webkit` to install without launching or
+`make test-desktop-webkit` to test a copy of the desktop disk in QEMU.
+Both accept the same override. Close any emulator using the image before
+rebuilding. To start the already installed desktop without reinstalling,
+run the following command.
+
+```sh
+make run-installed DISK_IMAGE=build/spicenet/desktop-webkit.img
+```
+
+## Dedicated SpiceNet test desktop
 
 Run `make run-spicenet-webkit` to build the experimental desktop and open
-QEMU. Open SpiceNet from the Workbench dock and enter `about:webkit`.
-The browser loads `/System/WebCore` in a worker task on first use. The
-latest web address entered during startup is replayed when loading finishes.
+QEMU. The WebKit desktop uses SDL and an absolute pointer. SpiceNet opens
+automatically. If you close it, single-click SpiceNet on the desktop or dock
+to reopen it. The welcome window stays available while the browser loads `/System/WebCore` in a worker task. The status line under the address
+bar shows elapsed seconds. Click **Open the WebKit demo** or enter a URL
+while WebCore starts. The latest request opens when the renderer is ready.
+The demo is also available at `about:webkit`.
 Ending the session with `about:webkit/stop` requires a reboot to restart it.
 
 Use `make test-spicenet-webkit` for the automated desktop test. Both targets
@@ -18,12 +47,46 @@ create a fresh 160 MiB disk under `build/spicenet/run-*/` and leave the
 regular desktop and disk alone. To reuse an existing renderer, append
 `SPICENET_RENDERER=path/to/webcore.bin` to either command.
 
+The shared session keeps the original v3 page buffers at fixed offsets.
+Library version 2 appends keyboard data. Workbench checks the library
+version before sending a key, so cached version 1 renderers keep their
+mouse and navigation support. Look for `Browser: WebCore keyboard ready`
+in the run's `serial.log` to identify a keyboard-capable renderer.
+Click inside the page to give it keyboard focus. Tab stays with Workbench.
+The keyboard test uses the background color of a text field to verify
+insertion and deletion on the downloaded page.
+
+To test the actual SDL window with a private X display, use the same
+renderer and desktop you built for the interactive launcher. The test
+checks automatic launch, reopens the browser from both the desktop
+and dock, selects the demo during startup and runs
+the navigation and HTTP checks. Choose an unused output directory.
+
+```sh
+xvfb-run -a env SDL_VIDEODRIVER=x11 python3 tools/test_spicenet_webkit.py \
+  --qemu "$HOME/cheri/output/sdk/bin/qemu-system-riscv64cheri" \
+  --renderer build/webcore-network/spicenet/webcore.bin \
+  --frontend-input --output build/spicenet/frontend-$(date +%s)
+```
+
 ### Identify the engine and measure page loads
 
-The welcome page and the built-in fallback use NetSurf Hubbub, LibDOM,
-LibCSS and QuickJS. Once the live session is ready, SpiceNet sends HTTP
+The dedicated WebKit desktop opens a native LVGL welcome screen before
+the first frame. It needs no HTML parser or JavaScript runtime. The
+browser on disks without WebCore, built-in help, local HTML and fallback renderer still
+use NetSurf Hubbub, LibDOM, LibCSS and QuickJS. Once the live session
+is ready, SpiceNet sends HTTP
 and HTTPS navigation directly to WebCore. Downloaded pages run scripts
 in JavaScriptCore. The status bar shows `WebCore live session` after paint.
+
+Run `make test-spicenet-builtin` and `make test-spicenet-webkit` separately
+to exercise both browsers against the same local HTTP fixture. The tests
+print cumulative guest milliseconds from URL dispatch. NetSurf reports
+main document receipt (`document_ms`), first layout (`layout_ms`) and
+completion of the resource queue (`complete_ms`). WebCore reports the
+first completed renderer paint (`paint_ms`). These milestones exclude
+startup and the final LVGL screen update. Compare each engine with its
+own previous runs, since their resource scheduling differs.
 
 Run `make test-spicenet-webkit SPICENET_PROFILE=1` for a separate profiling
 build. The same flag works with `run-spicenet-webkit`. A supplied

@@ -416,15 +416,20 @@ def update_entries(image_path, state, items, *, remove=(), metadata=None, progre
     return installed
 
 
-def install(image_path, program_path):
+def install(image_path, program_path, renderer_path=None):
     program = open(program_path, "rb").read()
     if len(program) < 64:
         raise SystemExit("Workbench program is too small")
-    install_entries(image_path, [("Workbench", program)])
+    entries = [("Workbench", program)]
+    if renderer_path:
+        font = Path(__file__).resolve().parents[1] / "assets/fonts/DejaVuSans.ttf"
+        entries.extend([("System", None), ("System/WebCore", Path(renderer_path).read_bytes()),
+                        ("DejaVuSans.ttf", font.read_bytes())])
+    install_entries(image_path, entries)
     print(f"installed Workbench ({len(program)} bytes)")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        raise SystemExit("usage: install_workbench.py <disk-image> <workbench.bin>")
-    install(sys.argv[1], sys.argv[2])
+    if len(sys.argv) not in (3, 4):
+        raise SystemExit("usage: install_workbench.py <disk-image> <workbench.bin> [webcore.bin]")
+    install(*sys.argv[1:])

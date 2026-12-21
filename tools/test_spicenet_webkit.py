@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import time
 
@@ -16,6 +17,7 @@ def main():
     parser.add_argument('--desktop', type=Path, default=Path('build/spicenet'))
     engine = parser.add_mutually_exclusive_group(required=True)
     engine.add_argument('--renderer', type=Path)
+    engine.add_argument('--installed', type=Path, help='Copy a full desktop disk with WebCore installed')
     engine.add_argument('--builtin', type=Path, help='Standard Workbench binary for the NetSurf comparison')
     parser.add_argument('--output', type=Path, required=True, help='New directory for the disk and screenshots')
     parser.add_argument('--timeout', type=int, default=900)
@@ -32,15 +34,18 @@ def main():
     serial = work / 'serial.log'
     if args.interactive:
         print(f'Preparing a fresh SpiceNet disk in {work}', flush=True)
-    with disk.open('xb') as stream:
-        stream.truncate(160 * 1024 * 1024)
-    entries = [
-        ('Workbench', (args.builtin or args.desktop / 'workbench.bin').read_bytes()),
-        ('DejaVuSans.ttf', Path('assets/fonts/DejaVuSans.ttf').read_bytes()),
-    ]
-    if args.renderer:
-        entries.extend([('System', None), ('System/WebCore', args.renderer.read_bytes())])
-    install_entries(str(disk), entries)
+    if args.installed:
+        shutil.copyfile(args.installed, disk)
+    else:
+        with disk.open('xb') as stream:
+            stream.truncate(160 * 1024 * 1024)
+        entries = [
+            ('Workbench', (args.builtin or args.desktop / 'workbench.bin').read_bytes()),
+            ('DejaVuSans.ttf', Path('assets/fonts/DejaVuSans.ttf').read_bytes()),
+        ]
+        if args.renderer:
+            entries.extend([('System', None), ('System/WebCore', args.renderer.read_bytes())])
+        install_entries(str(disk), entries)
     command = [args.qemu, '-M', 'virt', '-m', '1G', '-smp', '2', '-accel', 'tcg,thread=single',
                '-cpu', 'any', '-monitor', 'stdio', '-serial', 'file:' + str(serial),
                '-bios', 'none', '-kernel', str(args.desktop / 'kernel.elf'), '-global', 'virtio-mmio.force-legacy=false',
@@ -71,7 +76,7 @@ def main():
                     time.sleep(.2)
                 frontend = QemuX11Input(640, 480, process.pid, absolute_motion=True)
             verify_preview(process, work, serial, deadline, standalone=True,
-                           builtin=args.builtin is not None, frontend=frontend)
+                           builtin=args.builtin is not None, installed=args.installed is not None, frontend=frontend)
         finally:
             if frontend:
                 frontend.close()
@@ -81,7 +86,7 @@ def main():
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
-    (work / 'result.json').write_text(json.dumps({'passed': True, 'renderer': str(args.renderer.resolve()) if args.renderer else 'builtin',
+    (work / 'result.json').write_text(json.dumps({'passed': True, 'renderer': str(args.renderer.resolve()) if args.renderer else ('installed' if args.installed else 'builtin'),
                                                  'serial_log': str(serial)}, indent=2) + '\n')
 
 

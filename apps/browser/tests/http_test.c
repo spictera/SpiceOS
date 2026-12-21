@@ -328,7 +328,6 @@ static void TestGrowth(void)
 		};
 		assert(HttpFetch(&io,"http://example.com/",grown[0],32,&result) == 0);
 		assert(result.length == 32769 && grown[0][32768] == 'x');
-#ifdef TEST_WEBCORE_HTTP
 		assert(body_growths == 1);
 		/* Reject the speculative reservation and require normal growth
 		 * to recover using the original buffer. */
@@ -342,7 +341,6 @@ static void TestGrowth(void)
 		io.context = &body_growths;
 		assert(HttpFetch(&io,"http://example.com/",grown[0],32,&result) == 0);
 		assert(body_growths > 1 && result.length == 32769 && grown[0][32768] == 'x');
-#endif
 		free(grown[0]);
 		free(grown[1]);
 	}

@@ -3,7 +3,7 @@
 import time
 
 
-def verify_preview(process, work, serial, deadline, *, standalone=False, builtin=False, frontend=None):
+def verify_preview(process, work, serial, deadline, *, standalone=False, builtin=False, installed=False, frontend=None):
     cursor = [320, 240]
 
     def command(text, delay=.2):
@@ -52,10 +52,15 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
         wait_for('Workbench: directory /')
         time.sleep(2)
     if standalone and not builtin:
-        # The WebKit desktop must present the browser before any input.
+        if installed:
+            # Standard Workbench starts the browser on demand from the dock.
+            if 'Workbench: opening SpiceNet' in serial.read_text(errors='replace'):
+                raise AssertionError('SpiceNet launched before desktop input')
+            click(554 - cursor[0], 432 - cursor[1])
         wait_for('Workbench: opening SpiceNet')
         wait_for('Browser: rendered about:welcome with native LVGL controls')
-        command(f'screendump "{work}/autostart.ppm"', 1)
+        first_frame = 'launched' if installed else 'autostart'
+        command(f'screendump "{work}/{first_frame}.ppm"', 1)
         if frontend:
             # Close and reopen with one desktop click during renderer startup.
             click(91 - cursor[0], 62 - cursor[1])
@@ -264,6 +269,21 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
         pixels = checked.read_bytes().split(b'\n', 3)[-1]
         if pixels[offset:offset + 240] != bytes.fromhex('14cedb') * 80:
             raise AssertionError('Scrolled checkbox did not toggle in place')
+        if installed:
+            navigate(final, 'about:help')
+            wait_for('Browser: WebCore painted about:help')
+            help_page = work / 'help.ppm'
+            paint_deadline = min(deadline, time.monotonic() + 15)
+            while time.monotonic() < paint_deadline:
+                command(f'screendump "{help_page}"', 1)
+                pixels = help_page.read_bytes().split(b'\n', 3)[-1]
+                if bytes.fromhex('154c79') * 200 in pixels:
+                    break
+            else:
+                raise AssertionError('WebCore help header missing from Workbench')
+            if 'with NetSurf Hubbub' in serial.read_text(errors='replace'):
+                raise AssertionError('Installed WebKit desktop unexpectedly used NetSurf')
+            final = 'about:help'
         navigate(final, 'about:webkit/stop')
     wait_for('Browser: closed WebCore session')
     print('PASS: WebCore live rendering, hit testing, history, long-page scrolling, HTTP navigation and checkbox clicks')
