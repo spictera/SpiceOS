@@ -86,14 +86,12 @@ static void *Load(const char *path,int *error)
 	ProgramImageHeader header;
 	size_t image_limit = PROGRAM_IMAGE_LIMIT;
 	uint64_t address = PROGRAM_LINK_ADDRESS;
-#ifdef SPICEOS_WEBKIT_BROWSER
 	// Only the installed renderer uses the large WebCore linker layout.
 	if(!strcmp(slot->path,PROGRAM_WEBCORE_PATH))
 	{
 		image_limit = 128u*1024u*1024u;
 		address = UINT64_C(0x20000);
 	}
-#endif
 
 	if(file_size < (int64_t)sizeof(header) ||
 		file_size > (int64_t)image_limit ||
@@ -119,13 +117,20 @@ static void *Load(const char *path,int *error)
 	uint64_t base = (MemAddress(allocation) + padding) & base_mask;
 	uint8_t *image = __builtin_cheri_bounds_set_exact(__builtin_cheri_address_set(allocation,base),capacity);
 	if(!__builtin_cheri_tag_get(image)) goto done;
-	memset(image,0,capacity);
+	/* The complete file is read below before publishing the entry point.
+	 * Only BSS and representability padding need explicit zeroing. */
+	memset(image + file_size,0,capacity - (size_t)file_size);
 
 	if(dos->SeekFile(file,0,0)) goto done;
 
 	for(size_t used = 0;used < (size_t)file_size;)
 	{
-		int64_t n = dos->ReadFile(file,image+used,file_size-used);
+		size_t remaining_bytes = (size_t)file_size - used;
+		/* ReadFile holds the DOS lock until the range request completes.
+		 * Release it between chunks of the large resident WebCore image. */
+		if(image_limit > PROGRAM_IMAGE_LIMIT && remaining_bytes > 1024u * 1024u)
+			remaining_bytes = 1024u * 1024u;
+		int64_t n = dos->ReadFile(file,image+used,remaining_bytes);
 		if(n <= 0) goto done;
 		used += n;
 	}
