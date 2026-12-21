@@ -2,6 +2,7 @@
 #include "session.h"
 #ifdef SPICEOS_LIVE_BROWSER
 #include "NavigationBudget.h"
+#include "PlainDocument.h"
 #endif
 #include "RendererProfile.h"
 #include "Element.h"
@@ -139,6 +140,8 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument)
 	profile.phase(fetchDocument ? "fetch" : "inline");
 #ifdef SPICEOS_LIVE_BROWSER
 	budget.phase(WC_PARSE);
+	if (plain)
+		html = plainDocument(html);
 #endif
 	auto configuration = pageConfigurationWithEmptyClients(std::nullopt, PAL::SessionID::defaultSessionID());
 	// EmptyClients starts with every sandbox restriction, including scripts.
