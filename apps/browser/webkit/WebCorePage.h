@@ -6,6 +6,9 @@
 #include "HTMLNames.h"
 #include "HTMLElement.h"
 #include "HTMLInputElement.h"
+#include "HTMLTextAreaElement.h"
+#include "PlatformKeyboardEvent.h"
+#include "EventHandler.h"
 #include <time.h>
 #include "Document.h"
 #include "DocumentLoader.h"
@@ -39,6 +42,24 @@
 #include <wtf/URL.h>
 
 using namespace WebCore;
+
+/* SpiceOS has no platform keyboard event source of its own. Reinterpret a
+ * combined KeyDown as RawKeyDown or Char, matching upstream's GTK rules. */
+void PlatformKeyboardEvent::disambiguateKeyDownEvent(Type type, bool backwardCompatibilityMode)
+{
+	ASSERT(m_type == PlatformEvent::Type::KeyDown);
+	ASSERT(type == Type::RawKeyDown || type == Type::Char);
+	m_type = type;
+	if (backwardCompatibilityMode)
+		return;
+	if (type == PlatformEvent::Type::RawKeyDown) 
+	{
+		m_text = String();
+		m_unmodifiedText = String();
+	} 
+	else
+		m_keyIdentifier = String();
+}
 
 static bool paint(LocalFrame& frame, uint32_t* pixels, int height, int width = WEBCORE_FRAME_WIDTH, int stride = WEBCORE_FRAME_WIDTH)
 {
@@ -80,8 +101,7 @@ static bool paintSession(LocalFrame& frame, WebCoreSession& session)
 
 static bool validViewport(const WebCoreSession& session)
 {
-	return session.width > 0 && session.width <= WEBCORE_MAX_WIDTH
-		&& session.height > 0 && session.height <= WEBCORE_MAX_HEIGHT;
+	return session.width > 0 && session.width <= WEBCORE_MAX_WIDTH && session.height > 0 && session.height <= WEBCORE_MAX_HEIGHT;
 }
 
 static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument)
@@ -172,6 +192,24 @@ static unsigned activateAtPoint(Page& page, WebCoreSession& session)
 			document->updateLayoutIgnorePendingStylesheets();
 			return paintSession(*frame, session) ? WC_PAINTED : WC_ERROR;
 		}
+		/* Text controls receive focus on click so typed keys reach them. */
+		if (input && input->isTextField())
+		{
+			input->focus();
+			if (frame->document() != document.get() || !frame->view())
+				return WC_ERROR;
+			document->updateLayoutIgnorePendingStylesheets();
+			return paintSession(*frame, session) ? WC_PAINTED : WC_ERROR;
+		}
+		auto* area = dynamicDowncast<HTMLTextAreaElement>(*element);
+		if (area)
+		{
+			area->focus();
+			if (frame->document() != document.get() || !frame->view())
+				return WC_ERROR;
+			document->updateLayoutIgnorePendingStylesheets();
+			return paintSession(*frame, session) ? WC_PAINTED : WC_ERROR;
+		}
 		if (!element->hasTagName(HTMLNames::aTag))
 			continue;
 		auto href = element->attributeWithoutSynchronization(HTMLNames::hrefAttr).string().utf8();
@@ -182,6 +220,115 @@ static unsigned activateAtPoint(Page& page, WebCoreSession& session)
 		return WC_LINK;
 	}
 	return WC_MISS;
+}
+
+/* The key name is the value PlatformKeyboardEvent::syntheticEventFromText
+ * understands (for example "a", "Enter" or "ArrowLeft"). */
+static bool dispatchKey(LocalFrame& frame, const String& name)
+{
+	auto keyDown = PlatformKeyboardEvent::syntheticEventFromText(PlatformEvent::Type::KeyDown, name);
+	if (!keyDown)
+		return false;
+	auto keyUp = PlatformKeyboardEvent::syntheticEventFromText(PlatformEvent::Type::KeyUp, name);
+	if (!keyUp)
+		return false;
+	bool handled = frame.eventHandler().keyEvent(*keyDown);
+	frame.eventHandler().keyEvent(*keyUp);
+	return handled;
+}
+
+static const char* keyEventName(unsigned key)
+{
+	switch (key)
+	{
+		case WC_KEY_BACKSPACE: return "Backspace";
+		case WC_KEY_DELETE:    return "Delete";
+		case WC_KEY_ENTER:     return "Enter";
+		case WC_KEY_TAB:       return "Tab";
+		case WC_KEY_ESCAPE:    return "Escape";
+		case WC_KEY_LEFT:      return "ArrowLeft";
+		case WC_KEY_RIGHT:     return "ArrowRight";
+		case WC_KEY_UP:        return "ArrowUp";
+		case WC_KEY_DOWN:      return "ArrowDown";
+		default:               return nullptr;
+	}
+}
+
+/* EmptyEditorClient supplies no platform editing commands. Apply the
+ * default edit only when the page did not consume the keyboard event. */
+static bool editControl(HTMLTextFormControlElement& control, unsigned key, const String& text)
+{
+	if (control.isDisabledFormControl() || control.hasAttribute(HTMLNames::readonlyAttr))
+		return false;
+	unsigned start = control.selectionStart();
+	unsigned end = control.selectionEnd();
+	auto value = control.value();
+	String replacement;
+	if (key == WC_KEY_TEXT)
+		replacement = text;
+	else if (key == WC_KEY_BACKSPACE || key == WC_KEY_DELETE) 
+	{
+		if (start == end) 
+		{
+			if (key == WC_KEY_BACKSPACE && start) 
+			{
+				--start;
+				if (start && U16_IS_TRAIL(value.get()[start]) && U16_IS_LEAD(value.get()[start - 1]))
+					--start;
+			} 
+			else if (key == WC_KEY_DELETE && end < value->length()) 
+			{
+				++end;
+				if (end < value->length() && U16_IS_LEAD(value.get()[end - 1]) && U16_IS_TRAIL(value.get()[end]))
+					++end;
+			} 
+			else
+				return false;
+		}
+		replacement = emptyString();
+	} 
+	else
+		return false;
+	if (control.setRangeText(replacement, start, end, "end"_s).hasException())
+		return false;
+	control.dispatchInputEvent();
+	return true;
+}
+
+static unsigned sendKeyAtFocus(Page& page, WebCoreSession& session)
+{
+	RefPtr frame = page.localMainFrame();
+	RefPtr document = frame ? frame->document() : nullptr;
+	if (!frame || !document || !frame->view())
+		return WC_ERROR;
+	String name;
+	if (session.key == WC_KEY_TEXT)
+	{
+		session.key_text[sizeof(session.key_text) - 1] = 0;
+		name = String::fromUTF8(std::span(session.key_text, strnlen(session.key_text, sizeof(session.key_text) - 1)));
+	}
+	else if (const char* mapped = keyEventName(session.key))
+		name = String::fromLatin1(mapped);
+	if (name.isEmpty())
+		return WC_MISS;
+	RefPtr focused = document->focusedElement();
+	if (!dispatchKey(*frame, name)) 
+	{
+		if (!focused || document->focusedElement() != focused.get() || frame->document() != document.get())
+			return WC_MISS;
+		auto* input = dynamicDowncast<HTMLInputElement>(*focused);
+		auto* area = dynamicDowncast<HTMLTextAreaElement>(*focused);
+		if (input && input->isTextField())
+			editControl(*input, session.key, name);
+		else if (area)
+			editControl(*area, session.key, name);
+		else
+			return WC_MISS;
+	}
+	if (frame->document() != document.get() || !frame->document() || !frame->view())
+		return WC_ERROR;
+	frame->document()->updateLayoutIgnorePendingStylesheets();
+	return paintSession(*frame, session) ? WC_PAINTED : WC_ERROR;
 }
 
 static void serve(WebCoreSession& session)
@@ -232,6 +379,9 @@ static void serve(WebCoreSession& session)
 			}
 			case WC_HIT:
 				result = page ? activateAtPoint(*page, session) : WC_MISS;
+				break;
+			case WC_KEY:
+				result = page ? sendKeyAtFocus(*page, session) : WC_MISS;
 				break;
 			default: 
 			{
