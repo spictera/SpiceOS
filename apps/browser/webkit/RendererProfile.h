@@ -33,7 +33,7 @@ static unsigned long profileMilliseconds()
 	return t.tv_sec * 1000UL + t.tv_nsec / 1000000;
 }
 
-// The port currently performs synchronous fetches on the renderer task.
+// The speculative stylesheet worker can inflate alongside the renderer.
 static unsigned long fetchTime;
 static unsigned long gzipTime;
 static unsigned fetchCount;
@@ -43,8 +43,8 @@ extern "C" int __wrap_BrowserGzipDecode(const void* input, size_t length, void* 
 {
 	auto start = profileMilliseconds();
 	int result = __real_BrowserGzipDecode(input, length, out, limit, written);
-	gzipTime += profileMilliseconds() - start;
-	++gzipCount;
+	__atomic_fetch_add(&gzipTime, profileMilliseconds() - start, __ATOMIC_RELAXED);
+	__atomic_fetch_add(&gzipCount, 1, __ATOMIC_RELAXED);
 	return result;
 }
 
@@ -59,9 +59,9 @@ extern "C" int __wrap_spiceOSFetchURL(const char* url, char** body, HttpResult* 
 
 class RendererProfile {
 	unsigned requests = fetchCount;
-	unsigned decodes = gzipCount;
+	unsigned decodes = __atomic_load_n(&gzipCount, __ATOMIC_RELAXED);
 	unsigned long fetching = fetchTime;
-	unsigned long decoding = gzipTime;
+	unsigned long decoding = __atomic_load_n(&gzipTime, __ATOMIC_RELAXED);
 	unsigned long start = profileMilliseconds();
 	unsigned calls = __atomic_load_n(&reallocCalls, __ATOMIC_RELAXED);
 	unsigned moves = __atomic_load_n(&reallocMoves, __ATOMIC_RELAXED);
@@ -71,9 +71,10 @@ public:
 		auto elapsed = profileMilliseconds() - start;
 		unsigned count = __atomic_load_n(&reallocCalls, __ATOMIC_RELAXED) - calls;
 		unsigned moved = __atomic_load_n(&reallocMoves, __ATOMIC_RELAXED) - moves;
+		RendererProfile next;
 		printf("WebCore profile %s ms=%lu realloc=%u moved=%u requests=%u fetch_ms=%lu gzip_calls=%u gzip_ms=%lu\n",
-			label, elapsed, count, moved, fetchCount - requests, fetchTime - fetching, gzipCount - decodes, gzipTime - decoding);
-		*this = RendererProfile { };
+			label, elapsed, count, moved, fetchCount - requests, fetchTime - fetching, next.decodes - decodes, next.decoding - decoding);
+		*this = next;
 	}
 };
 #else
