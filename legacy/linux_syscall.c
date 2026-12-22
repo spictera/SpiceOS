@@ -425,6 +425,10 @@ static void DispatchLinuxProcess(uint32_t registers[32], const LegacyGuestMemory
 			SetLinuxResult(registers, 1000);
 			break;
 		case LINUX_NR_SET_TID_ADDR:
+			/* Linux returns the caller's thread id, which musl stores as
+			 * pthread_self()->tid; returning 0 confuses its exit() guard. */
+			SetLinuxResult(registers, 1);
+			break;
 		case LINUX_NR_SET_ROBUST:
 			SetLinuxResult(registers, 0);
 			break;
