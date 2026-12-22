@@ -201,6 +201,11 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
         log = serial.read_text(errors='replace')
         timing = next(line for line in log.splitlines() if line.startswith('Browser: WebCore navigation '))
         print(timing)
+        if 'Browser: WebCore early preview ready' in log:
+            preview = next(line for line in log.splitlines() if line.startswith('Browser: WebCore preview_ms='))
+            if log.index(preview) >= log.index(timing) or request_log.count('/page/index.html') != 1:
+                raise AssertionError('Expected an early preview from the same document')
+            print(preview)
         if ' gzip_calls=' in log:
             # One document (including its redirect), CSS, image and script.
             # Only the stylesheet is gzipped. It must inflate in one pass.

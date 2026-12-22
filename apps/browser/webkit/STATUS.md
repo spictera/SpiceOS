@@ -2386,3 +2386,22 @@ stopped at nine while parsing and script processing continued past 205
 seconds. The screenshot shows the masthead and headlines. This confirms
 a first paint, not complete site functionality. The next performance step
 is to split parser and JavaScript timings and bound long-running scripts.
+
+### Revision 4 Plain mode on the installed desktop
+
+WebCore now sends decoded text and links directly to LVGL in batches.
+This removes the second HTML parse and full page layout from the native
+Plain path. The HTTP body reader also accepts reads up to 16 KiB.
+
+With a saved 960,212-byte gp.se response served over loopback HTTP, the
+previous Plain path spent 51.97 s in parsing and frame creation alone.
+First display took 68.62 s overall. Incremental WebCore rendering reduced
+that to 29.66 s. Native labels took 2.55 s on first navigation and 2.23 s
+on reload. Scrolling requested later batches and Help remained reachable.
+
+On live HTTPS the gp8 installed desktop run recorded 8.16 s to first
+display in Plain mode and extended the document on scroll. The earlier
+gp6 run recorded 59.1 s. Live content and host load can vary. The serial
+paint_ms counter starts at navigation dispatch and excludes renderer
+startup and final display refresh. These measurements cover Plain mode
+only. Full WebCore still runs page scripts and layout on one worker.

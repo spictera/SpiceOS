@@ -203,6 +203,7 @@ typedef struct {
 } WebCorePreview;
 
 static WebCoreSession *session;
+static int renderer_preview,preview_shown;
 static int renderer_keyboard,renderer_progress,webcore_plain,renderer_text;
 static lv_obj_t *reader_panel;
 static int reader_more,reader_appending;
@@ -252,6 +253,8 @@ static int LiveAvailable(void)
 		WebCoreLibrary *lib = OpenLibrary(WEBCORE_SESSION_NAME,1);
 		if(!lib)return 0;
 		// The renderer image remains resident even after it goes offline.
+		renderer_preview = lib->library.version >= WEBCORE_PREVIEW_VERSION;
+		if(renderer_preview)uart_puts("Browser: WebCore early preview ready\r\n");
 		renderer_text = lib->library.version >= WEBCORE_TEXT_VERSION;
 		if(renderer_text)uart_puts("Browser: WebCore native text ready\r\n");
 		renderer_progress = lib->library.version >= WEBCORE_PROGRESS_VERSION;
@@ -751,6 +754,8 @@ static void Navigate(const char *url,int mode,unsigned index)
 				__atomic_store_n(&session->skip_resources,0,__ATOMIC_RELAXED);
 				if(webcore_plain)uart_puts("Browser: WebCore Plain navigation\r\n");
 			}
+			preview_shown = 0;
+			if(renderer_preview)__atomic_store_n(&session->preview_ready,0,__ATOMIC_RELAXED);
 			webcore_navigation = 1;
 			RequestWebCore(renderer_text && webcore_plain ? WC_READ_TEXT : WC_NAVIGATE);
 			return;
@@ -910,7 +915,7 @@ static void ReaderClosed(lv_event_t *event)
 
 /* WebCore returns decoded text and hrefs. Keep LVGL objects independent
  * of the session buffer so the worker can fill it again while scrolling. */
-static void DisplayReaderBatch(int first,int more)
+static void DisplayReaderBatch(int first,int more,int preview)
 {
 	if(first)
 	{
@@ -929,10 +934,11 @@ static void DisplayReaderBatch(int first,int more)
 	static lv_font_t font;
 	font = lv_font_montserrat_16;
 	font.fallback = LV_FONT_DEFAULT;
+	if(preview)
+		lv_label_set_text(lv_label_create(reader_panel),"Text preview - loading full page...");
 	for(unsigned i=0;i<session->text.count && i<WEBCORE_TEXT_ROWS;i++)
 	{
-		session->text.rows[i].text[sizeof(session->text.rows[i].text)-1] = 0;
-		session->text.rows[i].href[sizeof(session->text.rows[i].href)-1] = 0;
+		if(!memchr(session->text.rows[i].text,0,sizeof(session->text.rows[i].text)))continue;
 		const char *href = session->text.rows[i].href;
 		lv_obj_t *label = lv_label_create(reader_panel);
 		lv_obj_set_width(label,lv_pct(100));
@@ -940,7 +946,7 @@ static void DisplayReaderBatch(int first,int more)
 		lv_obj_set_style_text_color(label,lv_color_hex(0x102845),0);
 		lv_label_set_text(label,session->text.rows[i].text);
 		char resolved[HTTP_URL_SIZE];
-		if(!*href || *href=='#' || HttpResolveURL(first ? session->url : history[history_index],href,resolved))continue;
+		if(preview || !memchr(href,0,sizeof(session->text.rows[i].href)) || !*href || *href=='#' || HttpResolveURL(first ? session->url : history[history_index],href,resolved))continue;
 		char *url = malloc(strlen(resolved)+1);
 		if(!url)continue;
 		strcpy(url,resolved);
@@ -960,6 +966,15 @@ static void PollWebCore(void)
 	if((state==WC_NAVIGATE || state==WC_READ_TEXT) && renderer_progress && webcore_navigation)
 	{
 		unsigned elapsed = (NavigationTime()-navigation_start)/1000;
+		if(renderer_preview && state==WC_NAVIGATE && !preview_shown && !queued_url[0] &&
+		   elapsed && __atomic_load_n(&session->preview_ready,__ATOMIC_ACQUIRE))
+		{
+			preview_shown = 1;
+			DisplayReaderBatch(1,0,1);
+			char line[80];
+			lv_snprintf(line,sizeof(line),"Browser: WebCore preview_ms=%u\r\n",NavigationTime()-navigation_start);
+			uart_puts(line);
+		}
 		if(elapsed != progress_second)
 		{
 			static const char *phases[] = {"Downloading HTML","Parsing HTML and scripts","Fetching resources","Layout","Painting"};
@@ -984,7 +999,7 @@ static void PollWebCore(void)
 	reader_appending = 0;
 	if(text_result)
 	{
-		DisplayReaderBatch(!appended,state==WC_TEXT);
+		DisplayReaderBatch(!appended,state==WC_TEXT,0);
 		if(appended)uart_puts("WebCore Plain extended document\r\n");
 		state = WC_PAINTED;
 	}
@@ -1041,6 +1056,7 @@ static void PollWebCore(void)
 	{
 		free(pending_preview);
 		pending_preview = NULL;
+		if(preview_shown && reader_panel)BrowserPageClear(page);
 		Status("WebCore could not render this page.");
 		uart_puts("Browser: WebCore page failed\r\n");
 	}

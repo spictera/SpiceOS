@@ -22,7 +22,7 @@ make run-desktop-webkit SPICENET_RENDERER=build/webcore-network/keyboard/webcore
 
 Omit the override to build the renderer from source. Use
 `make build-desktop-webkit` to install without launching or
-`make test-desktop-webkit` to test a copy of the desktop disk in QEMU.
+`make test-desktop-webkit` to test the disk in a temporary QEMU snapshot.
 Both accept the same override. Close any emulator using the image before
 rebuilding. To start the already installed desktop without reinstalling,
 run the following command.
@@ -35,7 +35,25 @@ After installing the full WebKit image, `make run` prefers it when present.
 An explicit `DISK_IMAGE` still takes precedence. The small-disk desktop
 continues to work with `make run-standalone`.
 
+### CPU usage under CHERI QEMU
+
+The browser UI and the SpiceNet.WebCore worker are separate guest tasks.
+The kernel parks harts numbered 2 and above (`MAX_HARTS` in
+`exec/smp_config.h`). The installed desktop requests four harts by default.
+Use `QEMU_SMP=2` to match the browser tests. Both guest harts share one
+host execution thread. Keep `-accel tcg,thread=single` with this CHERI QEMU
+build because its tagged memory implementation is unsafe under MTTCG.
+
 ### Slow pages and Plain mode
+
+Revision 5 adds a read-only text preview to full mode. If navigation is
+still running after one second, Workbench can show up to 24 text rows
+from the first 256 KiB of decoded HTML. Pages without usable text in
+that prefix skip the preview. It ignores CSS visibility and script changes.
+Wait for the interactive page before following links. The preview and
+full parser share the same download. The serial log records `preview_ms`
+and `paint_ms` from dispatch, excluding browser startup. The full-mode
+`resources` timer overlaps the parser, script and layout timings.
 
 Use the **Plain** toolbar button before entering a URL to request a
 text-and-links view. The highlighted button stays selected for web
@@ -44,10 +62,12 @@ in the selected mode. A click during a network load queues a reload and
 asks WebCore to skip remaining subresources. This cannot preempt JavaScript,
 layout, painting or a network request already in progress.
 
-The version 3 renderer library logs `Browser: WebCore Plain mode ready`.
-Older renderer binaries need rebuilding for this feature. Plain uses the
-WebCore tokenizer and a simplified document with scripts and external
-resources disabled. Pages that generate content in JavaScript may have
+Revision 4 logs `Browser: WebCore native text ready`. WebCore downloads
+the HTML and tokenizes it into batches of up to 24 UTF-8 text and link
+records. Workbench displays them with LVGL and requests more as you
+scroll, without downloading the document again. Revision 3 uses a
+simplified WebCore document instead. Both paths skip scripts, images and
+external stylesheets. Pages that generate content in JavaScript may have
 little readable text. Full mode stops starting new subresource requests
 after spending 45 seconds in those fetches. This budget excludes the main
 document, CPU work and the time by which the last request exceeds the

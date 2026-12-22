@@ -49,7 +49,7 @@ def serve(request_log=None):
             b'<input id="toggle" type="checkbox" aria-label="Toggle color">'
             b'<input id="edit" type="text" placeholder="Type">'
             b'<input id="deep" type="checkbox" aria-label="End of document">'
-            b'<script src="toggle.js"></script>')
+            b'<script src="toggle.js"></script><p>Preview text</p>')
     # Require binary addition at load and a multi-part string with a number on click.
     # Mutating one instance must leave the other instance of the same literal intact.
     script = (b'var keys=function(){return ["title","className"];};'
