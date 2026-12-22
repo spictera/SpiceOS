@@ -98,6 +98,29 @@ typedef struct LegacyHostServices {
 	int      (*munmap)         (void *owner, uint32_t address, uint32_t length);
 	int      (*mprotect)       (void *owner, uint32_t address, uint32_t length, uint32_t protection);
 
+	/* Linux process services: pipe, fork, execve, wait4, getppid.
+	 *
+	 * A SpiceOS compartment is one process: one bounded arena capability. fork
+	 * therefore clones the arena into a new compartment with its own capability
+	 * (there is no shared writable region between parent and child); a pipe is
+	 * a host-side buffer object referenced by handles, never shared memory.
+	 *
+	 *   pipe(owner, fds[2])   -> 0 or -errno; fds[0]=read end, fds[1]=write end
+	 *   dup2(owner, old, new) -> new handle or -errno
+	 *   fork(owner)           -> child pid in the parent, or -errno
+	 *   wait4(owner, pid, &status, options) -> pid or -errno
+	 *   execve(owner, path, argv, envp) -> only returns on failure (-errno)
+	 *   getppid(owner)        -> parent pid
+	 *
+	 * All may be NULL when the personality has no process support; the
+	 * dispatcher then returns -ENOSYS. */
+	int64_t  (*pipe)           (void *owner, int fds[2]);
+	int      (*dup2)           (void *owner, int old_handle, int new_handle);
+	int      (*fork)           (void *owner);
+	int      (*wait4)          (void *owner, int pid, int *status, int options);
+	int      (*execve)         (void *owner, const char *path, char *const argv[], char *const envp[]);
+	int      (*getppid)        (void *owner);
+
 	/* lifecycle */
 
 	int      (*exit)           (void *owner, int code);
