@@ -70,6 +70,8 @@ typedef struct LegacyHostState {
 	uint32_t port_count;
 	DOSFile_t *files[LEGACY_MAX_FILES];
 	uint32_t file_count;
+	DOSDirectory_t *directories[LEGACY_MAX_FILES];
+	uint32_t directory_count;
 	DOSLibrary_t *dos;
 	uint32_t library_count;
 	uint32_t heap_cursor; /* offset from LEGACY_BASE_ADDRESS */
@@ -407,6 +409,68 @@ static int HostCreateDir(void *owner, const char *path)
 	DOSLibrary_t *dos = LegacyDos(state);
 	return dos ? dos->CreateDir(path) : -1;
 }
+static int HostDeleteDir(void *owner, const char *path)
+{
+	LegacyHostState_t *state = (LegacyHostState_t *)owner;
+	DOSLibrary_t *dos = LegacyDos(state);
+	return dos ? dos->DeleteDir(path) : -1;
+}
+
+/* Directory handles are indices into the state's directory table; the guest
+ * receives HOST_DIR_BASE + index so they cannot collide with file handles. */
+#define HOST_DIR_BASE 0x1000
+
+static int HostOpenDir(void *owner, const char *path)
+{
+	LegacyHostState_t *state = (LegacyHostState_t *)owner;
+	DOSLibrary_t *dos = LegacyDos(state);
+	if (!dos || state->directory_count >= LEGACY_MAX_FILES)
+		return -1;
+	DOSDirectory_t *directory = dos->OpenDir(path);
+	if (!directory)
+		return -1;
+	state->directories[state->directory_count++] = directory;
+	return (int)(HOST_DIR_BASE + state->directory_count - 1u);
+}
+
+static int HostReadDir(void *owner, int handle, char *name, size_t capacity)
+{
+	LegacyHostState_t *state = (LegacyHostState_t *)owner;
+	DOSLibrary_t *dos = LegacyDos(state);
+	if (!dos || handle < HOST_DIR_BASE ||
+		(uint32_t)(handle - HOST_DIR_BASE) >= state->directory_count)
+		return -1;
+	DOSDirectory_t *directory = state->directories[handle - HOST_DIR_BASE];
+	if (!directory)
+		return 0;
+	SpiceFSFileInfo_t entry;
+	int result = dos->ReadDir(directory, &entry);
+	if (result <= 0)
+		return result; /* 0 = end of directory, negative = error */
+	if (!capacity) return -1;
+	size_t length = 0;
+	while (entry.name[length] && length + 1 < capacity) length++;
+	for (size_t i = 0; i < length; i++) name[i] = entry.name[i];
+	name[length] = 0;
+	return 1;
+}
+
+static int HostStatPath(void *owner, const char *path, uint32_t *mode, uint64_t *size)
+{
+	LegacyHostState_t *state = (LegacyHostState_t *)owner;
+	DOSLibrary_t *dos = LegacyDos(state);
+	if (!dos || !dos->Inspect)
+		return -1;
+	SpiceFSMetadata_t metadata;
+	uint64_t file_size = 0;
+	bool is_directory = false;
+	if (dos->Inspect(path, &metadata, &file_size, &is_directory) < 0)
+		return -2; /* ENOENT */
+	if (mode) *mode = (is_directory ? 0040000u : 0100000u) | 0600u;
+	if (size) *size = file_size;
+	return 0;
+}
+
 static int HostChangeDir(void *owner, const char *path)
 {
 	LegacyHostState_t *state = (LegacyHostState_t *)owner;
@@ -582,6 +646,10 @@ static LegacyHostServices_t MakeServices(LegacyHostState_t *state)
 	services.close_file      = HostCloseFile;
 	services.delete_file     = HostDeleteFile;
 	services.create_dir      = HostCreateDir;
+	services.delete_dir      = HostDeleteDir;
+	services.open_dir        = HostOpenDir;
+	services.read_dir        = HostReadDir;
+	services.stat_path       = HostStatPath;
 	services.change_dir      = HostChangeDir;
 	services.get_current_dir = HostGetCurrentDir;
 	services.check_access    = HostCheckAccess;

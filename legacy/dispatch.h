@@ -61,6 +61,15 @@ typedef struct LegacyHostServices {
 	int      (*close_file)     (void *owner, int handle);
 	int      (*delete_file)    (void *owner, const char *path);
 	int      (*create_dir)     (void *owner, const char *path);
+	int      (*delete_dir)     (void *owner, const char *path);
+	/* Directory enumeration (Linux getdents64). open_dir returns a handle
+	 * (closed via close_file) or a negative error; read_dir fills `name` with
+	 * the next entry name and returns 1, 0 at end, or a negative error. */
+	int      (*open_dir)       (void *owner, const char *path);
+	int      (*read_dir)       (void *owner, int handle, char *name, size_t capacity);
+	/* stat_path fills the POSIX st_mode and size for `path`; returns 0 or a
+	 * negative error. Used by Linux fstatat/stat so directories report S_IFDIR. */
+	int      (*stat_path)      (void *owner, const char *path, uint32_t *mode, uint64_t *size);
 	int      (*change_dir)     (void *owner, const char *path);
 	int      (*get_current_dir)(void *owner, char *buffer, size_t capacity);
 	int      (*check_access)   (void *owner, const char *path, uint8_t permissions);
