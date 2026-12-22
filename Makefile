@@ -144,7 +144,6 @@ EXEC_SOURCES = $(MEMORY_SOURCES) \
 	exec/SignalHart.c \
 	exec/RestoreTimerInterrupts.c \
 	exec/Unlock.c \
-	exec/legacy_isa.c \
 
 EXEC_H = \
 	exec/task_join.h \
@@ -163,12 +162,21 @@ EXEC_H = \
 	exec/memory_page.h \
 	exec/memory_internal.h \
 	exec/memory_capability.h \
-	exec/legacy_compat.h \
-	exec/legacy_elf.h \
-	exec/legacy_isa.h \
-	libraries/linux_syscall.h
+	exec/legacy_compat.h
 
 EXEC_OBJECTS = $(patsubst $(EXEC_DIR)/%.c,$(EXEC_BUILD)/%.o,$(EXEC_SOURCES))
+
+# Hybrid legacy-RISC-V compartment implementation. The library definition
+# (the public LegacyLibrary_t header) lives in libraries/legacy_library.h; the
+# code lives here under legacy/.
+LEGACY_DIR = legacy
+LEGACY_BUILD = build/legacy
+LEGACY_SOURCES = legacy/library.c \
+	legacy/dispatch.c \
+	legacy/linux_syscall.c \
+	legacy/legacy_isa.c
+
+LEGACY_OBJECTS = $(patsubst $(LEGACY_DIR)/%.c,$(LEGACY_BUILD)/%.o,$(LEGACY_SOURCES))
 
 DEVICE_SOURCES = \
 	devices/EnumerateVirtioDevices.c \
@@ -389,7 +397,7 @@ kernel.o: kernel.c services/filesystem_service.h exec/types.h exec/ctx_offsets.h
 trap_c.o: trap_c.c $(EXEC_H)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-KERNEL_OBJECTS = build/installer/package.o $(EXEC_OBJECTS) $(DEVICE_OBJECTS) $(SERVICE_OBJECTS) $(FILESYSTEM_CLIENT_OBJECT) $(WORKBENCH_BUILD)/load.o boot.o kernel.o trap.o trap_c.o exec.o build/libraries/device_library.o build/libraries/dos_library.o build/libraries/display_library.o kernel_string.o build/libc/string.o build/libraries/network_library.o build/libraries/location_library.o build/libraries/program_library.o build/libraries/legacy_library.o build/libraries/legacy_dispatch.o build/libraries/linux_syscall.o build/networking/client.o
+KERNEL_OBJECTS = build/installer/package.o $(EXEC_OBJECTS) $(DEVICE_OBJECTS) $(SERVICE_OBJECTS) $(FILESYSTEM_CLIENT_OBJECT) $(WORKBENCH_BUILD)/load.o boot.o kernel.o trap.o trap_c.o exec.o build/libraries/device_library.o build/libraries/dos_library.o build/libraries/display_library.o kernel_string.o build/libc/string.o build/libraries/network_library.o build/libraries/location_library.o build/libraries/program_library.o $(LEGACY_OBJECTS) build/networking/client.o
 
 build/installer/package.o: installer/package.c installer/package.h libraries/dos_library.h
 	mkdir -p $(@D)
@@ -744,15 +752,19 @@ build/libraries/program_library.o: libraries/program_library.c libraries/program
 	mkdir -p $(@D)
 	$(CC) $(CFLAGS) -fno-builtin -MMD -MP -c $< -o $@
 
-build/libraries/legacy_library.o: libraries/legacy_library.c libraries/legacy_library.h libraries/legacy_dispatch.h libraries/linux_syscall.h exec/legacy_compat.h exec/legacy_elf.h exec/legacy_isa.h libraries/dos_library.h exec/execbase.h
+$(LEGACY_BUILD)/library.o: legacy/library.c libraries/legacy_library.h legacy/dispatch.h legacy/linux_syscall.h exec/legacy_compat.h legacy/legacy_elf.h legacy/legacy_isa.h libraries/dos_library.h exec/execbase.h
 	mkdir -p $(@D)
 	$(CC) $(CFLAGS) -fno-builtin -MMD -MP -c $< -o $@
 
-build/libraries/linux_syscall.o: libraries/linux_syscall.c libraries/linux_syscall.h libraries/legacy_dispatch.h exec/legacy_compat.h
+$(LEGACY_BUILD)/linux_syscall.o: legacy/linux_syscall.c legacy/linux_syscall.h legacy/dispatch.h exec/legacy_compat.h
 	mkdir -p $(@D)
 	$(CC) $(CFLAGS) -fno-builtin -MMD -MP -c $< -o $@
 
-build/libraries/legacy_dispatch.o: libraries/legacy_dispatch.c libraries/legacy_dispatch.h exec/legacy_compat.h
+$(LEGACY_BUILD)/dispatch.o: legacy/dispatch.c legacy/dispatch.h exec/legacy_compat.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -fno-builtin -MMD -MP -c $< -o $@
+
+$(LEGACY_BUILD)/legacy_isa.o: legacy/legacy_isa.c legacy/legacy_isa.h exec/legacy_compat.h
 	mkdir -p $(@D)
 	$(CC) $(CFLAGS) -fno-builtin -MMD -MP -c $< -o $@
 
@@ -1217,26 +1229,26 @@ test-gesture-preferences-host:
 .PHONY: test-legacy-compat-host
 test-legacy-compat-host:
 	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -iquote . tools/test_legacy_compat_host.c exec/legacy_isa.c -o build/tests/test-legacy-compat
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -iquote . tools/test_legacy_compat_host.c legacy/legacy_isa.c -o build/tests/test-legacy-compat
 	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-legacy-compat
 .PHONY: test-legacy-dispatch-host
 test-legacy-dispatch-host:
 	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -iquote . tools/test_legacy_dispatch_host.c libraries/legacy_dispatch.c -o build/tests/test-legacy-dispatch
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -iquote . tools/test_legacy_dispatch_host.c legacy/dispatch.c -o build/tests/test-legacy-dispatch
 	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-legacy-dispatch
 .PHONY: test-legacy-compat
 test-legacy-compat: test-legacy-compat-host test-legacy-dispatch-host
 .PHONY: test-legacy-e2e-host
 test-legacy-e2e-host:
 	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -iquote . tools/test_legacy_e2e_host.c exec/legacy_isa.c libraries/legacy_dispatch.c libraries/linux_syscall.c -o build/tests/test-legacy-e2e
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -iquote . tools/test_legacy_e2e_host.c legacy/legacy_isa.c legacy/dispatch.c legacy/linux_syscall.c -o build/tests/test-legacy-e2e
 	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-legacy-e2e
 .PHONY: test-legacy-e2e
 test-legacy-e2e: test-legacy-e2e-host
 .PHONY: test-linux-syscall-host
 test-linux-syscall-host:
 	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -iquote . tools/test_linux_syscall_host.c libraries/legacy_dispatch.c libraries/linux_syscall.c -o build/tests/test-linux-syscall
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -iquote . tools/test_linux_syscall_host.c legacy/dispatch.c legacy/linux_syscall.c -o build/tests/test-linux-syscall
 	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-linux-syscall
 .PHONY: test-legacy-compat
 test-legacy-compat: test-legacy-compat-host test-legacy-dispatch-host test-linux-syscall-host
@@ -1264,9 +1276,9 @@ build/tests/linux-sample.o: tools/legacy_samples/linux_stack_sample.c tools/lega
 build/tests/linux-sample.elf: build/tests/linux-sample.o tools/legacy_samples/linux_sample.ld
 	$(RV32_LD) -m elf32lriscv -T tools/legacy_samples/linux_sample.ld $< -o $@
 
-build/tests/run-legacy-sample: tools/run_legacy_sample_host.c exec/legacy_isa.c libraries/legacy_dispatch.c libraries/linux_syscall.c
+build/tests/run-legacy-sample: tools/run_legacy_sample_host.c legacy/legacy_isa.c legacy/dispatch.c legacy/linux_syscall.c
 	mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -O1 -iquote . tools/run_legacy_sample_host.c exec/legacy_isa.c libraries/legacy_dispatch.c libraries/linux_syscall.c -o $@
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -O1 -iquote . tools/run_legacy_sample_host.c legacy/legacy_isa.c legacy/dispatch.c legacy/linux_syscall.c -o $@
 
 # A "chat app" Linux-personality sample: a real application shaped like a
 # Slack-like CLI, using brk() heap, file reads and a transcript log.
