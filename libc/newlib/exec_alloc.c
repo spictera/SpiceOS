@@ -48,7 +48,12 @@ static void *Allocate(struct _reent *context, size_t bytes, size_t alignment)
 	Allocation *header = (Allocation *)payload - 1;
 	header->base = base;
 	header->bytes = bytes;
+	/* For ordinary allocations, retain the unused tail of the alignment
+	 * allowance. It is already inside the requested Exec capability.
+	 * Keep explicit over-alignment and page-rounded size contracts intact. */
 	header->capacity = capacity;
+	if (alignment == _Alignof(max_align_t))
+		header->capacity += alignment - 1 - padding;
 	header->alignment = alignment;
 	return payload;
 }
