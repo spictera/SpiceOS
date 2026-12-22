@@ -40,9 +40,14 @@ class PlainDocument {
 	bool finished = false;
 	bool atBreak = true;
 public:
-	explicit PlainDocument(const String& html)
+	PlainDocument() = default;
+	void append(const String& html)
 	{
 		input.appendToEnd(WebCore::SegmentedString(html));
+	}
+	explicit PlainDocument(const String& html)
+	{
+		append(html);
 		input.markEndOfFile();
 	}
 
@@ -178,7 +183,7 @@ public:
 			if (out.length() >= 1200 && !start)
 				return out.toString();
 		}
-		finished = true;
+		finished = input.haveSeenEndOfFile();
 		return out.toString();
 	}
 };
