@@ -321,8 +321,9 @@ static int Byte(Reader *r)
 
 /* Consume only the requested body range. Leave chunk delimiters and
  * subsequent headers in the reader even when they share the last read. */
-static int ReadBody(Reader *r,char *out,size_t bytes)
+static int ReadBody(Reader *r,char *base,size_t offset,size_t bytes,HttpPrefix *prefix)
 {
+	char *out = base + offset;
 	while(bytes)
 	{
 		/* Read large body ranges straight into their reserved destination.
@@ -336,15 +337,18 @@ static int ReadBody(Reader *r,char *out,size_t bytes)
 			if((size_t)n > request)return HTTP_EIO;
 			out += n;
 			bytes -= n;
-			continue;
 		}
-		if(!Buffered(r)) return r->error ? r->error : HTTP_EPROTOCOL;
-		size_t n = r->end - r->pos;
-		if(n > bytes)n = bytes;
-		memcpy(out,r->bytes + r->pos,n);
-		r->pos += n;
-		out += n;
-		bytes -= n;
+		else
+		{
+			if(!Buffered(r)) return r->error ? r->error : HTTP_EPROTOCOL;
+			size_t n = r->end - r->pos;
+			if(n > bytes)n = bytes;
+			memcpy(out,r->bytes + r->pos,n);
+			r->pos += n;
+			out += n;
+			bytes -= n;
+		}
+		if(*prefix && !(*prefix)(base,(size_t)(out-base))) *prefix = NULL;
 	}
 	return 0;
 }
@@ -696,6 +700,8 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 		return 0;
 
 	int gzip = !strcasecmp(result->encoding,"gzip") || !strcasecmp(result->encoding,"x-gzip");
+	HttpPrefix prefix = !script && !gzip && result->status == 200 &&
+		!strcasecmp(result->content_type,"text/html") ? io->prefix : NULL;
 	char *received = gzip ? (char *)io->encoded : body;
 	size_t receive_limit=gzip?io->encoded_capacity:cap;
 
@@ -732,7 +738,7 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 				} while(line[0]);
 				break;
 			}
-			e = ReadBody(&r,received + result->length,bytes);
+			e = ReadBody(&r,received,result->length,bytes,&prefix);
 			if(e)return e;
 			result->length += bytes;
 			if(Byte(&r) != '\r' || Byte(&r) != '\n') return HTTP_EPROTOCOL;
@@ -744,7 +750,7 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 
 		if(e)return e;
 
-		e = ReadBody(&r,received,length);
+		e = ReadBody(&r,received,0,length,&prefix);
 		if(e)return e;
 		result->length = length;
 	}
@@ -759,6 +765,7 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 			memcpy(received + result->length,r.bytes + r.pos,n);
 			r.pos += n;
 			result->length += n;
+			if(prefix && !prefix(received,result->length)) prefix = NULL;
 		}
 		if(r.error)return r.error;
 	}

@@ -24,6 +24,9 @@ typedef struct HttpURL {
 } HttpURL;
 
 /* Transport owns one connection. read/write return byte counts or negative errors. */
+/* Borrowed cumulative HTML prefix. Never retain the pointer across reads.
+ * Return zero to stop observing. The final HTTP result may still fail. */
+typedef int (*HttpPrefix)(const char *,size_t);
 typedef struct HttpTransport {
 	void *context;
 	int subresource; /* WebCore CSS, classic scripts and binary images. */
@@ -40,6 +43,7 @@ typedef struct HttpTransport {
 	/* Optional growth; preserve existing bytes and reserve capacity+1 bytes.
 	 * The callback owns and tracks the updated buffer; body is passed by value. */
 	int (*reserve)(void *,int encoded,char **buffer,size_t *capacity,size_t minimum);
+	HttpPrefix prefix;
 } HttpTransport;
 
 typedef struct HttpResult { 
