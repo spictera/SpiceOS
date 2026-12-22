@@ -58,6 +58,7 @@
 #define LINUX_NR_OPENAT         56
 #define LINUX_NR_CLOSE          57
 #define LINUX_NR_GETDENTS64     61
+#define LINUX_NR_STATX          291
 
 /* Linux errno values (subset; negative values are placed in a0). */
 #define LINUX_ENOENT            2
@@ -69,6 +70,14 @@
 #define LINUX_EMFILE            24
 #define LINUX_ENOSYS            38
 #define LINUX_ENOTDIR           20
+#define LINUX_ENOTEMPTY         39
+/* getdents64 d_type values. */
+#define LINUX_DT_UNKNOWN        0
+#define LINUX_DT_FIFO           1
+#define LINUX_DT_CHR            2
+#define LINUX_DT_DIR            4
+#define LINUX_DT_REG            8
+#define LINUX_DT_LNK            10
 #define LINUX_EISDIR            21
 #define LINUX_EEXIST            17
 #define LINUX_ENOSPC            28
@@ -85,6 +94,7 @@
 #define LINUX_O_TRUNC           01000
 #define LINUX_O_APPEND          02000
 #define LINUX_O_NONBLOCK        04000
+#define LINUX_O_DIRECTORY       0200000
 #define LINUX_O_CLOEXEC         02000000
 
 #define LINUX_AT_FDCWD          (-100)

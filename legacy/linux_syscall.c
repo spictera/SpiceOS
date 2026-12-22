@@ -79,8 +79,6 @@ static void DispatchLinuxFile(uint32_t registers[32], const LegacyGuestMemory_t 
 	uint32_t a0 = LinuxArg(registers, 10);
 	uint32_t a1 = LinuxArg(registers, 11);
 	uint32_t a2 = LinuxArg(registers, 12);
-	uint32_t a3 = LinuxArg(registers, 13);
-	uint32_t a4 = LinuxArg(registers, 14);
 	char path[LINUX_PATH_LIMIT];
 
 	switch (number)
@@ -103,6 +101,17 @@ static void DispatchLinuxFile(uint32_t registers[32], const LegacyGuestMemory_t 
 			if (!LegacyGuestCopyString(guest, a1, path, sizeof(path)))
 			{ 
 				SetLinuxErrno(registers, LINUX_EFAULT); 
+				break; 
+			}
+			/* opendir() opens with O_DIRECTORY; route that to the directory
+			 * callback so getdents64() can enumerate it. */
+			if ((a2 & LINUX_O_DIRECTORY) && services->open_dir)
+			{
+				int handle = services->open_dir(services->owner, path);
+				if (handle < 0)
+					SetLinuxErrno(registers, LinuxErrnoFromHost(handle));
+				else
+					SetLinuxResult(registers, handle);
 				break; 
 			}
 			int handle = services->open_file(services->owner, path, (uint32_t)LinuxOpenFromFlags(a2));
@@ -265,22 +274,24 @@ static void DispatchLinuxFile(uint32_t registers[32], const LegacyGuestMemory_t 
 			}
 		case LINUX_NR_UNLINKAT:
 		{
-			if (!services->delete_file) 
-			{ 
-				SetLinuxErrno(registers, LINUX_ENOSYS); 
-				break; 
+			int removing_dir = (a2 & LINUX_AT_REMOVEDIR) != 0;
+			if (removing_dir ? !services->delete_dir : !services->delete_file)
+			{
+				SetLinuxErrno(registers, LINUX_ENOSYS);
+				break;
 			}
-			if ((int32_t)a0 != LINUX_AT_FDCWD) 
-			{ 
-				SetLinuxErrno(registers, LINUX_EINVAL); 
-				break; 
+			if ((int32_t)a0 != LINUX_AT_FDCWD)
+			{
+				SetLinuxErrno(registers, LINUX_EINVAL);
+				break;
 			}
 			if (!LegacyGuestCopyString(guest, a1, path, sizeof(path)))
-			{ 
-				SetLinuxErrno(registers, LINUX_EFAULT); 
-				break; 
+			{
+				SetLinuxErrno(registers, LINUX_EFAULT);
+				break;
 			}
-			int result = services->delete_file(services->owner, path);
+			int result = removing_dir ? services->delete_dir(services->owner, path)
+				: services->delete_file(services->owner, path);
 			if (result < 0) SetLinuxErrno(registers, LinuxErrnoFromHost(result));
 			else SetLinuxResult(registers, 0);
 			break;
@@ -309,9 +320,72 @@ static void DispatchLinuxFile(uint32_t registers[32], const LegacyGuestMemory_t 
 		}
 		case LINUX_NR_GETDENTS64:
 		{
-			/* Directory enumeration is not yet bridged through the host services. */
-			(void)a3; (void)a4;
-			SetLinuxErrno(registers, LINUX_ENOSYS);
+			/* getdents64(fd, buffer, count): enumerate a directory handle opened
+			 * with openat() and fill Linux dirent64 records. */
+			int handle = (int)a0;
+			uint32_t buffer = a1;
+			uint32_t count = a2;
+			if (!services->read_dir || !services->open_dir)
+			{
+				SetLinuxErrno(registers, LINUX_ENOSYS);
+				break;
+			}
+			/* The dispatcher does not know whether `handle` is a directory or a
+			 * file; the host read_dir returns <0 -> ENOTDIR for a non-directory. */
+			uint8_t record[64];
+			uint32_t written = 0;
+			int error = 0;
+			for (;;)
+			{
+				if (written + sizeof(record) + 8 > count) break;
+				char name[LINUX_PATH_LIMIT];
+				int has_entry = services->read_dir(services->owner, handle, name, sizeof(name));
+				if (has_entry < 0) { if (written == 0) error = LinuxErrnoFromHost(has_entry); break; }
+				if (has_entry == 0) break;
+				uint32_t name_length = 0;
+				while (name[name_length]) name_length++;
+				/* struct linux_dirent64: u64 d_ino; s64 d_off; u16 d_reclen;
+				 * u8 d_type; char d_name[]; (NUL-terminated, 8-byte aligned). */
+				uint32_t record_length = (19u + name_length + 1u + 7u) & ~7u;
+				if (written + record_length > count) break;
+				uint8_t *out = record;
+				for (unsigned i = 0; i < 19u; i++) out[i] = 0;
+				out[16] = (uint8_t)(record_length);
+				out[17] = (uint8_t)(record_length >> 8);
+				out[18] = LINUX_DT_UNKNOWN;
+				for (uint32_t i = 0; i < name_length; i++) out[19 + i] = (uint8_t)name[i];
+				out[19 + name_length] = 0;
+				for (uint32_t i = record_length; i < sizeof(record); i++) out[i] = 0;
+				if (!LegacyGuestTransferIn(guest, buffer + written, out, record_length))
+				{ error = LINUX_EFAULT; break; }
+				written += record_length;
+				if (written + 32 > count) break;
+			}
+			if (error) SetLinuxErrno(registers, error);
+			else SetLinuxResult(registers, (int64_t)written);
+			break;
+		}
+		case LINUX_NR_STATX:
+		{
+			/* statx(dirfd, path, flags, mask, struct statx *): fill the fields
+			 * libc inspects (stx_mode at 0x1c, stx_size at 0x28). */
+			if (!services->stat_path) { SetLinuxErrno(registers, LINUX_ENOSYS); break; }
+			if ((int32_t)a0 != LINUX_AT_FDCWD) { SetLinuxErrno(registers, LINUX_EINVAL); break; }
+			if (!LegacyGuestCopyString(guest, a1, path, sizeof(path)))
+			{ SetLinuxErrno(registers, LINUX_EFAULT); break; }
+			uint32_t mode = 0; uint64_t size = 0;
+			int result = services->stat_path(services->owner, path, &mode, &size);
+			if (result < 0) { SetLinuxErrno(registers, LinuxErrnoFromHost(result)); break; }
+			uint8_t stx[256];
+			memset(stx, 0, sizeof(stx));
+			stx[0] = 0xFF; stx[1] = 0x07; /* stx_mask: TYPE|MODE|SIZE */
+			stx[0x1c] = (uint8_t)mode; stx[0x1d] = (uint8_t)(mode >> 8); /* stx_mode */
+			stx[0x28] = (uint8_t)size; stx[0x29] = (uint8_t)(size >> 8);
+			stx[0x2a] = (uint8_t)(size >> 16); stx[0x2b] = (uint8_t)(size >> 24);
+			uint32_t address = LinuxArg(registers, 14); /* a4 = &statx */
+			if (!LegacyGuestTransferIn(guest, address, stx, sizeof(stx)))
+			{ SetLinuxErrno(registers, LINUX_EFAULT); break; }
+			SetLinuxResult(registers, 0);
 			break;
 		}
 		default:
@@ -490,11 +564,31 @@ static void DispatchLinuxProcess(uint32_t registers[32], const LegacyGuestMemory
 		case LINUX_NR_FSTAT:
 		case LINUX_NR_FSTATAT:
 		{
-			/* Report a regular file of unknown size; libc mostly checks st_mode. */
+			/* Report st_mode/size; directories must report S_IFDIR so tools like
+			 * `ls` can tell them apart. */
 			uint8_t stat_buffer[128];
 			memset(stat_buffer, 0, sizeof(stat_buffer));
+			uint32_t mode = 0100600; /* S_IFREG | 0600 */
+			uint64_t size = 0;
+			if (number == LINUX_NR_FSTATAT && services->stat_path)
+			{
+				uint32_t path_pointer = a1;
+				if ((int32_t)a0 != LINUX_AT_FDCWD) { SetLinuxErrno(registers, LINUX_EINVAL); break; }
+				if (!LegacyGuestCopyString(guest, path_pointer, path, sizeof(path)))
+				{ SetLinuxErrno(registers, LINUX_EFAULT); break; }
+				uint32_t stat_mode = 0; uint64_t stat_size = 0;
+				int result = services->stat_path(services->owner, path, &stat_mode, &stat_size);
+				if (result < 0) { SetLinuxErrno(registers, LinuxErrnoFromHost(result)); break; }
+				mode = stat_mode; size = stat_size;
+			}
 			/* st_mode is at offset 16 in the generic 32-bit stat layout. */
-			stat_buffer[16] = 0x80; stat_buffer[17] = 0x81; /* S_IFREG | 0600 */
+			stat_buffer[16] = (uint8_t)mode;
+			stat_buffer[17] = (uint8_t)(mode >> 8);
+			/* st_size is at offset 48 (u64) in the asm-generic stat layout. */
+			stat_buffer[48] = (uint8_t)size;
+			stat_buffer[49] = (uint8_t)(size >> 8);
+			stat_buffer[50] = (uint8_t)(size >> 16);
+			stat_buffer[51] = (uint8_t)(size >> 24);
 			uint32_t address = number == LINUX_NR_FSTAT ? a1 : a2;
 			if (!LegacyGuestTransferIn(guest, address, stat_buffer, sizeof(stat_buffer)))
 			{ 
@@ -526,6 +620,7 @@ int LinuxDispatchSyscall(uint32_t registers[32], const LegacyGuestMemory_t *gues
 		case LINUX_NR_UNLINKAT:
 		case LINUX_NR_MKDIRAT:
 		case LINUX_NR_GETDENTS64:
+		case LINUX_NR_STATX:
 			DispatchLinuxFile(registers, guest, services, number);
 			return 0;
 		case LINUX_NR_EXIT:
