@@ -11,6 +11,7 @@
 #include <libraries/network_library.h>
 #include <libraries/location_library.h>
 #include <libraries/program_library.h>
+#include <libraries/legacy_library.h>
 #include <devices/virtio.network/ethernet.h>
 
 #define EXEC_LIBRARY_NAME     "exec.library"
@@ -129,5 +130,6 @@ void InitExecLibrary(void)
 	ExecAddLibrary(&NetworkLibrary);
 	ExecAddLibrary(&LocationLibrary);
 	ExecAddLibrary(&ProgramLibrary);
+	ExecAddLibrary(&LegacyLibrary);
 	ExecAddLibrary(&EthernetLibrary);
 }
