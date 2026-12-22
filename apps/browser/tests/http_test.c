@@ -67,6 +67,12 @@ static void Close(void *p)
 #ifdef TEST_WEBCORE_HTTP
 static HttpPrefix observe;
 static size_t observed;
+static int DecodedPrefix(const char *data,size_t length)
+{
+	assert(data && length > observed);
+	observed = length;
+	return 1;
+}
 static int Prefix(const char *data,size_t length)
 {
 	assert(length > observed && length <= 9 && !memcmp(data,"abcdefghi",length));
@@ -343,6 +349,20 @@ static void TestGrowth(void)
 		assert(HttpFetch(&io,"http://example.com/",grown[0],32,&result) == 0);
 		assert(result.length == 32769 && grown[0][32768] == 'x');
 		assert(body_growths == 1);
+#ifdef TEST_WEBCORE_HTTP
+		free(grown[0]);
+		free(grown[1]);
+		grown[0] = malloc(33);
+		grown[1] = malloc(17);
+		io.encoded = (unsigned char *)grown[1];
+		io.prefix = DecodedPrefix;
+		observed = calls = closes = 0;
+		sent[0] = 0;
+		assert(!HttpFetch(&io,"http://example.com/",grown[0],32,&result));
+		assert(observed == 32769 && observed == result.length);
+		for(size_t j=0;j<observed;j++)assert(grown[0][j] == 'x');
+		io.prefix = NULL;
+#endif
 		/* Reject the speculative reservation and require normal growth
 		 * to recover using the original buffer. */
 		free(grown[0]);
@@ -385,7 +405,7 @@ int main(void)
 	assert(Fetch("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Encoding: gzip\r\n\r\nabcdefghi") == HTTP_EGZIP);
 	assert(!observed);
 	observe = NULL;
-	puts("PASS: provisional HTML delivery, cancellation, truncation and gzip exclusion");
+	puts("PASS: provisional HTML delivery, cancellation, truncation and invalid gzip rejection");
 #endif
 	HttpURL u;assert(!HttpParseURL("https://example.com:8443?x#y",&u));
 	assert(u.tls && u.port == 8443 && !strcmp(u.target,"/?x"));
@@ -451,6 +471,17 @@ int main(void)
 	for(unsigned i = 0;i < sizeof(gzip_http_cases) / sizeof(gzip_http_cases[0]);i++) 
 	{
 		const GzipHttpCase *test = &gzip_http_cases[i];
+#ifdef TEST_WEBCORE_HTTP
+		observed = 0;
+		observe = DecodedPrefix;
+		assert(FetchBytes(test->wire,test->size) == test->expected);
+		if(!test->expected)
+		{
+			assert(result.length == test->decoded && observed == result.length);
+			assert(!memcmp(body,test->text,result.length));
+		}
+		observe = NULL;
+#endif
 		int e = FetchBytes(test->wire,test->size);
 
 		if(e != test->expected)

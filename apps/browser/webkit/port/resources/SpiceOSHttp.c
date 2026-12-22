@@ -474,6 +474,70 @@ typedef struct {
 	int preflight;
 } ScriptRequest;
 
+/* Consume exactly one transfer range. Chunk delimiters and trailers
+ * never reach the decoder, even when received in the same packet. */
+typedef struct {
+	Reader *reader;
+	size_t left;
+	int chunked,has_length,delimiter;
+} BodyCursor;
+
+static int NextRange(BodyCursor *cursor)
+{
+	Reader *r = cursor->reader;
+	if(cursor->left)return 1;
+	if(!cursor->chunked)
+	{
+		if(cursor->has_length)return 0;
+		if(!Buffered(r))return r->error;
+		cursor->left = r->end - r->pos;
+		return 1;
+	}
+	if(cursor->delimiter && (Byte(r) != '\r' || Byte(r) != '\n'))return HTTP_EPROTOCOL;
+	cursor->delimiter = 1;
+	char line[1024];
+	r->budget = 4096;
+	int e = Line(r,line,sizeof(line));
+	if(e)return e;
+	e = Number(line,&cursor->left,16);
+	if(e || cursor->left)return e ? e : 1;
+	r->budget = 4096;
+	do {
+		e = Line(r,line,sizeof(line));
+		if(e)return e;
+	} while(line[0]);
+	return 0;
+}
+
+static int ReadCompressed(void *context)
+{
+	BodyCursor *cursor = context;
+	int e = NextRange(cursor);
+	if(e <= 0)return e;
+	Reader *r = cursor->reader;
+	size_t n = cursor->left;
+	if(n > r->io->encoded_capacity)n = r->io->encoded_capacity;
+	if(n > 16384)n = 16384;
+	/* Return on the first read so a short response fragment can
+	 * produce preview text while the server is still sending data. */
+	if(r->pos != r->end)
+	{
+		if(n > r->end - r->pos)n = r->end - r->pos;
+		memcpy(r->io->encoded,r->bytes + r->pos,n);
+		r->pos += n;
+	}
+	else
+	{
+		int count = r->io->read(r->io->context,r->io->encoded,n);
+		if(count < 0)return count;
+		if(!count)return HTTP_EPROTOCOL;
+		if((size_t)count > n)return HTTP_EIO;
+		n = (size_t)count;
+	}
+	cursor->left -= n;
+	return (int)n;
+}
+
 static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t cap,HttpResult *result,char *location,const ScriptRequest *script)
 {
 	char request[2048];
@@ -700,75 +764,31 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 		return 0;
 
 	int gzip = !strcasecmp(result->encoding,"gzip") || !strcasecmp(result->encoding,"x-gzip");
-	HttpPrefix prefix = !script && !gzip && result->status == 200 &&
+	HttpPrefix prefix = !script && result->status == 200 &&
 		!strcasecmp(result->content_type,"text/html") ? io->prefix : NULL;
 	char *received = gzip ? (char *)io->encoded : body;
 	size_t receive_limit=gzip?io->encoded_capacity:cap;
 
 	if(gzip && (!received || !receive_limit))
 		return HTTP_ELIMIT;
-	if(chunked) 
+	BodyCursor cursor = {&r,length,chunked,has_length,0};
+	if(gzip && prefix)
 	{
-		for(;;) 
-		{
-			r.budget = 4096;
-			e = Line(&r,line,sizeof(line));
-
-			if(e)return e;
-
-			size_t bytes;
-			e = Number(line,&bytes,16);
-
-			if(e)return e;
-
-			if(bytes > SIZE_MAX - result->length)	
-				return HTTP_ELIMIT;
-
-			e = Reserve(io,gzip,&received,&receive_limit,result->length + bytes);
-
-			if(e)return e;
-			if(!bytes)
-			{
-				r.budget = 4096;
-				do
-				{
-					e = Line(&r,line,sizeof(line));
-
-					if(e)return e;
-				} while(line[0]);
-				break;
-			}
-			e = ReadBody(&r,received,result->length,bytes,&prefix);
-			if(e)return e;
-			result->length += bytes;
-			if(Byte(&r) != '\r' || Byte(&r) != '\n') return HTTP_EPROTOCOL;
-		}
-	}
-	else if(has_length) 
-	{
-		e = Reserve(io,gzip,&received,&receive_limit,length);
-
+		e = BrowserGzipStream(io,ReadCompressed,&cursor,&body,&cap,&result->length);
 		if(e)return e;
-
-		e = ReadBody(&r,received,0,length,&prefix);
-		if(e)return e;
-		result->length = length;
+		return memchr(body,0,result->length) ? HTTP_ECONTENT : HTTP_OK;
 	}
-	else
+	while((e = NextRange(&cursor)) > 0)
 	{
-		while(Buffered(&r))
-		{
-			size_t n = r.end - r.pos;
-			if(n > SIZE_MAX - result->length)return HTTP_ELIMIT;
-			e = Reserve(io,gzip,&received,&receive_limit,result->length + n);
-			if(e)return e;
-			memcpy(received + result->length,r.bytes + r.pos,n);
-			r.pos += n;
-			result->length += n;
-			if(prefix && !prefix(received,result->length)) prefix = NULL;
-		}
-		if(r.error)return r.error;
+		if(cursor.left > SIZE_MAX - result->length)return HTTP_ELIMIT;
+		e = Reserve(io,gzip,&received,&receive_limit,result->length + cursor.left);
+		if(e)return e;
+		e = ReadBody(&r,received,result->length,cursor.left,&prefix);
+		if(e)return e;
+		result->length += cursor.left;
+		cursor.left = 0;
 	}
+	if(e)return e;
 	if(gzip)
 	{
 		/* ISIZE describes only the last gzip member, modulo 2^32. Use

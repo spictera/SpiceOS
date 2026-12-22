@@ -38,11 +38,26 @@ continues to work with `make run-standalone`.
 ### CPU usage under CHERI QEMU
 
 The browser UI and the SpiceNet.WebCore worker are separate guest tasks.
-The kernel parks harts numbered 2 and above (`MAX_HARTS` in
+The default kernel parks harts numbered 2 and above (`MAX_HARTS` in
 `exec/smp_config.h`). The installed desktop requests four harts by default.
-Use `QEMU_SMP=2` to match the browser tests. Both guest harts share one
+Use `QEMU_SMP=2` to match the default browser tests. All guest harts share one
 host execution thread. Keep `-accel tcg,thread=single` with this CHERI QEMU
 build because its tagged memory implementation is unsafe under MTTCG.
+
+For a four-hart experiment, use the separate kernel target with an
+installed browser image. Set `HARTS=2` for the comparison run.
+
+```sh
+make -f tools/spicenet_harts.mk run-harts HARTS=4 DISK_IMAGE=build/spicenet/desktop-gzip.img
+```
+
+The target compiles kernel objects into `build/spicenet/harts-4` and
+boots QEMU with the matching CPU count. The linker reserves one boot
+stack per configured hart. To run the automated tests, build with
+`make -f tools/spicenet_harts.mk HARTS=4` and give
+`tools/test_spicenet_webkit.py` the options
+`--desktop build/spicenet/harts-4 --harts 4` alongside `--installed`,
+`--qemu` and `--output`. Keep the same renderer and disk image for both runs.
 
 ### Slow pages and Plain mode
 
@@ -59,8 +74,11 @@ Renderers logging `WebCore streaming preview ready` also tokenize the
 first 256 KiB of uncompressed HTML during download. The tokenizer resumes
 after roughly 16 KiB of new data and stops when it has a batch to show.
 This provisional text is read-only. Workbench clears it on a failed
-navigation. Gzip responses wait for decompression and checksum verification.
-The interactive parser and scripts still wait for the full response.
+navigation. Builds logging `WebCore gzip preview ready` also decode gzip
+HTML as it arrives. The text may appear before the final checksum.
+The interactive parser and scripts wait for a complete response with
+valid gzip headers, member checksums and lengths. The serial log identifies
+the HTML encoding, decoded byte count and time spent fetching it.
 Time spent tokenizing during download is included in `fetch`. The
 `preview` field measures work after the download.
 

@@ -2436,3 +2436,38 @@ at 14,626 ms via the complete-response fallback. The streaming publication
 marker was absent. The run stopped after capturing the preview, so it
 does not establish interactive load time or a live speedup. Record the
 response encoding and time to first bytes before attributing the delay.
+
+### Incremental gzip HTML and hart comparison
+
+Full-mode HTML can now refill uzlib directly from the HTTP body. The
+decoder maintains its DEFLATE dictionary across output windows and buffer
+growth. Workbench may display provisional text before the trailer arrives.
+Scripts and interactive content still require a successful download with
+validated header, CRC and decoded size for each gzip member.
+
+The host sanitizer tests exercised stored, fixed and dynamic DEFLATE,
+optional headers, concatenated members, growth, corrupted headers and
+trailers, truncation and all three HTTP body framing paths. The loopback
+fixture flushed the first 24 KiB of HTML and withheld the compressed tail
+until Workbench displayed text. The installed browser tests passed with
+both two and four guest harts, including JavaScript input, history, long
+scrolling, Plain mode and Help.
+
+| Local gzip fixture | Preview | Interactive paint |
+| --- | ---: | ---: |
+| Two harts (gzip-h2) | 1.029 s | 12.222 s |
+| Four harts (gzip-h4) | 1.019 s | 9.384 s |
+
+These are single observations from navigation dispatch. The same renderer
+and disk were used in separate QEMU snapshots. Host load can vary and all
+guest harts still share one TCG execution thread. The four-hart experiment
+uses its own kernel and 64 KiB of boot stacks. The default kernel retains
+two harts and 32 KiB of boot stacks.
+
+Both live gp.se runs received 987,541 bytes of decoded gzip HTML.
+The four-hart guest showed preview text at 3.286 s and completed the
+fetch at 6.695 s. The two-hart guest showed preview text at 4.625 s
+and completed the fetch at 9.005 s. The four-hart screenshot shows three
+Swedish navigation links. The tests stopped after preview capture and
+download completion, so article readiness and full page load time remain
+unmeasured. These timings include variable network and host delays.

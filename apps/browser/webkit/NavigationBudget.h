@@ -1,5 +1,6 @@
 #pragma once
 #include <time.h>
+#include <stdio.h>
 extern "C" {
 	#include "port/resources/SpiceOSFetch.h"
 	int __real_spiceOSFetchURL(const char*, char**, HttpResult*);
@@ -41,7 +42,15 @@ static int fetchWithBudget(const char* url, char** body, HttpResult* result)
 {
 	auto* budget = NavigationBudget::active;
 	if (budget && budget->stage == WC_DOCUMENT && budget->prefix)
-		return spiceOSFetchWithPrefix(url, body, result, budget->prefix);
+	{
+		auto start = NavigationBudget::now();
+		int status = spiceOSFetchWithPrefix(url, body, result, budget->prefix);
+		if (!status)
+			printf("WebCore HTML encoding=%s bytes=%lu fetch_ms=%lu\n",
+				result->encoding[0] ? result->encoding : "identity",
+				(unsigned long)result->length, NavigationBudget::now() - start);
+		return status;
+	}
 	if (!budget || budget->stage == WC_DOCUMENT)
 		return __real_spiceOSFetchURL(url, body, result);
 	auto& session = *budget->session;

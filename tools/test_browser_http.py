@@ -31,16 +31,20 @@ with tempfile.TemporaryDirectory(prefix='browser-http-') as directory:
                 ('dynamic',compress(text*120),text*120,0),('optional',optional,text,0),
                 ('concatenated',compress(text)+compress(text),text*2,0),('empty',compress(b''),b'',0),
                 ('exact_limit',compress(b'x'*32768),b'x'*32768,0),('expansion_limit',compress(b'x'*32769),None,-23),
+                ('bad_size',compress(text)[:-4]+b'xxxx',None,-29),
+                ('short_trailer',compress(text)[:-1],None,-29),
+                ('bad_header_crc',optional[:4]+b'Z'+optional[5:],None,-29),
                 ('bad_crc',compress(text)[:-8]+b'xxxx'+compress(text)[-4:],None,-29)]
     for index,(label,payload,decoded,error) in enumerate(data_cases):
-        for chunked in [False,True]:
-            tag='gzip_'+str(index)+('_chunked' if chunked else '_length')
+        for framing in ('length', 'chunked', 'close'):
+            tag='gzip_'+str(index)+'_'+framing
             headers=b'HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Encoding: gzip\r\n'
-            if chunked:
+            if framing == 'chunked':
                 wire=headers+b'Transfer-Encoding: chunked\r\n\r\n'
                 for start in range(0,len(payload),11):
                     part=payload[start:start+11];wire+=('%x\r\n'%len(part)).encode()+part+b'\r\n'
                 wire+=b'0\r\n\r\n'
+            elif framing == 'close':wire=headers+b'\r\n'+payload
             else:wire=headers+('Content-Length: %d\r\n\r\n'%len(payload)).encode()+payload
             fixtures+=cbytes(tag,wire)
             expected='NULL'

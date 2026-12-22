@@ -21,7 +21,7 @@ def png_chunk(kind, data):
 
 
 @contextmanager
-def serve(request_log=None, before_tail=None):
+def serve(request_log=None, before_tail=None, *, gzip_document=False):
     # Force growth of both encoded and decoded buffers. The PNG also
     # exercises the uncompressed binary path with embedded zero bytes.
     rng = random.Random(42)
@@ -223,15 +223,22 @@ def serve(request_log=None, before_tail=None):
             mime, payload = routes[self.path]
             self.send_response(200)
             self.send_header('Content-Type', mime)
-            if mime.startswith('text/css'):
+            split = 24576
+            compressed = gzip_document and self.path == '/page/index.html'
+            if compressed:
+                encoder = zlib.compressobj(wbits=31)
+                first = encoder.compress(payload[:split]) + encoder.flush(zlib.Z_SYNC_FLUSH)
+                payload = first + encoder.compress(payload[split:]) + encoder.flush()
+                split = len(first)
+            if compressed or mime.startswith('text/css'):
                 self.send_header('Content-Encoding', 'gzip')
             self.send_header('Content-Length', str(len(payload)))
             self.end_headers()
             if before_tail and self.path == '/page/index.html' and request_log.count(self.path) == 1:
-                self.wfile.write(payload[:24576])
+                self.wfile.write(payload[:split])
                 self.wfile.flush()
                 before_tail()
-                payload = payload[24576:]
+                payload = payload[split:]
             self.wfile.write(payload)
 
     with HTTPServer(('127.0.0.1', 0), Handler) as server:

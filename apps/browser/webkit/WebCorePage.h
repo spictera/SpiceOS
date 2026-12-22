@@ -473,6 +473,7 @@ static void serve(WebCoreSession& session)
 	std::unique_ptr<PlainDocument> remainingPlain;
 #endif
 	__atomic_store_n(&session.state, WC_IDLE, __ATOMIC_RELEASE);
+	puts("WebCore gzip preview ready");
 	puts("WebCore streaming preview ready");
 	puts("WebCore live session ready");
 	for (;;) 

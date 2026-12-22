@@ -117,6 +117,7 @@ struct uzlib_uncomp {
 	
 	TINF_TREE ltree; /* dynamic length/symbol tree */
 	TINF_TREE dtree; /* dynamic distance tree */
+	void *source_context; /* SpiceOS: per-decoder refill state. */
 };
 
 #include "tinf_compat.h"

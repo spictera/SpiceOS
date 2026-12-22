@@ -205,7 +205,8 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
                 return
             time.sleep(.1)
 
-    with serve(request_log, hold_tail if streaming else None) as metadata:
+    compressed = streaming and 'WebCore gzip preview ready' in startup
+    with serve(request_log, hold_tail if streaming else None, gzip_document=compressed) as metadata:
         port = int(metadata.split()[0])
         origin = f'http://10.0.2.2:{port}'
         navigate('about:webkit', origin + '/start')
@@ -220,10 +221,12 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
                 raise AssertionError('Expected an early preview from the same document')
             if streaming and not preview_before_tail:
                 raise AssertionError('No preview while the document tail was withheld')
+            if compressed and 'WebCore HTML encoding=gzip ' not in log:
+                raise AssertionError('Expected a streamed gzip document')
             print(preview)
         if ' gzip_calls=' in log:
             # One document (including its redirect), CSS, image and script.
-            # Only the stylesheet is gzipped. It must inflate in one pass.
+            # The buffered decoder handles CSS. Streamed HTML bypasses that counter.
             phases = log.rsplit('WebCore ordinary HTML route passed', 1)[-1]
             samples = [dict(item.split('=', 1) for item in line.split()[3:])
                        for line in phases.splitlines() if line.startswith('WebCore profile ')]

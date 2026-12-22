@@ -15,6 +15,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--qemu', required=True)
     parser.add_argument('--desktop', type=Path, default=Path('build/spicenet'))
+    parser.add_argument('--harts', type=int, choices=(2, 4), default=2,
+                        help='Guest harts. Match the kernel build in --desktop. CHERI uses one host CPU thread.')
     engine = parser.add_mutually_exclusive_group(required=True)
     engine.add_argument('--renderer', type=Path)
     engine.add_argument('--installed', type=Path, help='Test a full desktop disk with WebCore installed')
@@ -51,7 +53,7 @@ def main():
         if args.renderer:
             entries.extend([('System', None), ('System/WebCore', args.renderer.read_bytes())])
         install_entries(str(disk), entries)
-    command = [args.qemu, '-M', 'virt', '-m', '1G', '-smp', '2', '-accel', 'tcg,thread=single',
+    command = [args.qemu, '-M', 'virt', '-m', '1G', '-smp', str(args.harts), '-accel', 'tcg,thread=single',
                '-cpu', 'any', '-monitor', 'stdio', '-serial', 'file:' + str(serial),
                '-bios', 'none', '-kernel', str(args.desktop / 'kernel.elf'), '-global', 'virtio-mmio.force-legacy=false',
                '-drive', f'if=none,id=disk0,format=raw,file={disk}', '-device', 'virtio-blk-device,drive=disk0',
@@ -94,7 +96,7 @@ def main():
                 process.kill()
                 process.wait()
     (work / 'result.json').write_text(json.dumps({'passed': True, 'renderer': str(args.renderer.resolve()) if args.renderer else ('installed' if args.installed else 'builtin'),
-                                                 'serial_log': str(serial)}, indent=2) + '\n')
+                                                 'guest_harts': args.harts, 'serial_log': str(serial)}, indent=2) + '\n')
 
 
 if __name__ == '__main__':
