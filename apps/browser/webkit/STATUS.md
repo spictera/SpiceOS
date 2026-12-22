@@ -2405,3 +2405,19 @@ gp6 run recorded 59.1 s. Live content and host load can vary. The serial
 paint_ms counter starts at navigation dispatch and excludes renderer
 startup and final display refresh. These measurements cover Plain mode
 only. Full WebCore still runs page scripts and layout on one worker.
+
+### Revision 5 early text preview in full mode
+
+The renderer publishes a read-only text batch before constructing the
+full page. Workbench checks the revision before accessing the new atomic
+flag. It skips the preview for fast loads and queued navigations. The
+full parser consumes the original HTML with scripts and resources enabled.
+
+In the installed desktop preview5 regression run, the local HTTP fixture
+showed text at 1,240 ms and reached interactive paint at 20,760 ms.
+Extracting the preview took 87 ms. The synchronous parser and script phase
+took 18,964 ms. Subresource fetches accounted for 1,245 ms across the
+navigation and overlap other timings. The test verified one document
+request after redirect, followed by working script controls, keyboard
+input, scrolling, Plain navigation and Help. This measures earlier feedback.
+It does not demonstrate a reduction in full parsing time.
