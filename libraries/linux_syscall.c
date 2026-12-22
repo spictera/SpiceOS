@@ -1,0 +1,557 @@
+#include "linux_syscall.h"
+#include <string.h>
+
+/* RV32 Linux user-ABI syscall dispatch (see linux_syscall.h).
+ *
+ * All guest pointers go through the compartment LegacyGuestMemory_t, so a
+ * Linux guest gets the same bounded arena as an Amiga guest. The native host
+ * side reuses LegacyHostServices_t; the dispatcher only adds the Linux
+ * conventions: a7 selects the syscall, a0 returns the value or -errno. */
+
+#define LINUX_PATH_LIMIT 256u
+#define LINUX_TRANSFER_CHUNK 2048u
+#define LINUX_IOV_MAX 32u
+
+typedef struct LinuxIoVec {
+	uint32_t address;
+	uint32_t length;
+} LinuxIoVec_t;
+
+/* The shape of `struct iovec` in the 32-bit Linux ABI: two 32-bit words. */
+_Static_assert(sizeof(LinuxIoVec_t) == 8, "RV32 iovec layout");
+
+static void SetLinuxResult(uint32_t registers[32], int64_t value)
+{
+	registers[10] = (uint32_t)value; /* a0 */
+}
+
+static void SetLinuxErrno(uint32_t registers[32], int errno_value)
+{
+	registers[10] = (uint32_t)(-(int64_t)errno_value);
+}
+
+static uint32_t LinuxArg(uint32_t registers[32], unsigned index)
+{
+	return index < 32 ? registers[index] : 0;
+}
+
+/* Map host-side failure (negative DOS-style result) onto a Linux errno. */
+static int LinuxErrnoFromHost(int64_t result)
+{
+	int code = (int)-result;
+	switch (code)
+	{
+		case 1: /* EINVAL */ return LINUX_EINVAL;
+		case 2: /* ENOENT */ return LINUX_ENOENT;
+		case 3: /* ENOSPC */ return LINUX_ENOSPC;
+		case 4: /* EIO */ return LINUX_EIO;
+		case 5: /* EEXIST */ return LINUX_EEXIST;
+		case 7: /* ENOTDIR */ return LINUX_ENOTDIR;
+		case 8: /* EISDIR */ return LINUX_EISDIR;
+		case 10: /* EACCES */ return LINUX_EACCES;
+		case 11: /* ECONSENT */ return LINUX_EACCES;
+		default: return LINUX_EIO;
+	}
+}
+
+static int LinuxOpenFromFlags(uint32_t flags)
+{
+	/* LEGACY_HOST_MODES in legacy_dispatch.h: 0 read, 1 write, 2 create/trunc,
+	 * 3 append. Derive the equivalent from the Linux open(2) flag bits. */
+	uint32_t access = flags & LINUX_O_ACCMODE;
+	if (access == LINUX_O_RDONLY)
+		return 0;
+	if (access == LINUX_O_WRONLY)
+	{
+		if (flags & LINUX_O_APPEND) return 3;
+		if (flags & (LINUX_O_CREAT | LINUX_O_TRUNC)) return 2;
+		return 1;
+	}
+	/* O_RDWR: treat as read-write; the host maps 2 to create/trunc, so use 1
+	 * for an existing file. */
+	if (flags & LINUX_O_APPEND) return 3;
+	if (flags & (LINUX_O_CREAT | LINUX_O_TRUNC)) return 2;
+	return 1;
+}
+
+static void DispatchLinuxFile(uint32_t registers[32], const LegacyGuestMemory_t *guest, const LegacyHostServices_t *services, uint32_t number)
+{
+	uint32_t a0 = LinuxArg(registers, 10);
+	uint32_t a1 = LinuxArg(registers, 11);
+	uint32_t a2 = LinuxArg(registers, 12);
+	uint32_t a3 = LinuxArg(registers, 13);
+	uint32_t a4 = LinuxArg(registers, 14);
+	char path[LINUX_PATH_LIMIT];
+
+	switch (number)
+	{
+		case LINUX_NR_OPENAT:
+		{
+			if (!services->open_file) 
+			{ 	
+				SetLinuxErrno(registers, LINUX_ENOSYS); 
+				break; 
+			}
+			int32_t dirfd = (int32_t)a0;
+			/* Only AT_FDCWD is supported; other dirfds would need dir-relative
+			 * resolution the host services do not expose yet. */
+			if (dirfd != LINUX_AT_FDCWD) 
+			{ 
+				SetLinuxErrno(registers, LINUX_EINVAL); 
+				break; 
+			}
+			if (!LegacyGuestCopyString(guest, a1, path, sizeof(path)))
+			{ 
+				SetLinuxErrno(registers, LINUX_EFAULT); 
+				break; 
+			}
+			int handle = services->open_file(services->owner, path, (uint32_t)LinuxOpenFromFlags(a2));
+			if (handle < 0) 
+			{ 
+				SetLinuxErrno(registers, LinuxErrnoFromHost(handle)); 
+				break; 
+			}
+			SetLinuxResult(registers, handle);
+			break;
+		}
+		case LINUX_NR_CLOSE:
+			if (!services->close_file) 
+			{ 
+				SetLinuxErrno(registers, LINUX_ENOSYS); 
+				break; 
+			}
+			{
+			int result = services->close_file(services->owner, (int)a0);
+			if (result < 0)
+				SetLinuxErrno(registers, LINUX_EBADF);
+			else
+				SetLinuxResult(registers, 0);
+			break;
+			}
+		case LINUX_NR_READ:
+		case LINUX_NR_WRITE:
+		{
+			int handle = (int)a0;
+			uint32_t buffer = a1;
+			uint32_t length = a2;
+			if (length > 0x100000u) length = 0x100000u;
+			uint8_t temporary[LINUX_TRANSFER_CHUNK];
+			uint64_t total = 0;
+			while (total < length)
+			{
+				uint32_t chunk = length - (uint32_t)total;
+				if (chunk > sizeof(temporary)) chunk = sizeof(temporary);
+				if (number == LINUX_NR_WRITE)
+				{
+					if (!services->write_file) 
+					{ 
+						SetLinuxErrno(registers, LINUX_ENOSYS); 
+						return; 
+					}
+					if (!LegacyGuestTransferOut(guest, buffer + (uint32_t)total, temporary, chunk))
+					{ 
+						SetLinuxErrno(registers, LINUX_EFAULT); 
+						return; 
+					}
+					int64_t n = services->write_file(services->owner, handle, temporary, chunk);
+					if (n < 0) 
+					{ 
+						SetLinuxErrno(registers, total ? LINUX_EIO : LinuxErrnoFromHost(n)); 
+						return; 
+					}
+					total += (uint64_t)n;
+					if ((uint64_t)n < chunk) break;
+				}
+				else
+				{
+					if (!services->read_file) 
+					{ 
+						SetLinuxErrno(registers, LINUX_ENOSYS); 
+						return; 
+					}
+					int64_t n = services->read_file(services->owner, handle, temporary, chunk);
+					if (n < 0) 
+					{ 
+						SetLinuxErrno(registers, total ? LINUX_EIO : LinuxErrnoFromHost(n)); 
+						return; 
+					}
+					if (!LegacyGuestTransferIn(guest, buffer + (uint32_t)total, temporary, (uint64_t)n))
+					{ 
+						SetLinuxErrno(registers, LINUX_EFAULT); 
+						return; 
+					}
+					total += (uint64_t)n;
+					if ((uint64_t)n < chunk) break;
+				}
+			}
+			SetLinuxResult(registers, (int64_t)total);
+			break;
+		}
+		case LINUX_NR_WRITEV:
+		{
+			/* writev(fd, iov, iovcnt): each iovec is {guest_addr, length}. */
+			uint32_t fdslot = a0;
+			uint32_t iov_address = a1;
+			uint32_t count = a2;
+			if (count > LINUX_IOV_MAX) 
+			{ 
+				SetLinuxErrno(registers, LINUX_EINVAL); 
+				break; 
+			}
+			if (!services->write_file) 
+			{ 
+				SetLinuxErrno(registers, LINUX_ENOSYS); 
+				break; 
+			}
+			uint64_t total = 0;
+			int failed = 0;
+			for (uint32_t i = 0; i < count && !failed; i++)
+			{
+				LinuxIoVec_t iov;
+				if (!LegacyGuestTransferOut(guest, iov_address + i * sizeof(iov), &iov, sizeof(iov)))
+				{ 
+					SetLinuxErrno(registers, LINUX_EFAULT); 
+					failed = 1; 
+					break; 
+				}
+				uint32_t sent = 0;
+				uint8_t temporary[LINUX_TRANSFER_CHUNK];
+				while (sent < iov.length)
+				{
+					uint32_t chunk = iov.length - sent;
+					if (chunk > sizeof(temporary)) chunk = sizeof(temporary);
+					if (!LegacyGuestTransferOut(guest, iov.address + sent, temporary, chunk))
+					{ 
+						SetLinuxErrno(registers, LINUX_EFAULT); 
+						failed = 1; 
+						break; 
+					}
+					int64_t n = services->write_file(services->owner, (int)fdslot, temporary, chunk);
+					if (n < 0) 
+					{ 
+						SetLinuxErrno(registers, total ? LINUX_EIO : LinuxErrnoFromHost(n)); 
+						failed = 1; 
+						break; 
+					}
+					sent += (uint32_t)n;
+					total += (uint64_t)n;
+					if ((uint32_t)n < chunk) 
+					{ 
+						failed = 1; 
+						break; 
+					}
+				}
+			}
+			if (!failed) SetLinuxResult(registers, (int64_t)total);
+			break;
+		}
+		case LINUX_NR_LSEEK:
+			if (!services->seek_file) 
+			{ 
+				SetLinuxErrno(registers, LINUX_ENOSYS); 
+				break; 
+			}
+			{
+			int origin = (int)a2;
+			if (origin != LINUX_SEEK_SET && origin != LINUX_SEEK_CUR && origin != LINUX_SEEK_END)
+			{ 
+				SetLinuxErrno(registers, LINUX_EINVAL); 
+				break; 
+			}
+			int64_t result = services->seek_file(services->owner, (int)a0, (int64_t)(int32_t)a1, origin);
+			if (result < 0) SetLinuxErrno(registers, LinuxErrnoFromHost(result));
+			else SetLinuxResult(registers, result);
+			break;
+			}
+		case LINUX_NR_UNLINKAT:
+		{
+			if (!services->delete_file) 
+			{ 
+				SetLinuxErrno(registers, LINUX_ENOSYS); 
+				break; 
+			}
+			if ((int32_t)a0 != LINUX_AT_FDCWD) 
+			{ 
+				SetLinuxErrno(registers, LINUX_EINVAL); 
+				break; 
+			}
+			if (!LegacyGuestCopyString(guest, a1, path, sizeof(path)))
+			{ 
+				SetLinuxErrno(registers, LINUX_EFAULT); 
+				break; 
+			}
+			int result = services->delete_file(services->owner, path);
+			if (result < 0) SetLinuxErrno(registers, LinuxErrnoFromHost(result));
+			else SetLinuxResult(registers, 0);
+			break;
+		}
+		case LINUX_NR_MKDIRAT:
+		{
+			if (!services->create_dir) 
+			{ 
+				SetLinuxErrno(registers, LINUX_ENOSYS); 
+				break; 
+			}
+			if ((int32_t)a0 != LINUX_AT_FDCWD) 
+			{ 
+				SetLinuxErrno(registers, LINUX_EINVAL); 
+				break; 
+			}
+			if (!LegacyGuestCopyString(guest, a1, path, sizeof(path)))
+			{ 
+				SetLinuxErrno(registers, LINUX_EFAULT); 
+				break; 
+			}
+			int result = services->create_dir(services->owner, path);
+			if (result < 0) SetLinuxErrno(registers, LinuxErrnoFromHost(result));
+			else SetLinuxResult(registers, 0);
+			break;
+		}
+		case LINUX_NR_GETDENTS64:
+		{
+			/* Directory enumeration is not yet bridged through the host services. */
+			(void)a3; (void)a4;
+			SetLinuxErrno(registers, LINUX_ENOSYS);
+			break;
+		}
+		default:
+			SetLinuxErrno(registers, LINUX_ENOSYS);
+			break;
+	}
+}
+
+static void DispatchLinuxMemory(uint32_t registers[32],
+	const LegacyHostServices_t *services, uint32_t number)
+{
+	switch (number)
+	{
+	case LINUX_NR_BRK:
+	{
+		/* brk(addr): 0 queries the break; otherwise move it. Linux returns the
+		 * resulting break, which is != addr on failure so callers detect it. */
+		uint32_t requested = LinuxArg(registers, 10);
+		if (!services->heap_set || !services->heap_end)
+		{
+			SetLinuxResult(registers, 0);
+			break;
+		}
+		if (requested == 0)
+		{
+			SetLinuxResult(registers, services->heap_end(services->owner));
+			break;
+		}
+		SetLinuxResult(registers, services->heap_set(services->owner, requested));
+		break;
+	}
+	case LINUX_NR_MMAP:
+	{
+		/* mmap(addr, length, prot, flags, fd, offset). Only anonymous mappings
+		 * are supported; a file-backed mapping needs a page cache the guest
+		 * capability model does not have. */
+		uint32_t address = LinuxArg(registers, 10);
+		uint32_t length = LinuxArg(registers, 11);
+		uint32_t protection = LinuxArg(registers, 12);
+		uint32_t flags = LinuxArg(registers, 13);
+		uint32_t fd = LinuxArg(registers, 14);
+		uint32_t offset = LinuxArg(registers, 15);
+		if (!services->mmap) { SetLinuxErrno(registers, LINUX_ENOSYS); break; }
+		if (length == 0 || (length & 0xFFFu) != 0)
+		{ 
+			SetLinuxErrno(registers, LINUX_EINVAL); 
+			break; 
+		}
+		if (!(flags & LINUX_MAP_ANONYMOUS) || fd != (uint32_t)-1 || offset != 0)
+		{ 
+			SetLinuxErrno(registers, LINUX_ENOSYS); 
+			break; 
+		}
+		/* A fixed address is only honoured if the platform allows it; the
+		 * anonymous allocator otherwise chooses the address. */
+		int64_t result = services->mmap(services->owner, address, length, protection, flags);
+		/* result is the guest address, or -errno on failure. */
+		SetLinuxResult(registers, result);
+		break;
+	}
+	case LINUX_NR_MUNMAP:
+	{
+		if (!services->munmap) 
+		{ 
+			SetLinuxErrno(registers, LINUX_ENOSYS); 
+			break; 
+		}
+		int result = services->munmap(services->owner, LinuxArg(registers, 10), LinuxArg(registers, 11));
+		if (result < 0) SetLinuxErrno(registers, -result);
+		else SetLinuxResult(registers, 0);
+		break;
+	}
+	case LINUX_NR_MPROTECT:
+	{
+		if (!services->mprotect) 
+		{ 
+			SetLinuxErrno(registers, LINUX_ENOSYS); 
+			break; 
+		}
+		int result = services->mprotect(services->owner, LinuxArg(registers, 10), LinuxArg(registers, 11), LinuxArg(registers, 12));
+		if (result < 0) SetLinuxErrno(registers, -result);
+		else SetLinuxResult(registers, 0);
+		break;
+	}
+	default:
+		SetLinuxErrno(registers, LINUX_ENOSYS);
+		break;
+	}
+}
+
+static void DispatchLinuxProcess(uint32_t registers[32], const LegacyGuestMemory_t *guest, const LegacyHostServices_t *services, uint32_t number)
+{
+	uint32_t a0 = LinuxArg(registers, 10);
+	uint32_t a1 = LinuxArg(registers, 11);
+	uint32_t a2 = LinuxArg(registers, 12);
+	char path[LINUX_PATH_LIMIT];
+	switch (number)
+	{
+		case LINUX_NR_EXIT:
+		case LINUX_NR_EXIT_GROUP:
+			if (services->exit)
+				services->exit(services->owner, (int)a0);
+			SetLinuxResult(registers, 0);
+			break;
+		case LINUX_NR_GETPID:
+		case LINUX_NR_GETTID:
+			SetLinuxResult(registers, 1);
+			break;
+		case LINUX_NR_GETUID:
+		case LINUX_NR_GETEUID:
+			SetLinuxResult(registers, 1000);
+			break;
+		case LINUX_NR_SET_TID_ADDR:
+		case LINUX_NR_SET_ROBUST:
+			SetLinuxResult(registers, 0);
+			break;
+		case LINUX_NR_SCHED_YIELD:
+			SetLinuxResult(registers, 0);
+			break;
+		case LINUX_NR_RT_SIGACTION:
+		case LINUX_NR_RT_SIGPROCMASK:
+			SetLinuxResult(registers, 0);
+			break;
+		case LINUX_NR_UNAME:
+		{
+			/* struct utsname: 6 fields of 65 bytes. */
+			static const char sysname[] = "Linux";
+			static const char nodename[] = "spiceos";
+			static const char release[] = "6.1.0";
+			static const char version[] = "SpiceOS hybrid";
+			static const char machine[] = "riscv32";
+			char buffer[6 * 65];
+			memset(buffer, 0, sizeof(buffer));
+			memcpy(buffer + 0 * 65, sysname, sizeof(sysname) - 1);
+			memcpy(buffer + 1 * 65, nodename, sizeof(nodename) - 1);
+			memcpy(buffer + 2 * 65, release, sizeof(release) - 1);
+			memcpy(buffer + 3 * 65, version, sizeof(version) - 1);
+			memcpy(buffer + 4 * 65, machine, sizeof(machine) - 1);
+			if (!LegacyGuestTransferIn(guest, a0, buffer, sizeof(buffer)))
+			{ 
+				SetLinuxErrno(registers, LINUX_EFAULT); 
+				break; 
+			}
+			SetLinuxResult(registers, 0);
+			break;
+		}
+		case LINUX_NR_CLOCK_GETTIME:
+		case LINUX_NR_GETTIMEOFDAY:
+		case LINUX_NR_NANOSLEEP:
+			/* No wall-clock bridge yet; report zeroed time so libc startup does
+			 * not fail, and treat sleep as a yield. */
+		{
+			uint8_t zeros[16];
+			memset(zeros, 0, sizeof(zeros));
+			uint32_t address = a1;
+			uint32_t size = number == LINUX_NR_GETTIMEOFDAY ? 8u : 8u;
+			if (number == LINUX_NR_NANOSLEEP)
+			{
+				SetLinuxResult(registers, 0);
+				break;
+			}
+			if (address && !LegacyGuestTransferIn(guest, address, zeros, size))
+			{ SetLinuxErrno(registers, LINUX_EFAULT); break; }
+			SetLinuxResult(registers, 0);
+			break;
+		}
+		case LINUX_NR_IOCTL:
+			/* No tty ioctl support; answer ENOTTY so isatty() is false. */
+			(void)path;
+			SetLinuxErrno(registers, LINUX_ENOTTY);
+			break;
+		case LINUX_NR_FSTAT:
+		case LINUX_NR_FSTATAT:
+		{
+			/* Report a regular file of unknown size; libc mostly checks st_mode. */
+			uint8_t stat_buffer[128];
+			memset(stat_buffer, 0, sizeof(stat_buffer));
+			/* st_mode is at offset 16 in the generic 32-bit stat layout. */
+			stat_buffer[16] = 0x80; stat_buffer[17] = 0x81; /* S_IFREG | 0600 */
+			uint32_t address = number == LINUX_NR_FSTAT ? a1 : a2;
+			if (!LegacyGuestTransferIn(guest, address, stat_buffer, sizeof(stat_buffer)))
+			{ 
+				SetLinuxErrno(registers, LINUX_EFAULT); 
+				break; 
+			}
+			SetLinuxResult(registers, 0);
+			break;
+		}
+		default:
+			SetLinuxErrno(registers, LINUX_ENOSYS);
+			break;
+	}
+}
+
+int LinuxDispatchSyscall(uint32_t registers[32], const LegacyGuestMemory_t *guest, const LegacyHostServices_t *services)
+{
+	if (!registers || !services)
+		return -1;
+	uint32_t number = LinuxArg(registers, 17); /* a7 */
+	switch (number)
+	{
+		case LINUX_NR_OPENAT:
+		case LINUX_NR_CLOSE:
+		case LINUX_NR_READ:
+		case LINUX_NR_WRITE:
+		case LINUX_NR_WRITEV:
+		case LINUX_NR_LSEEK:
+		case LINUX_NR_UNLINKAT:
+		case LINUX_NR_MKDIRAT:
+		case LINUX_NR_GETDENTS64:
+			DispatchLinuxFile(registers, guest, services, number);
+			return 0;
+		case LINUX_NR_EXIT:
+		case LINUX_NR_EXIT_GROUP:
+		case LINUX_NR_GETPID:
+		case LINUX_NR_GETTID:
+		case LINUX_NR_GETUID:
+		case LINUX_NR_GETEUID:
+		case LINUX_NR_SET_TID_ADDR:
+		case LINUX_NR_SET_ROBUST:
+		case LINUX_NR_SCHED_YIELD:
+		case LINUX_NR_RT_SIGACTION:
+		case LINUX_NR_RT_SIGPROCMASK:
+		case LINUX_NR_UNAME:
+		case LINUX_NR_CLOCK_GETTIME:
+		case LINUX_NR_GETTIMEOFDAY:
+		case LINUX_NR_NANOSLEEP:
+		case LINUX_NR_IOCTL:
+		case LINUX_NR_FSTAT:
+		case LINUX_NR_FSTATAT:
+			DispatchLinuxProcess(registers, guest, services, number);
+			return 0;
+		case LINUX_NR_BRK:
+		case LINUX_NR_MMAP:
+		case LINUX_NR_MUNMAP:
+		case LINUX_NR_MPROTECT:
+			DispatchLinuxMemory(registers, services, number);
+			return 0;
+		default:
+			SetLinuxErrno(registers, LINUX_ENOSYS);
+			return -1;
+	}
+}
