@@ -91,7 +91,7 @@ static int FetchBytes(const void *reply,size_t length)
 	sent[0] = 0;
 	HttpTransport io = {
 #ifdef TEST_WEBCORE_HTTP
-		.prefix = observe,
+		.prefix           = observe,
 #endif
 		.connect          = Connect,
 		.read             = Read,
@@ -384,6 +384,17 @@ static void TestGrowth(void)
 int main(void)
 {
 #ifdef TEST_WEBCORE_HTTP
+	// Speculation must never follow a redirect, even to another HTTP origin.
+	HttpTransport speculative = { 
+		.connect     = Connect, 
+		.read        = Read, 
+		.write       = Write, 
+		.close       = Close, 
+		.no_redirect = 1 
+	};
+	responses[0] = "HTTP/1.1 302 Found\r\nLocation: https://other.test/x.css\r\n\r\n";
+	assert(HttpFetch(&speculative,"http://example.com/a.css",body,HTTP_BODY_LIMIT,&result) == HTTP_EREDIRECT);
+	assert(calls == 1 && closes == 1);
 	observe = Prefix;
 	const char *framed[] = {
 		"Content-Length: 9\r\n\r\nabcdefghi",
