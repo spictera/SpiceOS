@@ -19,7 +19,7 @@ COMPANIONS = ('JavaScriptCoreJIT', 'WebCoreDOMAndRendering', 'WebCoreStyle',
 def completion_wrappers():
     header = ROOT / 'apps/browser/webkit/CompletionProfile.h'
     symbols = re.findall(r'^#define SPICE_\w+ "(_Z\w+)"', header.read_text(), re.MULTILINE)
-    if len(symbols) != 4:
+    if len(symbols) != 5:
         raise SystemExit('Missing WebCore completion profiling symbols')
     return [f'-Wl,--wrap={symbol}' for symbol in symbols]
 

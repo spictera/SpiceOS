@@ -374,6 +374,17 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
                 raise AssertionError('Feed card missing after scroll')
             final = feed
             print('PASS: observed feed cards painted initially and after scrolling')
+        if 'WebCore style-pass ' in log:
+            containers = origin + '/containers'
+            navigate(final, containers)
+            wait_for('Browser: WebCore painted ' + containers)
+            time.sleep(1)
+            command(f'screendump "{work}/containers.ppm"', 1)
+            frame = (work / 'containers.ppm').read_bytes().split(b'\n', 3)[-1]
+            if bytes.fromhex('9c4cba') * 160 not in frame or bytes.fromhex('139374') * 320 not in frame:
+                raise AssertionError('Narrow and wide CSS containers did not paint their expected colors')
+            final = containers
+            print('PASS: container query selected different styles at 180px and 340px')
         plain_path = '/page/index.html'
         if article:
             busy = origin + '/busy'

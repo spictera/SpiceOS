@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -160,12 +161,76 @@ static int64_t HarnessSeek(void *owner, int handle, int64_t offset, int origin)
 	return r < 0 ? -LINUX_EIO : r;
 }
 
+static int HarnessDirClose(int handle);
+
 static int HarnessClose(void *owner, int handle)
 {
 	(void)owner;
 	if (handle <= 2)
 		return 0; /* Do not close the harness's own stdio. */
+	if (handle >= 0x1000)
+		return HarnessDirClose(handle);
 	return close(handle) == 0 ? 0 : -LINUX_EBADF;
+}
+
+/* Directory handles live in a small table addressed by a handle >= 0x1000 so
+ * they cannot collide with host file descriptors. */
+#define HARNESS_DIR_BASE 0x1000
+#define HARNESS_MAX_DIRS 32u
+static DIR *HarnessDirTable[HARNESS_MAX_DIRS];
+
+static int HarnessDirClose(int handle)
+{
+	if (handle < HARNESS_DIR_BASE || handle >= HARNESS_DIR_BASE + (int)HARNESS_MAX_DIRS)
+		return -LINUX_EBADF;
+	DIR *directory = HarnessDirTable[handle - HARNESS_DIR_BASE];
+	if (!directory)
+		return -LINUX_EBADF;
+	HarnessDirTable[handle - HARNESS_DIR_BASE] = NULL;
+	return closedir(directory) == 0 ? 0 : -LINUX_EBADF;
+}
+
+static int HarnessDeleteDir(void *owner, const char *path)
+{
+	Runner *runner = (Runner *)owner;
+	char full[768];
+	snprintf(full, sizeof(full), "%s%s", runner->scratch, path);
+	return rmdir(full) == 0 ? 0 : -LINUX_EIO;
+}
+
+static int HarnessOpenDir(void *owner, const char *path)
+{
+	Runner *runner = (Runner *)owner;
+	char full[768];
+	snprintf(full, sizeof(full), "%s%s", runner->scratch, path);
+	DIR *directory = opendir(full);
+	if (!directory)
+		return errno == ENOENT ? -LINUX_ENOENT : -LINUX_EIO;
+	for (unsigned i = 0; i < HARNESS_MAX_DIRS; i++)
+	{
+		if (!HarnessDirTable[i])
+		{
+			HarnessDirTable[i] = directory;
+			return (int)(HARNESS_DIR_BASE + i);
+		}
+	}
+	closedir(directory);
+	return -LINUX_EMFILE;
+}
+
+static int HarnessReadDir(void *owner, int handle, char *name, size_t capacity)
+{
+	(void)owner;
+	if (handle < HARNESS_DIR_BASE || handle >= HARNESS_DIR_BASE + (int)HARNESS_MAX_DIRS)
+		return -LINUX_ENOTDIR;
+	DIR *directory = HarnessDirTable[handle - HARNESS_DIR_BASE];
+	if (!directory)
+		return -LINUX_EBADF;
+	struct dirent *entry = readdir(directory);
+	if (!entry)
+		return 0;
+	snprintf(name, capacity, "%s", entry->d_name);
+	return 1;
 }
 
 static int HarnessDelete(void *owner, const char *path)
@@ -182,6 +247,19 @@ static int HarnessCreateDir(void *owner, const char *path)
 	char full[768];
 	snprintf(full, sizeof(full), "%s%s", runner->scratch, path);
 	return mkdir(full, 0755) == 0 ? 0 : -LINUX_EIO;
+}
+
+static int HarnessStatPath(void *owner, const char *path, uint32_t *mode, uint64_t *size)
+{
+	Runner *runner = (Runner *)owner;
+	char full[768];
+	snprintf(full, sizeof(full), "%s%s", runner->scratch, path);
+	struct stat info;
+	if (stat(full, &info) != 0)
+		return errno == ENOENT ? -LINUX_ENOENT : -LINUX_EIO;
+	if (mode) *mode = (uint32_t)info.st_mode;
+	if (size) *size = (uint64_t)info.st_size;
+	return 0;
 }
 
 static int HarnessExit(void *owner, int code)
@@ -292,6 +370,10 @@ static LegacyHostServices_t MakeHarness(Runner *runner)
 	s.close_file = HarnessClose;
 	s.delete_file = HarnessDelete;
 	s.create_dir = HarnessCreateDir;
+	s.delete_dir = HarnessDeleteDir;
+	s.open_dir = HarnessOpenDir;
+	s.read_dir = HarnessReadDir;
+	s.stat_path = HarnessStatPath;
 	s.heap_end = HarnessHeapEnd;
 	s.heap_set = HarnessHeapSet;
 	s.mmap = HarnessMmap;
