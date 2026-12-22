@@ -244,6 +244,15 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
                     raise AssertionError(f'Stylesheet was not reused exactly once: {request_log}')
                 print('PASS: article grew after the gzip tail and the stylesheet was reused')
             print(preview)
+        if 'WebCore slices calls=' in log:
+            line = log.rsplit('WebCore slices ', 1)[1].splitlines()[0]
+            stats = dict(item.split('=', 1) for item in line.split())
+            if int(stats['calls']) < 3 or int(stats['over_100ms']) > int(stats['calls']):
+                raise AssertionError(f'Unexpected parser slices for 34 KiB page: {stats}')
+            if ' gzip_calls=' in log and not all('WebCore profile ' + phase in log
+                                                for phase in ('parser-insert ', 'parser-end ')):
+                raise AssertionError('Missing separate insertion and completion profiles')
+            print('PASS: adaptive parser checkpoints', line)
         if ' gzip_calls=' in log:
             # One document (including its redirect), CSS, image and script.
             # The buffered decoder handles CSS. Streamed HTML bypasses that counter.
