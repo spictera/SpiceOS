@@ -21,7 +21,7 @@ def png_chunk(kind, data):
 
 
 @contextmanager
-def serve(request_log=None, before_tail=None, *, gzip_document=False):
+def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_script=None):
     # Force growth of both encoded and decoded buffers. The PNG also
     # exercises the uncompressed binary path with embedded zero bytes.
     rng = random.Random(42)
@@ -54,7 +54,8 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False):
         # Keep a script and the controls in the unsent tail. Exercise a
         # tokenizer boundary inside a long comment after Swedish text.
         html = html.replace(b'x' * 34000, b'').replace(
-            b'<img src="image.png">', '<p>Läs mer</p><!--'.encode() + b'x' * 34000 + b'--><img src="image.png">')
+            b'<img src="image.png">', '<article><h2>Läs <em>mer</em></h2><!--'.encode() + b'x' * 34000
+            + b'--><p>Second &amp; final paragraph.</p></article><img src="image.png">')
     # Require binary addition at load and a multi-part string with a number on click.
     # Mutating one instance must leave the other instance of the same literal intact.
     script = (b'var keys=function(){return ["title","className"];};'
@@ -195,6 +196,19 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False):
               b'if((removed in counts) && delete counts[removed] && !(removed in counts))'
               b'targetButton.addEventListener("click",makeListener(args[0],...empty,args[1],...[clickConfig.key,args[4]]));')
     routes = {
+        '/news/index.html': ('text/html; charset=utf-8',
+            b'<!doctype html><base href="editions/"><article>'
+            b'<a href="one?x=1&amp;y=2"><h2>First story</h2></a>'
+            b'<h2><a href="two">Second <em>story</em></a></h2>'
+            b'<p><a href="javascript:void(0)">No script</a></p>'
+            b'<p>Mixed <a href="three">text</a></p></article>'
+            b'<script src="/hold.js"></script><!--' + b'z' * 48000 + b'-->'),
+        '/hold.js': ('text/javascript', b'document.title="done";'),
+        '/news/editions/one?x=1&y=2': ('text/html', b'<!doctype html><h1>First story</h1>'),
+        '/busy': ('text/html; charset=utf-8',
+                  b'<!doctype html><article><h1>Script budget</h1><p>Before</p></article>'
+                  + b'<script>var n = 0; while (n < 500000) { n = n + 1; }</script>' * 16
+                  + b'<p>After</p>'),
         '/page/toggle.js': ('text/javascript; charset=utf-8', script),
         '/page/index.html': ('text/html; charset=utf-8', html),
         '/reader': ('text/html; charset=utf-8',
@@ -211,9 +225,11 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False):
         def do_GET(self):
             if request_log is not None:
                 request_log.append(self.path)
-            if self.path == '/start':
+            if self.path == '/hold.js' and hold_script:
+                hold_script()
+            if self.path in ('/start', '/newsstart'):
                 self.send_response(302)
-                self.send_header('Location', '/page/index.html')
+                self.send_header('Location', '/page/index.html' if self.path == '/start' else '/news/index.html')
                 self.send_header('Content-Length', '0')
                 self.end_headers()
                 return

@@ -194,19 +194,32 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
     request_log = []
     startup = serial.read_text(errors='replace')
     streaming = 'WebCore streaming preview ready' in startup and 'Browser: WebCore early preview ready' in startup
+    article = streaming and 'WebCore article preview ready' in startup
     preview_before_tail = False
 
     def hold_tail():
         nonlocal preview_before_tail
         until = min(deadline, time.monotonic() + 15)
         while time.monotonic() < until:
-            if 'Browser: WebCore preview_ms=' in serial.read_text(errors='replace'):
+            marker = 'Browser: WebCore article_ms=' if article else 'Browser: WebCore preview_ms='
+            if marker in serial.read_text(errors='replace'):
                 preview_before_tail = True
                 return
             time.sleep(.1)
 
     compressed = streaming and 'WebCore gzip preview ready' in startup
-    with serve(request_log, hold_tail if streaming else None, gzip_document=compressed) as metadata:
+    links = 'Browser: WebCore preview links supported' in startup and 'WebCore article links ready' in startup
+
+    def hold_script():
+        # Keep the first render in flight until Workbench handles the click.
+        until = min(deadline, time.monotonic() + 12)
+        while time.monotonic() < until:
+            if 'Browser: WebCore article selected' in serial.read_text(errors='replace'):
+                return
+            time.sleep(.1)
+
+    with serve(request_log, hold_tail if streaming else None, gzip_document=compressed,
+               hold_script=hold_script if links else None) as metadata:
         port = int(metadata.split()[0])
         origin = f'http://10.0.2.2:{port}'
         navigate('about:webkit', origin + '/start')
@@ -223,6 +236,13 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
                 raise AssertionError('No preview while the document tail was withheld')
             if compressed and 'WebCore HTML encoding=gzip ' not in log:
                 raise AssertionError('Expected a streamed gzip document')
+            if article:
+                updates = [s for s in log.splitlines() if s.startswith('Browser: WebCore article_ms=')]
+                if len(updates) < 2 or not updates[0].endswith(' rows=1') or not updates[-1].endswith(' rows=2'):
+                    raise AssertionError(f'Expected a heading then a paragraph, got {updates}')
+                if 'WebCore speculative stylesheet reused' not in log or request_log.count('/page/style.css') != 1:
+                    raise AssertionError(f'Stylesheet was not reused exactly once: {request_log}')
+                print('PASS: article grew after the gzip tail and the stylesheet was reused')
             print(preview)
         if ' gzip_calls=' in log:
             # One document (including its redirect), CSS, image and script.
@@ -293,13 +313,46 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
         pixels = checked.read_bytes().split(b'\n', 3)[-1]
         if pixels[offset:offset + 240] != bytes.fromhex('14cedb') * 80:
             raise AssertionError('Scrolled checkbox did not toggle in place')
+        if links:
+            source = origin + '/news/index.html'
+            story = origin + '/news/editions/one?x=1&y=2'
+            navigate(final, origin + '/newsstart')
+            until = min(deadline, time.monotonic() + 10)
+            while time.monotonic() < until:
+                if 'Browser: WebCore article links=2 ' in serial.read_text(errors='replace'):
+                    break
+                time.sleep(.1)
+            else:
+                raise AssertionError('Expected exactly two safe links on the article preview')
+            command(f'screendump "{work}/links.ppm"', .3)
+            click(142 - cursor[0], 184 - cursor[1])
+            wait_for('Browser: WebCore painted ' + story)
+            trace = serial.read_text(errors='replace')
+            if 'Browser: WebCore painted ' + source in trace or 'WebCore superseded at offset=' not in trace:
+                raise AssertionError('Selected link did not supersede the loading page')
+            if request_log.count('/news/editions/one?x=1&y=2') != 1:
+                raise AssertionError('Wrong number of article requests')
+            click(94 - cursor[0], 101 - cursor[1])
+            wait_for('Browser: WebCore painted ' + source)
+            final = source
+            print('PASS: article click cancelled parsing and Back restored the redirected source')
+        plain_path = '/page/index.html'
+        if article:
+            busy = origin + '/busy'
+            navigate(final, busy)
+            wait_for('Browser: WebCore painted ' + busy)
+            run = serial.read_text(errors='replace').rsplit('WebCore ordinary HTML route passed', 1)[-1]
+            if 'WebCore JavaScript navigation budget reached' not in run:
+                raise AssertionError('Expected the long script fixture to reach its execution budget')
+            print('PASS: long scripts interrupted and the page still painted')
+            final, plain_path = busy, '/busy'
         if 'Browser: WebCore Plain mode ready' in log:
             # Reload without scripts, images or external stylesheets.
             before = len(request_log)
             click(224 - cursor[0], 101 - cursor[1])
             wait_for('Browser: WebCore Plain navigation')
             wait_for('Browser: WebCore painted ' + final, 2)
-            if request_log[before:] != ['/page/index.html']:
+            if request_log[before:] != [plain_path]:
                 raise AssertionError(f'Unexpected Plain requests: {request_log[before:]}')
             print('PASS: WebCore Plain reloaded only the document')
             if 'Browser: WebCore native text ready' in log:
@@ -308,7 +361,7 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
                 wait_for('Browser: WebCore painted ' + reader)
                 scroll_down()
                 wait_for('WebCore Plain extended document')
-                if request_log[before:] != ['/page/index.html', '/reader']:
+                if request_log[before:] != [plain_path, '/reader']:
                     raise AssertionError('Plain scroll fetched extra resources')
                 final = reader
                 print('PASS: WebCore supplied more text on scroll')

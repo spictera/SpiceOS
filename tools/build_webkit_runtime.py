@@ -263,7 +263,7 @@ def main():
     primitive_header=ROOT/'apps/browser/webkit/port/PurecapJSValue.h'
     shutil.copyfile(primitive_header,overlay/'Source/JavaScriptCore/runtime/PurecapJSValue.h')
     inputs[str(primitive_header)]=digest(primitive_header)
-    for name in ('PurecapRegister.h','PurecapCallFrameStorage.h','PurecapFrameStack.h','PurecapStackVisitor.h','PurecapBytecodeOperand.h','PurecapCLoopSlice.h'):
+    for name in ('PurecapRegister.h','PurecapCallFrameStorage.h','PurecapFrameStack.h','PurecapStackVisitor.h','PurecapBytecodeOperand.h','PurecapPagePoll.h','PurecapCLoopSlice.h'):
         port_header=ROOT/'apps/browser/webkit/port'/name
         shutil.copyfile(port_header,overlay/'Source/JavaScriptCore/interpreter'/name)
         inputs[str(port_header)]=digest(port_header)
