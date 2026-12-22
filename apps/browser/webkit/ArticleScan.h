@@ -8,7 +8,9 @@ class ArticleScan {
 	AtomString skipped;
 	StringBuilder text;
 	unsigned rows = 0;
+#if defined(SPICEOS_EXPERIMENTAL_FEED)
 	unsigned articleCount = 0;
+#endif
 	bool article = false;
 	bool main = false;
 	bool heading = false;
@@ -21,7 +23,9 @@ class ArticleScan {
 	bool haveBase = false;
 public:
 	String stylesheet() const { return blocked ? String() : candidate; }
+#if defined(SPICEOS_EXPERIMENTAL_FEED)
 	bool isFeed() const { return articleCount >= 8; }
+#endif
 	bool full() const { return rows == WEBCORE_TEXT_ROWS; }
 
 	// Keep provisional text separate from destinations. A paragraph
@@ -122,8 +126,10 @@ public:
 				candidate = href;
 		}
 		if (name == "article"_s) {
+#if defined(SPICEOS_EXPERIMENTAL_FEED)
 			if (start)
 				++articleCount;
+#endif
 			article = start;
 		}
 		if (name == "main"_s)

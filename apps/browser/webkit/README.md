@@ -104,6 +104,33 @@ The serial log records `preview_ms` and `paint_ms` from dispatch, excluding
 browser startup. The `resources` timer includes synchronous waits and
 overlaps parser, script and layout timings.
 
+Full HTML navigation checks cancellation between synchronous writer calls.
+The first call takes up to 1,024 UTF-16 units. Subsequent chunks double
+after less than 50 ms of work and halve above 100 ms, within 512–16,384
+units, shortened at surrogate boundaries and the document end. Tracked
+network waits are excluded from that decision. An individual writer call
+or document completion can still block for longer. WebKit's timer-based
+parser resumption requires a running event loop.
+
+The `WebCore slices` line reports calls, calls over the target, first-call
+work and tracked waits in insertion and completion. A profiling build
+also reports `parser-insert` and `parser-end` separately. The realloc
+counter measures calls to wrapped newlib `_realloc_r` across the renderer,
+including worker activity. It does not measure total allocation time.
+Run the host boundary checks with
+`c++ -std=c++17 tools/test_webcore_parser_slices.cpp -o /tmp/spice-slices && /tmp/spice-slices`.
+
+Experimental builds with `-DSPICEOS_EXPERIMENTAL_FEED` log
+`WebCore feed visibility ready`. They try to defer offscreen
+article layout when the preview sees at least eight article start tags.
+The scan stops after 24 rows or 384 KiB, so some feeds will be missed.
+The user stylesheet requests `content-visibility: auto` with a 240 px
+initial height estimate. Author CSS can override this. Card positions
+and scroll height can shift as content becomes visible. WebCore still
+parses the document and runs scripts. The `WebCore feed layout_ms` log
+separates initial layout from viewport updates. Both are included in
+the full layout timer.
+
 Renderers logging `WebCore streaming preview ready` resume the tokenizer
 after roughly 16 KiB of new data.
 This provisional text is read-only. Workbench clears it on a failed

@@ -2,8 +2,11 @@
 #include "session.h"
 #ifdef SPICEOS_LIVE_BROWSER
 #include "NavigationBudget.h"
+#include "ParserSlices.h"
 #include "PlainDocument.h"
+#if defined(SPICEOS_EXPERIMENTAL_FEED)
 #include "ContentVisibilityDocumentState.h"
+#endif
 #endif
 #include "RendererProfile.h"
 #include "Element.h"
@@ -155,9 +158,12 @@ public:
 	void publishLinks(WebCoreSession& session, const URL& url) const { scan.publishLinks(session, url); }
 	String stylesheet() const { return scan.stylesheet(); }
 	bool ready() const { return published; }
+#if defined(SPICEOS_EXPERIMENTAL_FEED)
 	bool isFeed() const { return scan.isFeed(); }
+#endif
 };
 
+#if defined(SPICEOS_EXPERIMENTAL_FEED)
 // The synchronous port has no browser rendering loop to update viewport
 // proximity. Reveal visible cards before painting, including after scrolling.
 // Bound the passes in case changing intrinsic sizes moves another card.
@@ -176,6 +182,8 @@ static void updateFeedViewport(Document& document)
 			break;
 	}
 }
+
+#endif
 
 // Retain the source until the final chunk has been consumed. The renderer
 // owns one live page. A failed navigation leaves its stream intact.
@@ -263,7 +271,9 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 				reinterpret_cast<const char*>(href.data()));
 		JSC::LLInt::pagePoll = NavigationBudget::scriptPoll;
 	}
+#if defined(SPICEOS_EXPERIMENTAL_FEED)
 	bool feed = previewStream && previewStream->isFeed();
+#endif
 	previewStream.reset();
 	budget.preview = nullptr;
 	budget.prefix = nullptr;
@@ -289,7 +299,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	page->settings().setScriptEnabled(fetchDocument && !plain);
 	page->settings().setLoadsImagesAutomatically(!plain);
 	page->settings().setAcceleratedCompositingEnabled(false);
-#ifdef SPICEOS_LIVE_BROWSER
+#if defined(SPICEOS_LIVE_BROWSER) && defined(SPICEOS_EXPERIMENTAL_FEED)
 	// Normal user origin lets author styles override these hints. Keep the
 	// full DOM, script order and resource loading on long article feeds.
 	if (feed)
@@ -322,8 +332,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 			configured - extracted, created - configured, initialized - created, frameReady - initialized);
 		// Keep a single parser and preserve token and UTF-16 boundaries.
 		// Never tear down the page while WebCore is inside a writer call.
-		unsigned slowestOffset = 0;
-		unsigned long slowest = 0;
+		ParserSlices slices;
 		for (unsigned pos = 0; pos < html.length();) {
 			if (cancelled()) {
 				if (auto document = frame->document())
@@ -331,17 +340,11 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 				printf("WebCore superseded at offset=%u\n", pos);
 				return nullptr;
 			}
-			unsigned count = std::min<unsigned>(16384, html.length() - pos);
-			if (pos + count < html.length() && (html[pos + count - 1] & 0xfc00) == 0xd800)
-				--count;
+			unsigned count = slices.length(html, pos);
 			auto start = NavigationBudget::now();
 			auto waiting = budget.spent;
 			writer.insertDataSynchronously(html.substringSharingImpl(pos, count));
-			auto cost = NavigationBudget::now() - start - (budget.spent - waiting);
-			if (cost > slowest) {
-				slowest = cost;
-				slowestOffset = pos;
-			}
+			slices.record(pos, NavigationBudget::now() - start, budget.spent - waiting);
 			pos += count;
 		}
 		auto inserted = NavigationBudget::now();
@@ -350,9 +353,16 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 				document->cancelParsing();
 			return nullptr;
 		}
+		profile.phase("parser-insert");
+		auto endStart = NavigationBudget::now();
+		auto endWait = budget.spent;
 		writer.end();
+		auto endTime = NavigationBudget::now() - endStart;
+		profile.phase("parser-end");
 		printf("WebCore parser ms insert=%lu end=%lu slowest_without_fetch=%lu offset=%u\n",
-			inserted - frameReady, NavigationBudget::now() - inserted, slowest, slowestOffset);
+			inserted - frameReady, endTime, slices.slowest, slices.slowestOffset);
+		printf("WebCore slices calls=%u over_100ms=%u first_work_ms=%lu insert_wait_ms=%lu end_wait_ms=%lu\n",
+			slices.calls, slices.overTarget, slices.first, slices.waits, budget.spent - endWait);
 		if (cancelled())
 			return nullptr;
 	} else
@@ -364,7 +374,10 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 #endif
 			writer.end();
 	}
-	profile.phase("parse-resources-scripts");
+#ifdef SPICEOS_LIVE_BROWSER
+	if (!fetchDocument || plain)
+#endif
+		profile.phase("parse-resources-scripts");
 #ifdef SPICEOS_LIVE_BROWSER
 	auto parsed = NavigationBudget::now();
 	budget.phase(WC_LAYOUT);
@@ -373,7 +386,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	if (!document)
 		return nullptr;
 	document->updateLayoutIgnorePendingStylesheets();
-#ifdef SPICEOS_LIVE_BROWSER
+#if defined(SPICEOS_LIVE_BROWSER) && defined(SPICEOS_EXPERIMENTAL_FEED)
 	if (feed && !cancelled()) {
 		auto before = NavigationBudget::now();
 		updateFeedViewport(*document);
@@ -586,7 +599,9 @@ static void serve(WebCoreSession& session)
 	std::unique_ptr<PlainDocument> remainingPlain;
 #endif
 	__atomic_store_n(&session.state, WC_IDLE, __ATOMIC_RELEASE);
+#if defined(SPICEOS_LIVE_BROWSER) && defined(SPICEOS_EXPERIMENTAL_FEED)
 	puts("WebCore feed visibility ready");
+#endif
 	puts("WebCore article links ready");
 	puts("WebCore article preview ready");
 	puts("WebCore gzip preview ready");
@@ -666,14 +681,15 @@ static void serve(WebCoreSession& session)
 				else
 					frame->view()->setScrollPosition({ 0, session.scroll_y });
 				frame->document()->updateLayoutIgnorePendingStylesheets();
-#ifdef SPICEOS_LIVE_BROWSER
+#if defined(SPICEOS_LIVE_BROWSER) && defined(SPICEOS_EXPERIMENTAL_FEED)
 				if (!page->userStyleSheet().isEmpty()) {
 					if (RefPtr document = frame->document())
 						updateFeedViewport(*document);
 					puts("WebCore feed viewport refreshed");
 				}
-				if (remainingPlain)
-				{
+#endif
+#ifdef SPICEOS_LIVE_BROWSER
+				if (remainingPlain) {
 					int previous = frame->view()->contentsHeight();
 					extendPlain(*frame, *remainingPlain, frame->view()->scrollY() + session.height * 2);
 					if (frame->view()->contentsHeight() > previous)

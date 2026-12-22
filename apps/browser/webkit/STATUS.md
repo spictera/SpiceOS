@@ -2516,3 +2516,40 @@ was reused. Full paint took 201.158 s with some resources skipped.
 Parser insertion took 90.008 s, writer completion 44.891 s, layout
 42.971 s and paint 8.845 s. Resource waits (45.985 s) overlap other
 phases. These live measurements vary with host load and page content.
+
+### Experimental feed layout
+
+The four-hart local suite passed with the feed experiment enabled. A
+12-card fixture checked first paint and the next card after scrolling.
+On live gp.se, text appeared at 3.660 s, 24 rows at 4.643 s and 22 links
+at 8.069 s. WebCore observed the articles. Layout took 36.034 s including
+0.149 s to update viewport visibility. Full paint took 232.675 s, with
+some resources skipped. Parser insertion took 109.890 s and writer
+completion 64.089 s. The first chunk alone took 33.647 s excluding
+tracked fetches. Investigate that chunk and writer completion next.
+
+The live scroll capture was blank after 12 s with no completed viewport
+refresh logged. Keep SPICEOS_EXPERIMENTAL_FEED disabled by default until
+scrolling on complex pages is verified. The live runs had different
+documents and host load, so the layout difference is inconclusive.
+
+### Adaptive parser checkpoints and allocation profiling
+
+The four-hart regression suite passed with profiling enabled. A click
+during the delayed-script fixture stopped parsing at offset 1,024
+(previously 16,384). The host test also verified UTF-16 boundaries,
+reconstruction and chunk size limits.
+
+On live gp.se, text appeared at 3.243 s, 24 rows at 4.460 s and 22 links
+at 7.684 s. Full paint took 210.877 s with some resources skipped. Of
+203 insertion calls, 80 exceeded 100 ms excluding tracked waits. The
+first took 4.735 s and the slowest 7.699 s at offset 123,904 on that
+basis. Insertion took 90.491 s including 46.251 s of waits. Document
+completion took 52.816 s with zero tracked waits. Layout took 42.763 s
+and paint 7.570 s. These results do not establish an overall speedup.
+
+Wrapped newlib realloc calls totaled 4,067 from fetch through paint
+(4 fetch, 1,388 frame, 947 insertion, 1,154 completion, 574 layout,
+0 paint). These counters exclude other allocation paths. Investigate
+completion inside DocumentWriter::end and synchronous resource waits
+before changing allocator policy.
