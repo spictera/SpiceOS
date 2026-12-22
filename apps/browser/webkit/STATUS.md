@@ -2421,3 +2421,18 @@ navigation and overlap other timings. The test verified one document
 request after redirect, followed by working script controls, keyboard
 input, scrolling, Plain navigation and Help. This measures earlier feedback.
 It does not demonstrate a reduction in full parsing time.
+
+### Streaming the full-mode text preview
+
+In the installed desktop stream1 run, the loopback server withheld the
+end of the document after sending 24 KiB. Workbench displayed the preview
+at 1,022 ms before the server released the rest. The interactive page
+painted at 14,781 ms. Input, scrolling, history and Plain mode passed.
+The host HTTP tests covered all three HTTP body framing paths, stopping
+observation, truncated responses and exclusion of compressed bytes.
+
+The stream-live1 HTTPS run on gp.se displayed Swedish navigation text
+at 14,626 ms via the complete-response fallback. The streaming publication
+marker was absent. The run stopped after capturing the preview, so it
+does not establish interactive load time or a live speedup. Record the
+response encoding and time to first bytes before attributing the delay.
