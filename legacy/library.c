@@ -42,6 +42,21 @@
 #define LEGACY_MAX_LIBS         16u
 #define LEGACY_MAX_MAPPINGS     32u
 #define LEGACY_HOST_HANDLE_BASE 0x100u
+#define LEGACY_PIPE_CAPACITY    (4u * 1024u)
+#define LEGACY_PIPE_BASE        0x800u
+
+/* A pipe is a fixed-size host buffer, *not* shared guest memory: the guest
+ * only ever sees two handles and copies data in/out through read/write. Two
+ * fds (read end, write end) reference one Pipe_t. */
+typedef struct LegacyPipe {
+	uint8_t  buffer[LEGACY_PIPE_CAPACITY];
+	uint32_t head, tail, used;
+	uint32_t readers, writers;
+	uint8_t  used_slot;
+} LegacyPipe_t;
+
+static LegacyPipe_t legacy_pipes[8];
+static uint32_t legacy_pipe_count;
 
 /* One Linux mmap region. In a SpiceOS (SASOS) there is no page table to
  * reprogram: the region's bounds are a capability derived from the arena, and
@@ -72,10 +87,15 @@ typedef struct LegacyHostState {
 	uint32_t file_count;
 	DOSDirectory_t *directories[LEGACY_MAX_FILES];
 	uint32_t directory_count;
+	LegacyPipe_t *pipes[LEGACY_MAX_FILES];
+	uint32_t pipe_fds[LEGACY_MAX_FILES];
+	uint32_t pipe_fd_count;
 	DOSLibrary_t *dos;
 	uint32_t library_count;
 	uint32_t heap_cursor; /* offset from LEGACY_BASE_ADDRESS */
 	uint32_t map_cursor;  /* next free guest address for mmap */
+	int pid;
+	int parent_pid;
 } LegacyHostState_t;
 
 struct LegacyCompartment {
