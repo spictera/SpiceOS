@@ -65,6 +65,38 @@ static int DeleteStub(void *owner, const char *path) { (void)owner; return strcm
 static int DirStub(void *owner, const char *path) { (void)owner; return strlen(path) ? 0 : -1; }
 static int ExitStub(void *owner, int code) { ((Arena *)owner)->exit_code = code; return 0; }
 
+/* Recording mmap stubs: prove the dispatcher passes addr/length/prot/flags
+ * through (the kernel implements the SASOS capability region itself). */
+typedef struct MmapStub {
+	uint32_t address, length, protection, flags;
+	int mmap_calls, munmap_calls, mprotect_calls;
+	uint32_t munmap_address, munmap_length;
+	uint32_t mprotect_protection;
+} MmapStub;
+static MmapStub mmap_log;
+static int64_t MmapStubFn(void *owner, uint32_t address, uint32_t length,
+	uint32_t protection, uint32_t flags)
+{
+	(void)owner;
+	mmap_log.address = address; mmap_log.length = length;
+	mmap_log.protection = protection; mmap_log.flags = flags;
+	mmap_log.mmap_calls++;
+	if (address == 0xBAD0) return -LINUX_ENOMEM;
+	return (int64_t)(LEGACY_BASE_ADDRESS + 0x1000);
+}
+static int MunmapStub(void *owner, uint32_t address, uint32_t length)
+{
+	(void)owner; mmap_log.munmap_calls++;
+	mmap_log.munmap_address = address; mmap_log.munmap_length = length;
+	return address == LEGACY_BASE_ADDRESS + 0x1000 ? 0 : -LINUX_EINVAL;
+}
+static int MprotectStub(void *owner, uint32_t address, uint32_t length, uint32_t protection)
+{
+	(void)owner; (void)address; (void)length;
+	mmap_log.mprotect_calls++; mmap_log.mprotect_protection = protection;
+	return 0;
+}
+
 static LegacyHostServices_t MakeServices(Arena *arena)
 {
 	LegacyHostServices_t s = { 0 };
@@ -75,6 +107,9 @@ static LegacyHostServices_t MakeServices(Arena *arena)
 	s.close_file = CloseStub;
 	s.delete_file = DeleteStub;
 	s.create_dir = DirStub;
+	s.mmap = MmapStubFn;
+	s.munmap = MunmapStub;
+	s.mprotect = MprotectStub;
 	s.exit = ExitStub;
 	s.owner = arena;
 	return s;
@@ -173,6 +208,44 @@ int main(void)
 	assert(LinuxDispatchSyscall(regs, &guest, &services) == 0 && regs[10] == 0);
 	assert(arena.memory[0x500] == 0 && arena.memory[0x507] == 0);
 
-	puts("PASS: RV32 Linux syscall dispatch, a7 number intact, -errno and bounds refusal");
+	/* mmap(0, 8192, READ|WRITE, PRIVATE|ANON) passes the request to the
+	 * platform and returns its chosen address. */
+	memset(&mmap_log, 0, sizeof(mmap_log));
+	memset(regs, 0, sizeof(regs));
+	regs[17] = LINUX_NR_MMAP; regs[10] = 0; regs[11] = 8192;
+	regs[12] = LINUX_PROT_READ | LINUX_PROT_WRITE;
+	regs[13] = LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS;
+	regs[14] = (uint32_t)-1; regs[15] = 0;
+	assert(LinuxDispatchSyscall(regs, &guest, &services) == 0);
+	assert(regs[10] == LEGACY_BASE_ADDRESS + 0x1000);
+	assert(mmap_log.mmap_calls == 1 && mmap_log.length == 8192);
+	assert(mmap_log.protection == (LINUX_PROT_READ | LINUX_PROT_WRITE));
+
+	/* A non-page-aligned length is rejected, a file-backed map is ENOSYS. */
+	memset(regs, 0, sizeof(regs));
+	regs[17] = LINUX_NR_MMAP; regs[10] = 0; regs[11] = 100;
+	regs[12] = LINUX_PROT_READ; regs[13] = LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS;
+	regs[14] = (uint32_t)-1;
+	assert(LinuxDispatchSyscall(regs, &guest, &services) == 0);
+	assert(regs[10] == (uint32_t)(-LINUX_EINVAL));
+	memset(regs, 0, sizeof(regs));
+	regs[17] = LINUX_NR_MMAP; regs[10] = 0; regs[11] = 4096;
+	regs[12] = LINUX_PROT_READ; regs[13] = LINUX_MAP_PRIVATE; regs[14] = 3;
+	assert(LinuxDispatchSyscall(regs, &guest, &services) == 0);
+	assert(regs[10] == (uint32_t)(-LINUX_ENOSYS));
+
+	/* munmap() and mprotect() forward the address/length/protection. */
+	memset(regs, 0, sizeof(regs));
+	regs[17] = LINUX_NR_MUNMAP; regs[10] = LEGACY_BASE_ADDRESS + 0x1000; regs[11] = 8192;
+	assert(LinuxDispatchSyscall(regs, &guest, &services) == 0);
+	assert(regs[10] == 0 && mmap_log.munmap_calls == 1 && mmap_log.munmap_length == 8192);
+	memset(regs, 0, sizeof(regs));
+	regs[17] = LINUX_NR_MPROTECT; regs[10] = LEGACY_BASE_ADDRESS + 0x1000;
+	regs[11] = 8192; regs[12] = LINUX_PROT_READ;
+	assert(LinuxDispatchSyscall(regs, &guest, &services) == 0);
+	assert(regs[10] == 0 && mmap_log.mprotect_calls == 1 &&
+		mmap_log.mprotect_protection == LINUX_PROT_READ);
+
+	puts("PASS: RV32 Linux syscall dispatch, a7 number intact, -errno, mmap/munmap/mprotect and bounds refusal");
 	return 0;
 }

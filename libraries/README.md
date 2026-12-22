@@ -9,6 +9,7 @@
 | `network.library` | Application IPC client for `networking.service`. |
 | `location.library` | Location preferences and user-supplied manual coordinates. |
 | `program.library` | Trusted resident image loading and capability relocations. Loaded images remain resident while callbacks can use them. |
+| [`legacy.library`](legacy_library.md) | Hybrid compartment that runs legacy 32-bit RISC-V ELF32 programs inside a bounded capability arena, under an Amiga/AROS/MorphOS personality (`ecall` exec/dos/utility wrappers) or an RV32 Linux personality (`a7` syscall numbers). |
 | `virtio.device` | Compatibility library for VirtIO block I/O. Implemented in `devices/virtio.block/`. |
 | `ethernet.library` | Raw NIC interface used by the networking service. Implemented in `devices/virtio.network/`. |
 

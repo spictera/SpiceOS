@@ -29,25 +29,83 @@
 #include "libraries/legacy_dispatch.h"
 #include "libraries/linux_syscall.h"
 
+typedef struct HarnessMapping {
+	uint32_t address;
+	uint32_t length;
+	uint32_t protection;
+	int active;
+} HarnessMapping_t;
+
+#define HARNESS_MAX_MAPPINGS 32u
+
+/* The runner splits the arena the same way libraries/legacy_library.c does: the
+ * heap grows up to LEGACY_HEAP_LIMIT, mmap regions occupy the space between
+ * LEGACY_MMAP_BASE and the stack. */
+#define LEGACY_HEAP_LIMIT (LEGACY_MMAP_BASE - 1u)
+
 typedef struct Runner {
 	uint8_t *arena;         /* [LEGACY_BASE_ADDRESS, LEGACY_STACK_TOP) */
 	uint32_t arena_size;
 	uint32_t heap_break;    /* guest program break (brk) */
+	uint32_t map_cursor;    /* next free address for mmap */
+	HarnessMapping_t mappings[HARNESS_MAX_MAPPINGS];
 	char scratch[512];
 	int exit_code;
 	int exited;
 	uint64_t instructions;
 } Runner;
 
+static HarnessMapping_t *MappingContaining(Runner *runner, uint32_t address, uint32_t size,
+	int *write_allowed)
+{
+	for (unsigned i = 0; i < HARNESS_MAX_MAPPINGS; i++)
+	{
+		HarnessMapping_t *m = &runner->mappings[i];
+		if (!m->active) continue;
+		if (address < m->address || address - m->address >= m->length) continue;
+		uint32_t offset = address - m->address;
+		if (size > m->length - offset) return NULL;
+		if (write_allowed) *write_allowed = (m->protection & LINUX_PROT_WRITE) != 0;
+		return m;
+	}
+	return NULL;
+}
+
+static int TouchesMapping(Runner *runner, uint32_t address, uint32_t size)
+{
+	for (unsigned i = 0; i < HARNESS_MAX_MAPPINGS; i++)
+	{
+		HarnessMapping_t *m = &runner->mappings[i];
+		if (!m->active) continue;
+		if (address < m->address + m->length && address + size > m->address)
+			return 1;
+	}
+	return 0;
+}
+
 static void *ArenaMap(void *owner, uint32_t address, uint32_t size, int write)
 {
 	Runner *runner = (Runner *)owner;
-	(void)write;
 	if (address < LEGACY_BASE_ADDRESS || address >= LEGACY_BASE_ADDRESS + runner->arena_size)
 		return NULL;
 	uint32_t offset = address - LEGACY_BASE_ADDRESS;
 	if (size > runner->arena_size - offset)
 		return NULL;
+	/* Enforce mmap region bounds/protection exactly as the kernel does: a
+	 * mapping is only reachable inside its own capability, and the arena's
+	 * plain range does not extend into a mapping. */
+	int write_allowed = 1;
+	HarnessMapping_t *mapping = MappingContaining(runner, address, size, &write_allowed);
+	if (!mapping)
+	{
+		if (TouchesMapping(runner, address, size))
+			return NULL;
+	}
+	else
+	{
+		if (write && !write_allowed) return NULL;
+		if (!write && !(mapping->protection & LINUX_PROT_READ)) return NULL;
+	}
 	return runner->arena + offset;
 }
 
@@ -141,12 +199,86 @@ static uint32_t HarnessHeapEnd(void *owner)
 static uint32_t HarnessHeapSet(void *owner, uint32_t address)
 {
 	Runner *runner = (Runner *)owner;
-	/* The heap lives below the guest stack, above the loaded image. */
-	uint32_t limit = LEGACY_STACK_TOP - LEGACY_STACK_SIZE;
-	if (address < runner->heap_break || address > limit)
+	/* The heap lives below the mmap region (LEGACY_HEAP_LIMIT), above the image. */
+	if (address < runner->heap_break || address > LEGACY_HEAP_LIMIT)
 		return runner->heap_break;
 	runner->heap_break = address;
 	return address;
+}
+
+static HarnessMapping_t *HarnessFreeMapping(Runner *runner)
+{
+	for (unsigned i = 0; i < HARNESS_MAX_MAPPINGS; i++)
+		if (!runner->mappings[i].active)
+			return &runner->mappings[i];
+	return NULL;
+}
+
+static int64_t HarnessMmap(void *owner, uint32_t address, uint32_t length,
+	uint32_t protection, uint32_t flags)
+{
+	Runner *runner = (Runner *)owner;
+	uint32_t rounded = (length + LEGACY_PAGE_SIZE - 1u) & ~(LEGACY_PAGE_SIZE - 1u);
+	if (rounded == 0 || rounded > LEGACY_MMAP_LIMIT - LEGACY_MMAP_BASE)
+		return -LINUX_ENOMEM;
+	uint32_t chosen = 0;
+	if ((flags & LINUX_MAP_FIXED) && address >= LEGACY_MMAP_BASE &&
+		address <= LEGACY_MMAP_LIMIT - rounded && (address & (LEGACY_PAGE_SIZE - 1u)) == 0)
+		chosen = address;
+	if (!chosen)
+	{
+		uint32_t cursor = runner->map_cursor ? runner->map_cursor : LEGACY_MMAP_BASE;
+		cursor = (cursor + LEGACY_PAGE_SIZE - 1u) & ~(LEGACY_PAGE_SIZE - 1u);
+		if (cursor > LEGACY_MMAP_LIMIT - rounded)
+			return -LINUX_ENOMEM;
+		chosen = cursor;
+		runner->map_cursor = cursor + rounded;
+	}
+	HarnessMapping_t *mapping = HarnessFreeMapping(runner);
+	if (!mapping)
+		return -LINUX_ENOMEM;
+	mapping->address = chosen;
+	mapping->length = rounded;
+	mapping->protection = protection;
+	mapping->active = 1;
+	memset(runner->arena + (chosen - LEGACY_BASE_ADDRESS), 0, rounded);
+	return (int64_t)chosen;
+}
+
+static int HarnessMunmap(void *owner, uint32_t address, uint32_t length)
+{
+	Runner *runner = (Runner *)owner;
+	uint32_t rounded = (length + LEGACY_PAGE_SIZE - 1u) & ~(LEGACY_PAGE_SIZE - 1u);
+	int found = 0;
+	for (unsigned i = 0; i < HARNESS_MAX_MAPPINGS; i++)
+	{
+		HarnessMapping_t *m = &runner->mappings[i];
+		if (!m->active) continue;
+		if (address <= m->address && address + rounded >= m->address + m->length)
+		{
+			m->active = 0;
+			found = 1;
+		}
+	}
+	return found ? 0 : -LINUX_EINVAL;
+}
+
+static int HarnessMprotect(void *owner, uint32_t address, uint32_t length,
+	uint32_t protection)
+{
+	Runner *runner = (Runner *)owner;
+	uint32_t rounded = (length + LEGACY_PAGE_SIZE - 1u) & ~(LEGACY_PAGE_SIZE - 1u);
+	for (unsigned i = 0; i < HARNESS_MAX_MAPPINGS; i++)
+	{
+		HarnessMapping_t *m = &runner->mappings[i];
+		if (!m->active) continue;
+		if (address <= m->address && address + rounded >= m->address + m->length)
+		{
+			m->protection = protection;
+			return 0;
+		}
+	}
+	return -LINUX_EINVAL;
 }
 
 static LegacyHostServices_t MakeHarness(Runner *runner)
@@ -161,6 +293,9 @@ static LegacyHostServices_t MakeHarness(Runner *runner)
 	s.create_dir = HarnessCreateDir;
 	s.heap_end = HarnessHeapEnd;
 	s.heap_set = HarnessHeapSet;
+	s.mmap = HarnessMmap;
+	s.munmap = HarnessMunmap;
+	s.mprotect = HarnessMprotect;
 	s.exit = HarnessExit;
 	s.owner = runner;
 	return s;

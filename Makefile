@@ -144,6 +144,7 @@ EXEC_SOURCES = $(MEMORY_SOURCES) \
 	exec/SignalHart.c \
 	exec/RestoreTimerInterrupts.c \
 	exec/Unlock.c \
+	exec/legacy_isa.c \
 
 EXEC_H = \
 	exec/task_join.h \
@@ -161,7 +162,11 @@ EXEC_H = \
 	exec/memory.h \
 	exec/memory_page.h \
 	exec/memory_internal.h \
-	exec/memory_capability.h
+	exec/memory_capability.h \
+	exec/legacy_compat.h \
+	exec/legacy_elf.h \
+	exec/legacy_isa.h \
+	libraries/linux_syscall.h
 
 EXEC_OBJECTS = $(patsubst $(EXEC_DIR)/%.c,$(EXEC_BUILD)/%.o,$(EXEC_SOURCES))
 
@@ -384,7 +389,7 @@ kernel.o: kernel.c services/filesystem_service.h exec/types.h exec/ctx_offsets.h
 trap_c.o: trap_c.c $(EXEC_H)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-KERNEL_OBJECTS = build/installer/package.o $(EXEC_OBJECTS) $(DEVICE_OBJECTS) $(SERVICE_OBJECTS) $(FILESYSTEM_CLIENT_OBJECT) $(WORKBENCH_BUILD)/load.o boot.o kernel.o trap.o trap_c.o exec.o build/libraries/device_library.o build/libraries/dos_library.o build/libraries/display_library.o kernel_string.o build/libc/string.o build/libraries/network_library.o build/libraries/location_library.o build/libraries/program_library.o build/networking/client.o
+KERNEL_OBJECTS = build/installer/package.o $(EXEC_OBJECTS) $(DEVICE_OBJECTS) $(SERVICE_OBJECTS) $(FILESYSTEM_CLIENT_OBJECT) $(WORKBENCH_BUILD)/load.o boot.o kernel.o trap.o trap_c.o exec.o build/libraries/device_library.o build/libraries/dos_library.o build/libraries/display_library.o kernel_string.o build/libc/string.o build/libraries/network_library.o build/libraries/location_library.o build/libraries/program_library.o build/libraries/legacy_library.o build/libraries/legacy_dispatch.o build/libraries/linux_syscall.o build/networking/client.o
 
 build/installer/package.o: installer/package.c installer/package.h libraries/dos_library.h
 	mkdir -p $(@D)
@@ -739,7 +744,19 @@ build/libraries/program_library.o: libraries/program_library.c libraries/program
 	mkdir -p $(@D)
 	$(CC) $(CFLAGS) -fno-builtin -MMD -MP -c $< -o $@
 
-$(EXEC_BUILD)/InitExecLibrary.o: libraries/program_library.h
+build/libraries/legacy_library.o: libraries/legacy_library.c libraries/legacy_library.h libraries/legacy_dispatch.h libraries/linux_syscall.h exec/legacy_compat.h exec/legacy_elf.h exec/legacy_isa.h libraries/dos_library.h exec/execbase.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -fno-builtin -MMD -MP -c $< -o $@
+
+build/libraries/linux_syscall.o: libraries/linux_syscall.c libraries/linux_syscall.h libraries/legacy_dispatch.h exec/legacy_compat.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -fno-builtin -MMD -MP -c $< -o $@
+
+build/libraries/legacy_dispatch.o: libraries/legacy_dispatch.c libraries/legacy_dispatch.h exec/legacy_compat.h
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) -fno-builtin -MMD -MP -c $< -o $@
+
+$(EXEC_BUILD)/InitExecLibrary.o: libraries/program_library.h libraries/legacy_library.h
 
 include apps/modplayer/modplayer.mk
 include apps/mp3player/mp3player.mk
@@ -1197,6 +1214,102 @@ test-gesture-preferences-host:
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -iquote . tools/test_gesture_preferences_host.c -o build/tests/test-gesture-preferences
 	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-gesture-preferences
+.PHONY: test-legacy-compat-host
+test-legacy-compat-host:
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -iquote . tools/test_legacy_compat_host.c exec/legacy_isa.c -o build/tests/test-legacy-compat
+	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-legacy-compat
+.PHONY: test-legacy-dispatch-host
+test-legacy-dispatch-host:
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -iquote . tools/test_legacy_dispatch_host.c libraries/legacy_dispatch.c -o build/tests/test-legacy-dispatch
+	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-legacy-dispatch
+.PHONY: test-legacy-compat
+test-legacy-compat: test-legacy-compat-host test-legacy-dispatch-host
+.PHONY: test-legacy-e2e-host
+test-legacy-e2e-host:
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -iquote . tools/test_legacy_e2e_host.c exec/legacy_isa.c libraries/legacy_dispatch.c libraries/linux_syscall.c -o build/tests/test-legacy-e2e
+	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-legacy-e2e
+.PHONY: test-legacy-e2e
+test-legacy-e2e: test-legacy-e2e-host
+.PHONY: test-linux-syscall-host
+test-linux-syscall-host:
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -iquote . tools/test_linux_syscall_host.c libraries/legacy_dispatch.c libraries/linux_syscall.c -o build/tests/test-linux-syscall
+	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-linux-syscall
+.PHONY: test-legacy-compat
+test-legacy-compat: test-legacy-compat-host test-legacy-dispatch-host test-linux-syscall-host
+
+# Linux-personality sample: compile a raw RV32 Linux-syscall program to ELF32,
+# then run it through the real ELF32 loader + RV32IM interpreter + Linux
+# syscall dispatcher on the build host (no QEMU needed).
+RV32_CC ?= $(CC)
+RV32_LD ?= $(LD)
+.PHONY: test-linux-sample
+test-linux-sample: build/tests/linux-sample.elf build/tests/run-legacy-sample
+	build/tests/run-legacy-sample build/tests/linux-sample.elf > build/tests/linux-sample.out
+	cat build/tests/linux-sample.out
+	grep -q 'linux-sample: abcdefgh' build/tests/linux-sample.out
+	grep -q 'sysname=Linux' build/tests/linux-sample.out
+	grep -q 'getpid ok' build/tests/linux-sample.out
+	grep -q 'hello from a file read through the Linux personality' build/tests/linux-sample.out
+	grep -q 'sample exited with status 42' build/tests/linux-sample.out
+	@echo 'PASS: Linux-personality sample ran via ELF32 loader + RV32IM interpreter + Linux syscalls'
+
+build/tests/linux-sample.o: tools/legacy_samples/linux_stack_sample.c tools/legacy_samples/linux_syscalls.h
+	mkdir -p build/tests
+	$(RV32_CC) --target=riscv32-unknown-elf -march=rv32im -mabi=ilp32 -ffreestanding -nostdlib -O2 -c $< -o $@
+
+build/tests/linux-sample.elf: build/tests/linux-sample.o tools/legacy_samples/linux_sample.ld
+	$(RV32_LD) -m elf32lriscv -T tools/legacy_samples/linux_sample.ld $< -o $@
+
+build/tests/run-legacy-sample: tools/run_legacy_sample_host.c exec/legacy_isa.c libraries/legacy_dispatch.c libraries/linux_syscall.c
+	mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -O1 -iquote . tools/run_legacy_sample_host.c exec/legacy_isa.c libraries/legacy_dispatch.c libraries/linux_syscall.c -o $@
+
+# A "chat app" Linux-personality sample: a real application shaped like a
+# Slack-like CLI, using brk() heap, file reads and a transcript log.
+.PHONY: test-linux-chat
+test-linux-chat: build/tests/linux-chat.elf build/tests/run-legacy-sample
+	rm -rf build/tests/linux-chat-scratch
+	mkdir -p build/tests/linux-chat-scratch
+	build/tests/run-legacy-sample build/tests/linux-chat.elf build/tests/linux-chat-scratch > build/tests/linux-chat.out
+	cat build/tests/linux-chat.out
+	grep -q 'chat: ada connected as pid 1' build/tests/linux-chat.out
+	grep -q 'alice: Hi there! This runs inside a SpiceOS compartment.' build/tests/linux-chat.out
+	grep -q 'sample exited with status 3' build/tests/linux-chat.out
+	grep -q '\[1\] ada: Hello, this is a Linux-personality chat app.' build/tests/linux-chat-scratch/chat-outbox.log
+	grep -q '\[2\] alice: Hi there! This runs inside a SpiceOS compartment.' build/tests/linux-chat-scratch/chat-outbox.log
+	@echo 'PASS: Linux-personality chat app allocated via brk, read config, wrote transcript'
+
+build/tests/linux-chat.o: tools/legacy_samples/linux_chat_sample.c tools/legacy_samples/linux_syscalls.h
+	mkdir -p build/tests
+	$(RV32_CC) --target=riscv32-unknown-elf -march=rv32im -mabi=ilp32 -ffreestanding -nostdlib -O2 -c $< -o $@
+
+build/tests/linux-chat.elf: build/tests/linux-chat.o tools/legacy_samples/linux_sample.ld
+	$(RV32_LD) -m elf32lriscv -T tools/legacy_samples/linux_sample.ld $< -o $@
+
+# Linux mmap/munmap/mprotect sample: proves a mapping is a bounded capability
+# and its protection is enforced without a page table (SASOS). The sample is
+# expected to fault on a store to a PROT_READ mapping, so the runner exits 1.
+.PHONY: test-linux-mmap
+test-linux-mmap: build/tests/linux-mmap.elf build/tests/run-legacy-sample
+	@build/tests/run-legacy-sample build/tests/linux-mmap.elf > build/tests/linux-mmap.out 2>&1; status=$$?; cat build/tests/linux-mmap.out; \
+	test $$status -eq 1; \
+	grep -q 'mmap: wrote and read back 4096 bytes' build/tests/linux-mmap.out; \
+	grep -q 'mprotect: region is now read-only' build/tests/linux-mmap.out; \
+	grep -q 'guest memory fault' build/tests/linux-mmap.out; \
+	! grep -q 'ERROR: write to read-only mapping was allowed' build/tests/linux-mmap.out; \
+	echo 'PASS: mmap/mprotect mapping is a bounded capability; store to read-only mapping faults'
+
+build/tests/linux-mmap.o: tools/legacy_samples/linux_mmap_sample.c tools/legacy_samples/linux_syscalls.h
+	mkdir -p build/tests
+	$(RV32_CC) --target=riscv32-unknown-elf -march=rv32im -mabi=ilp32 -ffreestanding -nostdlib -O2 -c $< -o $@
+
+build/tests/linux-mmap.elf: build/tests/linux-mmap.o tools/legacy_samples/linux_sample.ld
+	$(RV32_LD) -m elf32lriscv -T tools/legacy_samples/linux_sample.ld $< -o $@
+
 .PHONY: test-desktop-settings-host test-desktop-settings
 test-desktop-settings-host:
 	mkdir -p build/tests

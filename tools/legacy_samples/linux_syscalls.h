@@ -17,6 +17,9 @@
 #define LINUX_SYS_UNAME        160
 #define LINUX_SYS_GETPID       172
 #define LINUX_SYS_BRK          214
+#define LINUX_SYS_MUNMAP       215
+#define LINUX_SYS_MMAP         222
+#define LINUX_SYS_MPROTECT     226
 
 #define LINUX_AT_FDCWD         (-100)
 #define LINUX_O_RDONLY         0
@@ -26,6 +29,12 @@
 #define LINUX_O_APPEND         02000
 #define LINUX_SEEK_SET         0
 #define LINUX_SEEK_END         2
+#define LINUX_PROT_NONE        0
+#define LINUX_PROT_READ        1
+#define LINUX_PROT_WRITE       2
+#define LINUX_MAP_PRIVATE      2
+#define LINUX_MAP_ANONYMOUS    0x20
+#define LINUX_MAP_FAILED       (-1)
 
 static inline long linux_syscall6(long number, long a0, long a1, long a2,
 	long a3, long a4, long a5)
@@ -67,6 +76,20 @@ static inline long linux_lseek(long fd, long offset, long origin)
 static inline long linux_brk(void *address)
 {
 	return linux_syscall6(LINUX_SYS_BRK, (long)(uintptr_t)address, 0, 0, 0, 0, 0);
+}
+static inline long linux_mmap(void *address, long length, long protection, long flags)
+{
+	return linux_syscall6(LINUX_SYS_MMAP, (long)(uintptr_t)address, length,
+		protection, flags, (long)-1, 0);
+}
+static inline long linux_munmap(void *address, long length)
+{
+	return linux_syscall6(LINUX_SYS_MUNMAP, (long)(uintptr_t)address, length, 0, 0, 0, 0);
+}
+static inline long linux_mprotect(void *address, long length, long protection)
+{
+	return linux_syscall6(LINUX_SYS_MPROTECT, (long)(uintptr_t)address, length,
+		protection, 0, 0, 0);
 }
 static inline long linux_getpid(void)
 {
