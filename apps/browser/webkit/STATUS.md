@@ -2553,3 +2553,29 @@ Wrapped newlib realloc calls totaled 4,067 from fetch through paint
 0 paint). These counters exclude other allocation paths. Investigate
 completion inside DocumentWriter::end and synchronous resource waits
 before changing allocator policy.
+
+### Exec allocator and WebCore realloc timing
+
+Exec uses size classes up to 2,048 bytes including allocator overhead.
+A partial slab is selected from the head of its class. A bitmap replaces
+the scan of up to 256 individual slot records, adding 128 KiB of protected
+kernel metadata. Freeing uses page metadata and the slot offset. Empty
+slab descriptors are now recycled through a protected free list. Larger
+allocations still search page metadata from a per-region hint and can
+scan the region again under fragmentation.
+
+The newlib adapter retains spare alignment bytes after ordinary payloads.
+Growth within capacity stays in place. Larger growth still allocates,
+copies the previous logical byte count and frees the old Exec vector.
+Profiling builds report realloc_us per phase, including time inside the
+wrapped allocator and possible preemption. This excludes separate malloc
+and free calls. Timer overhead matters for short calls.
+
+Four-hart gp.se with the bitmap and alignment change, before the final
+descriptor free list, showed first text at 2.998 s, 24 rows at 3.859 s,
+22 links at 6.368 s and full paint at 200.138 s with resources skipped.
+The 4,072 wrapped realloc calls took 0.231414 s combined and 859 changed
+address. Insertion took 95.288 s including 45.028 s of resource waits.
+Completion took 43.522 s including 0.180138 s of realloc time and no
+tracked network waits. Layout took 37.396 s. The previous run used a
+different document and resource mix. No controlled speedup is implied.

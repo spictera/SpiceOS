@@ -9,10 +9,20 @@ struct _reent;
 extern "C" void* __real__realloc_r(_reent*, void*, size_t);
 static unsigned reallocCalls;
 static unsigned reallocMoves;
+static unsigned long reallocTime;
+
+static unsigned long profileMicroseconds()
+{
+	timespec t { };
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1000000UL + t.tv_nsec / 1000;
+}
 
 extern "C" void* __wrap__realloc_r(_reent* context, void* pointer, size_t bytes)
 {
+	auto start = profileMicroseconds();
 	auto* next = __real__realloc_r(context, pointer, bytes);
+	__atomic_fetch_add(&reallocTime, profileMicroseconds() - start, __ATOMIC_RELAXED);
 	__atomic_fetch_add(&reallocCalls, 1, __ATOMIC_RELAXED);
 	if (pointer && next && pointer != next)
 		__atomic_fetch_add(&reallocMoves, 1, __ATOMIC_RELAXED);
@@ -28,9 +38,7 @@ int __real_BrowserGzipDecode(const void*, size_t, void*, size_t, size_t*);
 
 static unsigned long profileMilliseconds()
 {
-	timespec t { };
-	clock_gettime(CLOCK_MONOTONIC, &t);
-	return t.tv_sec * 1000UL + t.tv_nsec / 1000000;
+	return profileMicroseconds() / 1000;
 }
 
 // The speculative stylesheet worker can inflate alongside the renderer.
@@ -64,6 +72,7 @@ class RendererProfile {
 	unsigned long decoding = __atomic_load_n(&gzipTime, __ATOMIC_RELAXED);
 	unsigned long start = profileMilliseconds();
 	unsigned calls = __atomic_load_n(&reallocCalls, __ATOMIC_RELAXED);
+	unsigned long reallocating = __atomic_load_n(&reallocTime, __ATOMIC_RELAXED);
 	unsigned moves = __atomic_load_n(&reallocMoves, __ATOMIC_RELAXED);
 public:
 	void phase(const char* label)
@@ -72,8 +81,8 @@ public:
 		unsigned count = __atomic_load_n(&reallocCalls, __ATOMIC_RELAXED) - calls;
 		unsigned moved = __atomic_load_n(&reallocMoves, __ATOMIC_RELAXED) - moves;
 		RendererProfile next;
-		printf("WebCore profile %s ms=%lu realloc=%u moved=%u requests=%u fetch_ms=%lu gzip_calls=%u gzip_ms=%lu\n",
-			label, elapsed, count, moved, fetchCount - requests, fetchTime - fetching, next.decodes - decodes, next.decoding - decoding);
+		printf("WebCore profile %s ms=%lu realloc=%u moved=%u realloc_us=%lu requests=%u fetch_ms=%lu gzip_calls=%u gzip_ms=%lu\n",
+			label, elapsed, count, moved, next.reallocating - reallocating, fetchCount - requests, fetchTime - fetching, next.decodes - decodes, next.decoding - decoding);
 		*this = next;
 	}
 };
