@@ -25,6 +25,7 @@
 
 #include "exec/legacy_compat.h"
 #include "legacy/legacy_elf.h"
+#include "legacy/stack.h"
 #include "legacy/legacy_isa.h"
 #include "legacy/dispatch.h"
 #include "legacy/linux_syscall.h"
@@ -406,8 +407,18 @@ int main(int argc, char **argv)
 	LegacyCpu_t cpu;
 	memset(&cpu, 0, sizeof(cpu));
 	cpu.pc = parsed.entry;
-	cpu.x[2] = (uint32_t)LEGACY_STACK_TOP; /* sp */
 	cpu.personality = personality;
+	/* Lay out the Linux initial stack (argc/argv) inside the arena. */
+	{
+		static const char program_name[] = "sample";
+		const char *argv0[] = { program_name };
+		cpu.x[2] = LegacySetupStack(runner.arena, runner.arena_size, personality, 1, argv0);
+		if (!cpu.x[2])
+		{
+			fprintf(stderr, "cannot lay out the guest stack\n");
+			return 2;
+		}
+	}
 	LegacyBus_t bus = { ArenaMap, &runner };
 	LegacyGuestMemory_t guest = { ArenaMap, &runner };
 	LegacyHostServices_t services = MakeHarness(&runner);
@@ -420,6 +431,7 @@ int main(int argc, char **argv)
 		step = LegacyCpuRun(&cpu, &bus, 8192);
 		if (step == LEGACY_STEP_YIELD)
 		{
+			if (getenv("TRACE_SYSCALLS")) fprintf(stderr, "[sys %u] a0=%x a1=%x a2=%x\n", cpu.x[17], cpu.x[10], cpu.x[11], cpu.x[12]);
 			if (cpu.personality == LEGACY_PERSONALITY_LINUX)
 				LinuxDispatchSyscall(cpu.x, &guest, &services);
 			else
@@ -432,7 +444,8 @@ int main(int argc, char **argv)
 		}
 		else if (step == LEGACY_STEP_FAULT)
 		{
-			fprintf(stderr, "guest memory fault at pc=0x%x\n", cpu.pc);
+			fprintf(stderr, "guest memory fault at pc=0x%x (a0=0x%x a1=0x%x a2=0x%x a3=0x%x sp=0x%x)\n",
+				cpu.pc, cpu.x[10], cpu.x[11], cpu.x[12], cpu.x[13], cpu.x[2]);
 			return 1;
 		}
 		runner.instructions += 8192;

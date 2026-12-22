@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import re
 from pathlib import Path
 import shlex
 import subprocess
@@ -13,6 +14,14 @@ from probe_newlib_runtime import FLAGS, ROOT, run
 
 COMPANIONS = ('JavaScriptCoreJIT', 'WebCoreDOMAndRendering', 'WebCoreStyle',
               'WebCoreJSBindings', 'WebCoreInspector')
+
+
+def completion_wrappers():
+    header = ROOT / 'apps/browser/webkit/CompletionProfile.h'
+    symbols = re.findall(r'^#define SPICE_\w+ "(_Z\w+)"', header.read_text(), re.MULTILINE)
+    if len(symbols) != 4:
+        raise SystemExit('Missing WebCore completion profiling symbols')
+    return [f'-Wl,--wrap={symbol}' for symbol in symbols]
 
 
 def main():
@@ -66,7 +75,7 @@ def main():
     source = 'apps/browser/webkit/renderer.cpp' if args.renderer else 'tools/test_webcore_document_smoke.cpp'
     command[command.index('-c') + 1] = str(ROOT / source)
     if args.profile:
-        command.append('-DSPICEOS_WEBCORE_PROFILE')
+        command.extend(['-DSPICEOS_WEBCORE_PROFILE', '-DSPICEOS_COMPLETION_PROFILE'])
     checked(command, 'compile-document', entry['directory'])
     if args.compile_only:
         return
@@ -109,6 +118,7 @@ def main():
         checked([sdk / 'clang++', *FLAGS, '-mno-relax', '-nostdlib', '-static', '-fPIC',
                  *(['-Wl,--wrap=spiceOSFetchURL'] if args.renderer else []),
                  *(['-Wl,--wrap=_realloc_r,--wrap=BrowserGzipDecode'] if args.profile else []),
+                 *(completion_wrappers() if args.profile else []),
                  '-fuse-ld=lld', '-T', ROOT / 'apps/common/program.ld',
                  '-Wl,--build-id=none,--gc-sections,--icf=safe,--defsym=__webcore_smoke=1,--error-limit=0', '-Xlinker', '-Map',
                  '-Xlinker', output / f'{name}.map', args.header.resolve(), app, probe, strategies,

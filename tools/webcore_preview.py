@@ -263,6 +263,14 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             inflates = sum(int(sample['gzip_calls']) for sample in samples)
             if (requests, inflates) != (4, 1):
                 raise AssertionError(f'Unexpected HTTP profile: {requests} fetches, {inflates} gzip calls')
+            if 'WebCore stages ' in log:
+                stages = [line for line in phases.splitlines() if line.startswith('WebCore stages ')]
+                if not any(line.startswith('WebCore stages parser-end ') for line in stages):
+                    raise AssertionError('Document completion was not observed')
+                for key in ('style_calls', 'tree_calls'):
+                    if not any(int(dict(item.split('=', 1) for item in line.split()[3:])[key])
+                               for line in stages):
+                        raise AssertionError(f'Missing WebCore profiling activity for {key}')
         time.sleep(1)
         network = work / 'network.ppm'
         command(f'screendump "{network}"', 1)
