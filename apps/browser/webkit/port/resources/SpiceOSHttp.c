@@ -851,7 +851,7 @@ int HttpFetch(const HttpTransport *io,const char *url,char *body,size_t cap,Http
 		e = FetchOne(io,&parsed,body,cap,result,location,NULL);
 		io->close(io->context);
 
-		if(e != HTTP_EREDIRECT) return result->error = e;
+		if(e != HTTP_EREDIRECT || io->no_redirect) return result->error = e;
 		if(redirects == 5)return result->error = HTTP_EREDIRECT;
 
 		e = HttpResolveURL(result->url,location,next);

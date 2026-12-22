@@ -44,6 +44,7 @@ typedef struct HttpTransport {
 	 * The callback owns and tracks the updated buffer; body is passed by value. */
 	int (*reserve)(void *,int encoded,char **buffer,size_t *capacity,size_t minimum);
 	HttpPrefix prefix;
+	int no_redirect;
 } HttpTransport;
 
 typedef struct HttpResult { 

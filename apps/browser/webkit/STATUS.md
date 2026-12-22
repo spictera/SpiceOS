@@ -2471,3 +2471,30 @@ and completed the fetch at 9.005 s. The four-hart screenshot shows three
 Swedish navigation links. The tests stopped after preview capture and
 download completion, so article readiness and full page load time remain
 unmeasured. These timings include variable network and host delays.
+
+### Revision 6 article rows, stylesheet speculation and script limits
+
+Workbench can now replace a generic preview with up to 24 read-only rows
+from the first 384 KiB of HTML. The streaming tokenizer publishes completed
+headings and article or main paragraphs. Each row is immutable after
+publication. Workbench appends subsequent rows without clearing the panel.
+
+The four-hart article-test1 run showed a heading at 1.068 s and a second
+row at 1.258 s after the fixture server released the gzip tail. The
+stylesheet worker issued one request, and the renderer consumed that
+response when WebCore asked for the URL. The regular page painted in
+12.218 s and passed checkbox, text input, history, long scrolling, Plain
+mode and Help checks. The busy fixture hit the interpreter budget after
+4.008 s of measured execution and still painted at 6.443 s.
+
+In article-live1, https://www.gp.se/ published seven article rows at
+3.824 s and 24 at 4.297 s. The 986,967-byte gzip document finished fetching
+at 6.816 s. A speculative stylesheet started, but there was no reuse marker
+in that run. Full WebCore paint took 262.408 s with 17 resource requests
+and some resources skipped. The screenshot showed the masthead and news
+headlines. The frame phase took 40.933 s, parsing and script processing
+159.987 s, layout 45.630 s and painting 8.234 s. The 45.010 s of tracked
+resource waits overlap those stages. The purecap interpreter measured
+1.472 s during navigation. Its timer excludes script compilation and
+does not measure all JavaScript-related work. This was a single live run
+during changing host load, including an overlapping Workbench rebuild.

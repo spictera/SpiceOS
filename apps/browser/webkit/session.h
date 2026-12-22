@@ -75,12 +75,24 @@ typedef struct WebCoreSession {
 	/* Revision 5. Once published during WC_NAVIGATE, text is immutable
 	 * until Workbench issues the next command. */
 	unsigned preview_ready;
+	/* Revision 6. The renderer appends immutable rows and publishes
+	 * their count with release ordering, independently of text. */
+	unsigned article_rows;
+	WebCoreTextBatch article;
+	unsigned char article_heading[WEBCORE_TEXT_ROWS];
+	/* Revision 7. Publish resolved destinations only after successful
+	 * response validation. Workbench never reads the in-flight url. */
+	unsigned article_links_ready, cancel_render;
+	char article_source[256];
+	char article_links[WEBCORE_TEXT_ROWS][256];
 } WebCoreSession;
 
 #define WEBCORE_KEYBOARD_VERSION 2
 #define WEBCORE_PROGRESS_VERSION 3
 #define WEBCORE_TEXT_VERSION 4
 #define WEBCORE_PREVIEW_VERSION 5
+#define WEBCORE_ARTICLE_VERSION 6
+#define WEBCORE_LINK_VERSION 7
 typedef char WebCoreV3LayoutCheck[
 	__builtin_offsetof(WebCoreSession, html) == 28 &&
 	__builtin_offsetof(WebCoreSession, pixels) == 33184 &&

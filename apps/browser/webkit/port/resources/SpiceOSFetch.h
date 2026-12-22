@@ -6,4 +6,5 @@
  * the response body and releases it with spiceOSFetchFree. */
 int spiceOSFetchURL(const char* url, char** body, HttpResult* result);
 int spiceOSFetchWithPrefix(const char*, char**, HttpResult*, HttpPrefix);
+int spiceOSFetchStylesheet(const char*, char**, HttpResult*);
 void spiceOSFetchFree(void* body);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PurecapBytecodeOperand.h"
+#include "PurecapPagePoll.h"
 #include "PurecapStackVisitor.h"
 #include "ProtoCallFrame.h"
 #include <wtf/SpiceOSStackSnapshot.h>
@@ -190,6 +191,7 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 	const PurecapConstantRoots* callerConstants)
 {
 	auto [code, constants, outOfLineJumps, locals, variables, handlers, formalParametersIncludingThis, properties] = function;
+	PageExecution execution(!callerConstants);
 	const PurecapConstantRoots roots { constants, callerConstants };
 	using Status = PurecapExecutionStatus;
 	using Operand = PurecapBytecodeOperand;
@@ -458,6 +460,9 @@ inline PurecapExecutionResult executePurecapFrame(PurecapFrameStack& stack,
 	{
 		size_t start = pc;
 		publishOffset(start);
+		if (pagePoll && (!(instructionBudget & 255) || (!start && !callerConstants))
+			&& !pagePoll(PagePoll::Check))
+			return { Status::Interrupted, start, std::nullopt };
 		if (!instructionBudget)
 			return { Status::InstructionLimit, start, std::nullopt };
 		--instructionBudget;

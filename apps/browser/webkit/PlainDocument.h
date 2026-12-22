@@ -2,6 +2,7 @@
 #include "HTMLInputStream.h"
 #include "HTMLTokenizer.h"
 #include <wtf/text/StringBuilder.h>
+#include "ArticleScan.h"
 
 // Plain mode keeps the text and links without constructing the original
 // render tree. Use WebCore's tokenizer for raw text and entity handling.
@@ -55,7 +56,7 @@ public:
 
 	// Keep tokenizer state between viewports. Stop only after complete
 	// tokens so raw text, quoted attributes and entities stay intact.
-	String next(WebCoreTextBatch* native = nullptr)
+	String next(WebCoreTextBatch* native = nullptr, ArticleScan* scan = nullptr, WebCoreSession* target = nullptr)
 	{
 		using namespace WebCore;
 		StringBuilder out;
@@ -65,7 +66,7 @@ public:
 			if (flushText(*native))
 				return { };
 		}
-		if (first && !native)
+		if (first && !native && !scan)
 			out.append("<!doctype html><style>body{margin:12px;background:white;color:#102845;font:16px DejaVu Sans;overflow-wrap:anywhere}a{color:#175ca0}h1,h2,h3{font-size:20px}</style>"_s);
 		auto escape = [&](auto characters)
 		{
@@ -90,6 +91,11 @@ public:
 				if (hidden.isNull()) 
 				{
 					auto text = token->characters().span();
+					if (scan) {
+						scan->characters(StringView(text));
+						if (!native)
+							continue;
+					}
 					bool whitespace = native || atBreak;
 					if (whitespace) 
 					{
@@ -132,7 +138,14 @@ public:
 				hidden = tag;
 				continue;
 			}
-			if (native) 
+			if (scan) {
+				scan->tag(*target, tag, start, *token);
+				if (scan->full())
+					return { };
+				if (!native)
+					continue;
+			}
+			if (native)
 			{
 				if (tag == "a"_s) 
 				{

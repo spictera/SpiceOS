@@ -18,6 +18,7 @@ typedef struct FetchTransport {
 	NetworkLibrary_t* network;
 	uint64_t connection;
 	uint32_t deadline;
+	int speculative;
 	char* body;
 	char* encoded;
 } FetchTransport;
@@ -132,6 +133,8 @@ static void Close(void* context)
 static int ReserveBuffer(void* context, int compressed, char** buffer, size_t* capacity, size_t minimum)
 {
 	FetchTransport* transport = context;
+	if (transport->speculative && minimum > 1024 * 1024)
+		return HTTP_ELIMIT;
 	size_t next = *capacity ? *capacity : (compressed ? HTTP_ENCODED_LIMIT : HTTP_BODY_LIMIT);
 	while (next < minimum)
 	{
@@ -171,7 +174,7 @@ int spiceOSFetchURL(const char* url, char** body, HttpResult* result)
 	return spiceOSFetchWithPrefix(url, body, result, NULL);
 }
 
-int spiceOSFetchWithPrefix(const char* url, char** body, HttpResult* result, HttpPrefix prefix)
+static int Fetch(const char* url, char** body, HttpResult* result, HttpPrefix prefix, int speculative)
 {
 	if (!url || !body || !result)
 		return HTTP_EURL;
@@ -180,7 +183,8 @@ int spiceOSFetchWithPrefix(const char* url, char** body, HttpResult* result, Htt
 	transport.network = (NetworkLibrary_t*)OpenLibrary(NETWORK_LIBRARY_NAME, NETWORK_LIBRARY_VERSION);
 	if (!transport.network)
 		return HTTP_EIO;
-	transport.deadline = Now() + 45000;
+	transport.speculative = speculative;
+	transport.deadline = Now() + (speculative ? 6000 : 45000);
 
 	size_t capacity = 0, encodedCapacity = 0;
 	int e = ReserveBuffer(&transport, 0, &transport.body, &capacity, HTTP_BODY_LIMIT);
@@ -199,6 +203,7 @@ int spiceOSFetchWithPrefix(const char* url, char** body, HttpResult* result, Htt
 			.close            = Close,
 			.reserve          = ReserveBuffer,
 			.prefix           = prefix,
+			.no_redirect      = speculative,
 		};
 		e = HttpFetch(&io, url, transport.body, capacity, result);
 		if (!e)
@@ -216,6 +221,16 @@ int spiceOSFetchWithPrefix(const char* url, char** body, HttpResult* result, Htt
 	}
 	*body = transport.body;
 	return 0;
+}
+
+int spiceOSFetchWithPrefix(const char* url, char** body, HttpResult* result, HttpPrefix prefix)
+{
+	return Fetch(url, body, result, prefix, 0);
+}
+
+int spiceOSFetchStylesheet(const char* url, char** body, HttpResult* result)
+{
+	return Fetch(url, body, result, NULL, 1);
 }
 
 void spiceOSFetchFree(void* body)

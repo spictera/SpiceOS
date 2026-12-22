@@ -48,7 +48,7 @@ For a four-hart experiment, use the separate kernel target with an
 installed browser image. Set `HARTS=2` for the comparison run.
 
 ```sh
-make -f tools/spicenet_harts.mk run-harts HARTS=4 DISK_IMAGE=build/spicenet/desktop-gzip.img
+make -f tools/spicenet_harts.mk run-harts HARTS=4 DISK_IMAGE=build/spicenet/desktop-links.img
 ```
 
 The target compiles kernel objects into `build/spicenet/harts-4` and
@@ -61,18 +61,51 @@ stack per configured hart. To run the automated tests, build with
 
 ### Slow pages and Plain mode
 
-Revision 5 adds a read-only text preview to full mode. If navigation is
-still running after one second, Workbench can show up to 24 text rows
-from the first 256 KiB of decoded HTML. Pages without usable text in
-that prefix skip the preview. It ignores CSS visibility and script changes.
-Wait for the interactive page before following links. The preview and
-full parser share the same download. The serial log records `preview_ms`
-and `paint_ms` from dispatch, excluding browser startup. The full-mode
-`resources` timer overlaps the parser, script and layout timings.
+Revision 7 enables **underlined article links** after the HTML download
+passes validation. A heading or paragraph needs one HTTP or HTTPS target
+covering all its non-whitespace text. The renderer resolves relative links
+using the final URL after redirects and the first HTML base URL. It skips
+credential-bearing URLs, same-document fragments and destinations that
+exceed the browser's URL buffer.
 
-Renderers logging `WebCore streaming preview ready` also tokenize the
-first 256 KiB of uncompressed HTML during download. The tokenizer resumes
-after roughly 16 KiB of new data and stops when it has a batch to show.
+Selecting a link queues the destination, stops new resource requests and
+asks the interpreter to interrupt. The renderer checks for cancellation
+between frame setup stages, between chunks of 16,384 UTF-16 code units, and before layout
+and painting. An in-flight network or WebCore call can still delay the
+switch. Back returns to the source page. The serial log records when links
+become available and reports frame setup, parser insertion and finalization
+timings. The slowest chunk measurement excludes tracked resource waits.
+
+Revision 6 builds on the read-only text preview introduced in revision 5.
+It scans up to 384 KiB of decoded HTML during full navigation. It replaces
+the initial text with headings and paragraphs from article or main content
+as they arrive, appending up to 24 rows. The preview ignores CSS and
+script changes. In revision 6 links only work on the full page.
+The serial log reports each update with `article_ms` and the row count.
+
+After verifying the HTML, the renderer can fetch one same-origin stylesheet
+on a separate worker while setting up the WebCore frame. This request
+doesn't follow redirects. It has a six-second timeout and a 1 MiB buffer
+limit. Only an exact URL match with a successful CSS response can reuse
+the result. The ordinary fetch path handles failed speculation.
+
+During full navigation the purecap JavaScript interpreter checks elapsed
+time at entry and every 256 bytecode instructions. The limits are 1.5 s
+per outer call and 4 s cumulatively, excluding tracked resource waits.
+The Plain button also requests interruption. Parsing, compilation and
+native functions can exceed these intervals. Interrupted scripts can
+leave parts of a page unavailable. Rebuild the JavaScriptCore interpreter
+as well as the renderer and Workbench when upgrading from revision 5.
+
+After one second Workbench can show an initial text preview. Revision 5
+stops at the first batch within 256 KiB. Revision 6 continues looking
+for article rows. Both previews and the full parser share one download.
+The serial log records `preview_ms` and `paint_ms` from dispatch, excluding
+browser startup. The `resources` timer includes synchronous waits and
+overlaps parser, script and layout timings.
+
+Renderers logging `WebCore streaming preview ready` resume the tokenizer
+after roughly 16 KiB of new data.
 This provisional text is read-only. Workbench clears it on a failed
 navigation. Builds logging `WebCore gzip preview ready` also decode gzip
 HTML as it arrives. The text may appear before the final checksum.

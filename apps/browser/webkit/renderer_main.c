@@ -9,7 +9,7 @@ static WebCoreSession session;
 static WebCoreLibrary renderer = {
 	.library = { 
 		.name    = WEBCORE_SESSION_NAME, 
-		.version = WEBCORE_PREVIEW_VERSION
+		.version = WEBCORE_LINK_VERSION
 	},
 	.session = &session
 };
