@@ -7,10 +7,13 @@ extern "C" {
 
 // The renderer executes synchronous navigation on one task. Keep the
 // document fetch independent of the cumulative subresource time.
+class StreamingPreview;
 class NavigationBudget {
 public:
 	static inline NavigationBudget* active;
 	WebCoreSession* session;
+	StreamingPreview* preview = nullptr;
+	HttpPrefix prefix = nullptr;
 	unsigned long spent = 0;
 	unsigned stage = WC_DOCUMENT;
 
@@ -37,6 +40,8 @@ public:
 static int fetchWithBudget(const char* url, char** body, HttpResult* result)
 {
 	auto* budget = NavigationBudget::active;
+	if (budget && budget->stage == WC_DOCUMENT && budget->prefix)
+		return spiceOSFetchWithPrefix(url, body, result, budget->prefix);
 	if (!budget || budget->stage == WC_DOCUMENT)
 		return __real_spiceOSFetchURL(url, body, result);
 	auto& session = *budget->session;
