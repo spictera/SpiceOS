@@ -1,7 +1,9 @@
 #ifndef SMP_CONFIG_H
 #define SMP_CONFIG_H
 
+#ifndef MAX_HARTS
 #define MAX_HARTS        2
+#endif
 #define HART_STACK_SIZE  16384
 #define CLINT_MSIP       0x2000000
 #define PLIC_MCLAIM_BASE 0x0C200004ULL 
