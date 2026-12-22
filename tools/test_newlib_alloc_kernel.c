@@ -18,6 +18,10 @@ int NewlibAllocSelfTest(void)
     CHECK(!(__builtin_cheri_perms_get(p)&__CHERI_CAP_PERMISSION_PERMIT_EXECUTE__));
     CHECK(__builtin_cheri_length_get(p)>=64);
     memset(p,0x55,64);
+    size_t capacity=_malloc_usable_size_r(&left,p);
+    CHECK(capacity>64 && capacity-64<_Alignof(max_align_t));
+    CHECK(Same(_realloc_r(&left,p,capacity),p));
+    memset(p+64,0x33,capacity-64);
     CHECK(_realloc_r(&left,p,32)==p);
     CHECK(_realloc_r(&left,p,64)==p);
     CHECK(!_realloc_r(&left,p,IMPOSSIBLE_SIZE)&&left._errno==ENOMEM);

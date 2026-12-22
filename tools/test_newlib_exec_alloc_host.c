@@ -40,6 +40,10 @@ int main(void)
     unsigned char *p=_malloc_r(&a,64);assert(p&&a._errno==31);
     assert(!((uintptr_t)p%_Alignof(max_align_t)));memset(p,0x55,64);
     size_t before=calls;
+    size_t capacity=_malloc_usable_size_r(&a,p);
+    assert(capacity>64 && capacity-64<_Alignof(max_align_t));
+    assert(_realloc_r(&b,p,capacity)==p && calls==before);
+    memset(p+64,0x33,capacity-64);
     assert(_realloc_r(&b,p,32)==p&&calls==before);
     assert(_realloc_r(&b,p,64)==p&&calls==before);
     limit=0;
