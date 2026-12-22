@@ -2,9 +2,9 @@
  * hybrid compartment. Build with:
  *   clang --target=riscv32-unknown-elf -march=rv32im -mabi=ilp32 \
  *     -ffreestanding -nostdlib -Ttext=0x80000 -Wl,-e,_legacy_start \
- *     libraries/legacy_stub.S tools/legacy_samples/hello_legacy.c -o hello.elf
+ *     legacy/stub.S tools/legacy_samples/hello_legacy.c -o hello.elf
  */
-#include <libraries/legacy_stub.h>
+#include <legacy/stub.h>
 
 int main(void)
 {

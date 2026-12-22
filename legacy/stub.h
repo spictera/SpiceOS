@@ -5,7 +5,7 @@
  * style) programs running inside a SpiceOS hybrid compartment.
  *
  * Include this header from a 32-bit RISC-V program that has been linked
- * against the SpiceOS legacy startup and stub (see libraries/legacy_stub.S).
+ * against the SpiceOS legacy startup and stub (see legacy/stub.S).
  * The wrappers are thin, freestanding inline functions: they place the family
  * in t6, the function number in a6 and the arguments in a0..a5, then execute
  * `ecall`. The hybrid compartment host reads those registers, performs the
@@ -17,7 +17,7 @@
  *
  * These wrappers are for the Amiga/AROS/MorphOS personality. A Linux-personality
  * guest uses the standard RV32 Linux ABI instead (a7 = syscall number) and does
- * not include this header; see libraries/linux_syscall.h.
+ * not include this header; see legacy/linux_syscall.h.
  */
 
 #include <stddef.h>

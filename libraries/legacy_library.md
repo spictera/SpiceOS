@@ -26,7 +26,7 @@ by side as separate SpiceOS tasks.
 A legacy program is a plain 32-bit RISC-V binary. Instead of executing it
 natively (where a legacy pointer in a register is an *untagged* capability and
 could not safely name guest memory), `legacy.library` runs it on a small
-RV32IM interpreter (`exec/legacy_isa.c`) on a normal SpiceOS task.
+RV32IM interpreter (`legacy/legacy_isa.c`) on a normal SpiceOS task.
 
 The guest's entire address space is **one bounded CHERI capability**, the
 *arena*:
@@ -78,7 +78,7 @@ Supported families:
 
 The guest follows the standard RV32 Linux syscall ABI: `a7` selects the syscall
 number, `a0..a5` are arguments, and `a0` returns the result or `-errno`. The
-dispatcher (`libraries/linux_syscall.c`) maps them onto the same host services
+dispatcher (`legacy/linux_syscall.c`) maps them onto the same host services
 and the same arena bounds checks. Supported today:
 
 - file I/O — `openat`, `close`, `read`, `write`, `writev`, `lseek`, `unlinkat`,
@@ -93,7 +93,7 @@ and the same arena bounds checks. Supported today:
 - `ioctl` returns `-ENOTTY` so `isatty()` is false.
 
 Unsupported syscall numbers return `-ENOSYS`. The numbers are the asm-generic
-RV32 (ILP32) table in [`libraries/linux_syscall.h`](linux_syscall.h).
+RV32 (ILP32) table in [`legacy/linux_syscall.h`](linux_syscall.h).
 
 ### Memory mapping without an MMU (SASOS `mmap`)
 
@@ -124,11 +124,11 @@ store to it and let the compartment fault. Run it with `make test-linux-mmap`.
 
 ## Writing a legacy program (Amiga personality)
 
-Include [`legacy_stub.h`](legacy_stub.h) and link with
-[`legacy_stub.S`](legacy_stub.S):
+Include [`legacy/stub.h`](../legacy/stub.h) and link with
+[`legacy/stub.S`](../legacy/stub.S):
 
 ```c
-#include <libraries/legacy_stub.h>
+#include <legacy/stub.h>
 
 int main(void)
 {
@@ -146,7 +146,7 @@ int main(void)
 clang --target=riscv32-unknown-elf -march=rv32im -mabi=ilp32 \
   -ffreestanding -nostdlib -I . \
   -Ttext=0x80000 -Wl,-e,_legacy_start \
-  libraries/legacy_stub.S tools/legacy_samples/hello_legacy.c -o hello.elf
+  legacy/stub.S tools/legacy_samples/hello_legacy.c -o hello.elf
 ```
 
 A sample lives at [`tools/legacy_samples/hello_legacy.c`](../tools/legacy_samples/hello_legacy.c).
@@ -214,7 +214,7 @@ if (compartment) {
 CloseLibrary(&legacy->library);
 ```
 
-`LegacyImageRecognised()` (from `exec/legacy_elf.h`) sniffs a file header so a
+`LegacyImageRecognised()` (from `legacy/legacy_elf.h`) sniffs a file header so a
 launcher can pick `legacy.library` for ELF32 RISC-V images and
 `program.library` for native CHERI images. When the personality is `AUTO`,
 `LegacyElfPersonality()` picks Linux for a dynamic-linked image (`PT_INTERP` or

@@ -6,8 +6,8 @@
 #include <stdio.h>
 #include <string.h>
 #include "exec/legacy_compat.h"
-#include "exec/legacy_elf.h"
-#include "exec/legacy_isa.h"
+#include "legacy/legacy_elf.h"
+#include "legacy/legacy_isa.h"
 
 /* --- tiny guest memory bus over a flat array ---------------------------- */
 typedef struct Flat {

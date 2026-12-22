@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 #include "exec/legacy_compat.h"
-#include "libraries/legacy_dispatch.h"
+#include "dispatch.h"
 
 /* RV32 Linux user-ABI syscall dispatch for a hybrid legacy compartment.
  *

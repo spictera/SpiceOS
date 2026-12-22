@@ -1,11 +1,11 @@
 /* Host runner for a Linux-personality legacy ELF32 sample.
  *
- * This mirrors libraries/legacy_library.c's Linux compartment loop on the
+ * This mirrors legacy/library.c's Linux compartment loop on the
  * build host so the sample can be run and asserted without QEMU:
  *   - parse the ELF32 image with LegacyElfParse,
  *   - copy its PT_LOAD segments into an arena at LEGACY_BASE_ADDRESS,
- *   - run the RV32IM interpreter (exec/legacy_isa.c) with the Linux syscall
- *     dispatcher (libraries/linux_syscall.c) bound to real host files,
+ *   - run the RV32IM interpreter (legacy/legacy_isa.c) with the Linux syscall
+ *     dispatcher (legacy/linux_syscall.c) bound to real host files,
  *   - report the guest's stdout and exit status.
  *
  * Usage: run-legacy-sample <sample.elf> [scratch-directory]
@@ -24,10 +24,10 @@
 #include <unistd.h>
 
 #include "exec/legacy_compat.h"
-#include "exec/legacy_elf.h"
-#include "exec/legacy_isa.h"
-#include "libraries/legacy_dispatch.h"
-#include "libraries/linux_syscall.h"
+#include "legacy/legacy_elf.h"
+#include "legacy/legacy_isa.h"
+#include "legacy/dispatch.h"
+#include "legacy/linux_syscall.h"
 
 typedef struct HarnessMapping {
 	uint32_t address;
@@ -38,7 +38,7 @@ typedef struct HarnessMapping {
 
 #define HARNESS_MAX_MAPPINGS 32u
 
-/* The runner splits the arena the same way libraries/legacy_library.c does: the
+/* The runner splits the arena the same way legacy/library.c does: the
  * heap grows up to LEGACY_HEAP_LIMIT, mmap regions occupy the space between
  * LEGACY_MMAP_BASE and the stack. */
 #define LEGACY_HEAP_LIMIT (LEGACY_MMAP_BASE - 1u)

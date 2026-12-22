@@ -3,16 +3,16 @@
  * - parse it with LegacyElfParse,
  * - run the RV32IM interpreter with the legacy dispatcher bound,
  * - check the recorded DOS output and the exit code.
- * This mirrors what libraries/legacy_library.c does in the kernel. */
+ * This mirrors what legacy/library.c does in the kernel. */
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include "exec/legacy_compat.h"
-#include "exec/legacy_elf.h"
-#include "exec/legacy_isa.h"
-#include "libraries/legacy_dispatch.h"
-#include "libraries/linux_syscall.h"
+#include "legacy/legacy_elf.h"
+#include "legacy/legacy_isa.h"
+#include "legacy/dispatch.h"
+#include "legacy/linux_syscall.h"
 
 typedef struct Arena {
 	uint8_t memory[8192];

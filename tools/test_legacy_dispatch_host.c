@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "exec/legacy_compat.h"
-#include "libraries/legacy_dispatch.h"
+#include "legacy/dispatch.h"
 
 typedef struct Arena {
 	uint8_t *base;

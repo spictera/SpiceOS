@@ -336,6 +336,27 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             wait_for('Browser: WebCore painted ' + source)
             final = source
             print('PASS: article click cancelled parsing and Back restored the redirected source')
+        if 'WebCore feed visibility ready' in startup:
+            feed = origin + '/feed'
+            navigate(final, feed)
+            wait_for('Browser: WebCore painted ' + feed)
+            if 'observed=1' not in serial.read_text(errors='replace').rsplit('WebCore feed layout_ms=', 1)[-1]:
+                raise AssertionError('Feed cards were not observed')
+            time.sleep(1)
+            command(f'screendump "{work}/feed.ppm"', 1)
+            pixels = (work / 'feed.ppm').read_bytes().split(b'\n', 3)[-1]
+            if bytes.fromhex('cb4f82') * 120 not in pixels or bytes.fromhex('18ad76') * 120 in pixels:
+                raise AssertionError('Unexpected first card on the feed')
+            for _ in range(5):
+                scroll_down()
+                command(f'screendump "{work}/feed-scroll.ppm"', 1)
+                pixels = (work / 'feed-scroll.ppm').read_bytes().split(b'\n', 3)[-1]
+                if bytes.fromhex('18ad76') * 120 in pixels:
+                    break
+            else:
+                raise AssertionError('Feed card missing after scroll')
+            final = feed
+            print('PASS: observed feed cards painted initially and after scrolling')
         plain_path = '/page/index.html'
         if article:
             busy = origin + '/busy'

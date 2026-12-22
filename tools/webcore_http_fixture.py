@@ -218,6 +218,11 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
         '/probe/style.css': ('text/css; charset=utf-8', encoded),
         '/probe/image.png': ('image/png', png),
     }
+    routes['/feed'] = ('text/html; charset=utf-8',
+                       b'<!doctype html><style>body{margin:0}article{height:320px}'
+                       b'article div{height:160px;background:#18ad76}'
+                       b'article:first-child div{background:#cb4f82}</style><body>' +
+                       b'<article><div><h2>Feed item</h2></div></article>' * 12)
     routes['/page/style.css'] = routes['/probe/style.css']
     routes['/page/image.png'] = routes['/probe/image.png']
 

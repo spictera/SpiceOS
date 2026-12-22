@@ -12,7 +12,7 @@
  * SpiceOS host that runs it inside a hybrid compartment:
  *
  *  - The legacy image is a 32-bit RISC-V ELF that is executed by a small
- *    RV32IM interpreter (exec/legacy_isa.c) inside a bounded CHERI capability
+ *    RV32IM interpreter (legacy/legacy_isa.c) inside a bounded CHERI capability
  *    arena. Legacy code keeps plain 32-bit integer registers and never sees a
  *    CHERI capability.
  *  - Service calls are issued with `ecall`. Each legacy image runs under a

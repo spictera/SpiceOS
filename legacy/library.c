@@ -1,8 +1,8 @@
-#include "legacy_library.h"
-#include "legacy_dispatch.h"
+#include "../libraries/legacy_library.h"
+#include "dispatch.h"
 #include "linux_syscall.h"
-#include "exec/legacy_elf.h"
-#include "exec/legacy_isa.h"
+#include "legacy_elf.h"
+#include "legacy_isa.h"
 #include "libraries/dos_library.h"
 #include <proto/exec.h>
 #include <exec/execbase.h>
@@ -13,7 +13,7 @@
 /* Hybrid legacy RISC-V compartment runtime.
  *
  * A legacy process is an ELF32 RISC-V image executed by the small RV32IM
- * interpreter in exec/legacy_isa.c. The guest's entire address space is one
+ * interpreter in legacy/legacy_isa.c. The guest's entire address space is one
  * bounded CHERI capability (the "arena"); every guest load/store and service
  * pointer is translated into a capability derived from that arena and checked
  * against its bounds before use. The guest therefore holds no capability it

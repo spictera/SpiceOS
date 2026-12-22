@@ -20,9 +20,16 @@ for the newlib startup adapter.
 Include public headers using workspace-relative paths, for example
 `#include <libraries/dos_library.h>`. Objects are built under `build/libraries/`.
 
-`legacy/library.c` and `legacy/library.h` are the superseded standalone library
-registry and its old header representation. They are excluded from the build;
-the active library header representation is in `exec/types.h`.
+`legacy/library.c` and `legacy/library.h` (under `libraries/legacy/`) are the
+superseded standalone library registry and its old header representation. They
+are excluded from the build; the active library header representation is in
+`exec/types.h`.
+
+The hybrid legacy-RISC-V compartment (`legacy.library`) keeps only its public
+definition, [`legacy_library.h`](legacy_library.h), in this directory, like the
+other library headers; its implementation lives at the workspace root in
+[`legacy/`](../legacy/) (`library.c`, `dispatch.c`, `linux_syscall.c`,
+`legacy_isa.c`, `stub.h`/`stub.S`).
 
 Aura and the old workbench.library have been replaced by the LVGL desktop in
 `workbench/`. Their unbuilt source archive is in `legacy/aura/`.

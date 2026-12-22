@@ -4,8 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 #include "exec/legacy_compat.h"
-#include "libraries/legacy_dispatch.h"
-#include "libraries/linux_syscall.h"
+#include "legacy/dispatch.h"
+#include "legacy/linux_syscall.h"
 
 typedef struct Arena {
 	uint8_t memory[8192];

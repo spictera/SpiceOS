@@ -1,4 +1,4 @@
-#include "legacy_dispatch.h"
+#include "dispatch.h"
 #include <string.h>
 
 /* Guest service-call dispatcher. See legacy_dispatch.h for the ABI. */
