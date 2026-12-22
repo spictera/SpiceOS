@@ -72,11 +72,15 @@ typedef struct WebCoreSession {
 	unsigned plain;
 	unsigned phase, requests, skip_resources;
 	unsigned limited;
+	/* Revision 5. Once published during WC_NAVIGATE, text is immutable
+	 * until Workbench issues the next command. */
+	unsigned preview_ready;
 } WebCoreSession;
 
 #define WEBCORE_KEYBOARD_VERSION 2
 #define WEBCORE_PROGRESS_VERSION 3
 #define WEBCORE_TEXT_VERSION 4
+#define WEBCORE_PREVIEW_VERSION 5
 typedef char WebCoreV3LayoutCheck[
 	__builtin_offsetof(WebCoreSession, html) == 28 &&
 	__builtin_offsetof(WebCoreSession, pixels) == 33184 &&
