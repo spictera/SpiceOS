@@ -121,6 +121,15 @@ The profiling renderer also logs `WebCore stages` for phases that enter
 document or frame-loader completion, CSS resolution or render-tree commit.
 Times are inclusive. For example, `document_ms` can include `style_ms`,
 `tree_ms` and `loader_ms`. Calls nested within the same timer count once.
+The first eight outer resolver calls per phase get a `WebCore style-pass`
+line. `updates` counts element and text entries returned to the caller,
+not every node inspected. `roots` counts update roots. `paused` and
+`resumed` identify a resolver requesting and returning from interleaved
+layout. `prior_invalidations` counts positive layout dependency checks
+so far in the phase. These checks cover container and positioning
+dependencies, but other changes can also invalidate styles.
+`WebCore pre-layout` reports pending recalculation, a pending full rebuild,
+missing styles and stylesheet readiness before the explicit layout call.
 The probes wrap calls crossing object-file boundaries. Recheck the symbols
 in `CompletionProfile.h` when upgrading WebCore or libc++.
 Run the host boundary checks with

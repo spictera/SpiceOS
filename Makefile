@@ -1338,6 +1338,19 @@ test-linux-musl: build/tests/run-legacy-sample
 	grep -q 'sample exited with status 0' build/tests/linux-musl.out
 	@echo 'PASS: real static musl rv32 binary ran to completion through the Linux personality'
 
+# A tool-shaped static musl probe: mkdir, stat, opendir/readdir (ls), rmdir and
+# fopen/fgets/strstr (grep) over the compartment's Linux syscall surface.
+.PHONY: test-linux-tools
+test-linux-tools: build/tests/run-legacy-sample
+	SDK_BIN="$(SDK_BIN)" BUILTINS="$(MUSL_BUILTINS)" \
+		TOOLS_SOURCE="$(CURDIR)/tools/legacy_samples/musl_tools_sample.c" \
+		sh third_party/musl-rv32/build.sh
+	build/tests/run-legacy-sample build/musl-rv32/tools.elf > build/tests/linux-tools.out
+	cat build/tests/linux-tools.out
+	grep -q 'tools probe: failures=0' build/tests/linux-tools.out
+	grep -q 'sample exited with status 0' build/tests/linux-tools.out
+	@echo 'PASS: static musl mkdir/stat/ls(opendir+readdir)/rmdir/grep work'
+
 .PHONY: test-desktop-settings-host test-desktop-settings
 test-desktop-settings-host:
 	mkdir -p build/tests

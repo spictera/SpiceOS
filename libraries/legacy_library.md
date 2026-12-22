@@ -227,6 +227,23 @@ Making musl work required these additions, all of which are now in the tree:
 A dynamic-linked or PIE musl binary, or one using threads/`futex`/`clone` or
 file-backed `mmap`, still needs more work (see the status list below).
 
+#### Tool-shaped static musl programs
+
+The syscall surface is enough for real command-line tools built static against
+musl. `make test-linux-tools` runs a probe that exercises the syscalls behind
+`ls`, `mkdir`, `rmdir` and `grep`:
+
+- `mkdir` / `rmdir` (→ `mkdirat`, `unlinkat(AT_REMOVEDIR)`)
+- `stat` (→ `statx`, reports `S_IFDIR` for directories)
+- `ls` (→ `openat(O_DIRECTORY)` + `getdents64` directory enumeration)
+- `grep`-style file scanning (→ `openat`/`read`/`fgets`/`strstr`)
+
+So a **static musl build of `grep`, `ls`, `mkdir`, `rmdir`** would run today
+once compiled for rv32 with the same `build.sh` steps. `bash` is different: it
+needs `fork`/`execve`/`wait4`, job-control signals, process groups and a real
+`tty`/`ioctl`, none of which exist yet — so bash, pipes and pipelines do not
+work. Threads (`clone`/`futex`) are likewise not implemented.
+
 ## Running a legacy program
 
 Open `legacy.library` and call `Run`, choosing the personality explicitly when
@@ -274,4 +291,5 @@ Deliberately not yet included:
 
 Tests run on the build host: `make test-legacy-compat`,
 `make test-legacy-e2e`, `make test-linux-syscall-host`, `make test-linux-sample`,
-`make test-linux-chat`, `make test-linux-mmap`, `make test-linux-musl`.
+`make test-linux-chat`, `make test-linux-mmap`, `make test-linux-musl`,
+`make test-linux-tools`.
