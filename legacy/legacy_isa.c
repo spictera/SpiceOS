@@ -274,44 +274,49 @@ static int Step(LegacyCpu_t *cpu, const LegacyBus_t *bus, uint32_t insn)
 		}
 		case 0x0Fu: /* FENCE / FENCE.I: no-ops in a single-hart interpreter */
 			break;
-		case 0x2Fu: /* AMO - minimal LR/SC and amoadd/sw */
+		case 0x2Fu: /* AMO - A extension (W only on RV32) */
 		{
+			/* funct5 is bits 31:27; aq/rl are bits 26:25 and do not change the
+			 * operation on a single-hart interpreter. */
+			uint32_t funct5 = (insn >> 27) & 0x1Fu;
+			if (f3 != 2)
+				return LEGACY_STEP_ILLEGAL;
 			uint32_t addr = a;
-			uint32_t f5 = f7;
-			if (f3 == 2)
+			uint32_t old = 0;
+			if (!GuestRead(cpu, bus, addr, 4, &old))
+				return LEGACY_STEP_FAULT;
+			uint32_t result;
+			int store = 1;
+			switch (funct5)
 			{
-				uint32_t old = 0;
-				if (!GuestRead(cpu, bus, addr, 4, &old))
+			case 0x00: result = old + b; break;                       /* AMOADD.W */
+			case 0x01: result = b; break;                             /* AMOSWAP.W */
+			case 0x02: result = old; store = 0; break;                /* LR.W */
+			case 0x03: result = b; break;                             /* SC.W (always succeeds) */
+			case 0x04: result = old ^ b; break;                       /* AMOXOR.W */
+			case 0x08: result = old | b; break;                       /* AMOOR.W */
+			case 0x0C: result = old & b; break;                       /* AMOAND.W */
+			case 0x10: result = (int32_t)old < (int32_t)b ? old : b; break; /* AMOMIN.W */
+			case 0x14: result = (int32_t)old > (int32_t)b ? old : b; break; /* AMOMAX.W */
+			case 0x18: result = old < b ? old : b; break;             /* AMOMINU.W */
+			case 0x1C: result = old > b ? old : b; break;             /* AMOMAXU.W */
+			default: return LEGACY_STEP_ILLEGAL;
+			}
+			if (funct5 == 0x03)
+			{
+				/* SC.W writes b and reports success (0) in rd. */
+				if (!GuestWrite(cpu, bus, addr, 4, b))
 					return LEGACY_STEP_FAULT;
-				uint32_t result;
-				switch (f5)
-				{
-					case 0x00: /* AMOADD.W */
-						result = old + b; break;
-					case 0x01: /* AMOSWAP.W */
-						result = b; break;
-					case 0x02: /* LR.W */
-						result = old; break;
-					case 0x03: /* SC.W */
-						result = 0; /* always succeeds on one hart */
-						if (!GuestWrite(cpu, bus, addr, 4, b))
-							return LEGACY_STEP_FAULT;
-						Wr(cpu, rd, result);
-						break;
-					default: return LEGACY_STEP_ILLEGAL;
-				}
-				if (f5 != 0x03)
-				{
-					if (f5 != 0x02)
-					{
-						if (!GuestWrite(cpu, bus, addr, 4, result))
-							return LEGACY_STEP_FAULT;
-					}
-					Wr(cpu, rd, old);
-				}
+				Wr(cpu, rd, 0);
 				break;
 			}
-			return LEGACY_STEP_ILLEGAL;
+			if (store)
+			{
+				if (!GuestWrite(cpu, bus, addr, 4, result))
+					return LEGACY_STEP_FAULT;
+			}
+			Wr(cpu, rd, old);
+			break;
 		}
 		case 0x73u: /* SYSTEM */
 		{

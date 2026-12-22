@@ -75,6 +75,9 @@ typedef struct LegacyImage {
 	uint32_t load_high;     /* Highest loaded vaddr (exclusive) */
 	uint32_t has_interpreter; /* PT_INTERP present (dynamic-linked image) */
 	uint32_t has_dynamic;     /* PT_DYNAMIC present */
+	uint32_t phdr_offset;     /* file offset of the program header table */
+	uint16_t phdr_count;      /* number of program headers */
+	uint16_t phdr_entry;      /* sizeof(LegacyElf32_Phdr) */
 } LegacyImage_t;
 
 /* Guess a compartment personality from the parsed ELF. A dynamic-linked image
@@ -148,6 +151,9 @@ static inline int LegacyElfParse(const uint8_t *file, size_t length, LegacyImage
 
 	LegacyImage_t parsed = { 0 };
 	parsed.entry = entry;
+	parsed.phdr_offset = phoff;
+	parsed.phdr_count = phnum;
+	parsed.phdr_entry = phentsize;
 	uint32_t low = UINT32_MAX, high = 0;
 
 	for (uint16_t i = 0; i < phnum; i++)
@@ -211,6 +217,30 @@ static inline int LegacyElfParse(const uint8_t *file, size_t length, LegacyImage
 static inline int LegacyImageRecognised(const void *header, size_t length)
 {
 	return LegacyElfHeaderValid((const uint8_t *)header, length);
+}
+
+/* Copy the image's program header table into the arena so the Linux personality
+ * can report AT_PHDR (musl reads PT_TLS from it to set the thread pointer).
+ * The table is placed just above the loaded image, aligned to 16 bytes; the
+ * next free area (the heap) starts after it. Returns the guest address of the
+ * table, or 0 on failure. */
+static inline uint32_t LegacyElfPlacePhdrs(uint8_t *arena_base, uint32_t arena_size,
+	const uint8_t *file, const LegacyImage_t *image, uint32_t *new_load_high)
+{
+	if (!arena_base || !file || !image || !image->phdr_count || !image->phdr_entry)
+		return 0;
+	uint32_t bytes = (uint32_t)image->phdr_count * image->phdr_entry;
+	uint32_t address = (image->load_high + 15u) & ~15u;
+	if (address < LEGACY_BASE_ADDRESS || address - LEGACY_BASE_ADDRESS > arena_size)
+		return 0;
+	if (bytes > arena_size - (address - LEGACY_BASE_ADDRESS))
+		return 0;
+	uint8_t *destination = arena_base + (address - LEGACY_BASE_ADDRESS);
+	for (uint32_t i = 0; i < bytes; i++)
+		destination[i] = file[image->phdr_offset + i];
+	if (new_load_high)
+		*new_load_high = address + bytes;
+	return address;
 }
 
 #endif /* SPICEOS_LEGACY_ELF_H */

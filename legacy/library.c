@@ -737,6 +737,10 @@ static int LegacyLoadImage(LegacyCompartment_t *compartment, const char *path, u
 		}
 		memcpy(arena_base + offset, temporary + segment->offset, segment->filesz);
 	}
+	/* Place the program header table in the arena for AT_PHDR (musl reads
+	 * PT_TLS from it to initialise its thread pointer). */
+	uint32_t phdr_address = LegacyElfPlacePhdrs(arena_base, arena_size, temporary,
+		&image, &image.load_high);
 	FreeVec(temporary);
 
 	compartment->arena           = arena;
@@ -749,8 +753,14 @@ static int LegacyLoadImage(LegacyCompartment_t *compartment, const char *path, u
 	memset(&compartment->cpu, 0, sizeof(compartment->cpu));
 	compartment->cpu.pc          = image.entry;
 	compartment->cpu.personality = compartment->personality;
-	/* Lay out the initial stack (Linux argc/argv frame) inside the arena. */
-	compartment->cpu.x[2]        = LegacySetupStack(arena_base, arena_size, compartment->personality, 0, 0);
+	/* Lay out the initial stack (Linux argc/argv/auxv frame) inside the arena. */
+	LegacyAuxv_t auxv = { 0 };
+	auxv.phdr = phdr_address;
+	auxv.phnum = image.phdr_count;
+	auxv.phent = image.phdr_entry;
+	auxv.pagesz = LEGACY_PAGE_SIZE;
+	auxv.entry = image.entry;
+	compartment->cpu.x[2]        = LegacySetupStack(arena_base, arena_size, compartment->personality, 0, 0, &auxv);
 	if (!compartment->cpu.x[2])
 	{
 		FreeVec(allocation);
