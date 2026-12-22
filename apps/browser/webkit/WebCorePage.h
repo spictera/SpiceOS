@@ -113,6 +113,7 @@ static bool validViewport(const WebCoreSession& session)
 // the full page wait for the complete, validated response.
 class StreamingPreview {
 	PlainDocument parser;
+	ArticleScan scan;
 	size_t consumed = 0;
 	bool published = false;
 public:
@@ -120,14 +121,16 @@ public:
 	{
 		auto& budget = *NavigationBudget::active;
 		auto& stream = *budget.preview;
-		if (length < stream.consumed + 16384 && length < 256 * 1024)
+		if (stream.scan.full() || length <= stream.consumed || stream.consumed >= 384 * 1024)
+			return 0;
+		if (!budget.finalPrefix && length < stream.consumed + 16384 && length < 384 * 1024)
 			return 1;
-		size_t end = std::min<size_t>(length, 256 * 1024);
+		size_t end = std::min<size_t>(length, 384 * 1024);
 		// Defer the last code point if it might span two network reads.
 		size_t split = end;
 		while (split > stream.consumed && end - split < 3 && (body[split - 1] & 0xc0) == 0x80)
 			--split;
-		if (split > stream.consumed && (body[split - 1] & 0x80))
+		if (!budget.finalPrefix && split > stream.consumed && (body[split - 1] & 0x80))
 			end = split - 1;
 		auto bytes = std::span(body + stream.consumed, end - stream.consumed);
 		if (memchr(bytes.data(), 0, bytes.size()))
@@ -138,14 +141,18 @@ public:
 		stream.consumed = end;
 		stream.parser.append(text);
 		auto& session = *budget.session;
-		stream.parser.next(&session.text);
-		if (!session.text.count)
-			return length < 256 * 1024;
-		stream.published = true;
-		__atomic_store_n(&session.preview_ready, 1, __ATOMIC_RELEASE);
-		puts("WebCore streaming preview published");
-		return 0;
+		stream.parser.next(stream.published ? nullptr : &session.text, &stream.scan, &session);
+		if (!stream.published && session.text.count) {
+			stream.published = true;
+			__atomic_store_n(&session.preview_ready, 1, __ATOMIC_RELEASE);
+			puts("WebCore streaming preview published");
+			if (session.text.count == WEBCORE_TEXT_ROWS)
+				stream.parser.next(nullptr, &stream.scan, &session);
+		}
+		return !stream.scan.full() && length < 384 * 1024;
 	}
+	void publishLinks(WebCoreSession& session, const URL& url) const { scan.publishLinks(session, url); }
+	String stylesheet() const { return scan.stylesheet(); }
 	bool ready() const { return published; }
 };
 
@@ -227,17 +234,36 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		if (session.text.count)
 			__atomic_store_n(&session.preview_ready, 1, __ATOMIC_RELEASE);
 	}
+	if (previewStream) {
+		previewStream->publishLinks(session, documentURL);
+		auto href = previewStream->stylesheet().utf8();
+		if (href.length())
+			budget.speculate(reinterpret_cast<const char*>(documentURL.string().utf8().data()),
+				reinterpret_cast<const char*>(href.data()));
+		JSC::LLInt::pagePoll = NavigationBudget::scriptPoll;
+	}
 	previewStream.reset();
 	budget.preview = nullptr;
 	budget.prefix = nullptr;
 	auto extracted = NavigationBudget::now();
+	auto cancelled = [&] {
+		return fetchDocument && !plain && __atomic_load_n(&session.cancel_render, __ATOMIC_ACQUIRE);
+	};
 #endif
 	auto configuration = pageConfigurationWithEmptyClients(std::nullopt, PAL::SessionID::defaultSessionID());
 	// EmptyClients starts with every sandbox restriction, including scripts.
 	// Keep the opaque origin and all other restrictions on downloaded pages.
 	if (fetchDocument && !plain)
 		std::get<PageConfiguration::LocalMainFrameCreationParameters>(configuration.mainFrameCreationParameters).effectiveSandboxFlags.remove(SandboxFlag::Scripts);
+#ifdef SPICEOS_LIVE_BROWSER
+	auto configured = NavigationBudget::now();
+	if (cancelled())
+		return nullptr;
+#endif
 	Ref page = Page::create(WTF::move(configuration));
+#ifdef SPICEOS_LIVE_BROWSER
+	auto created = NavigationBudget::now();
+#endif
 	page->settings().setScriptEnabled(fetchDocument && !plain);
 	page->settings().setLoadsImagesAutomatically(!plain);
 	page->settings().setAcceleratedCompositingEnabled(false);
@@ -246,6 +272,11 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		return nullptr;
 	frame->setView(LocalFrameView::create(*frame, IntSize { session.width, session.height }));
 	frame->init();
+#ifdef SPICEOS_LIVE_BROWSER
+	auto initialized = NavigationBudget::now();
+	if (cancelled())
+		return nullptr;
+#endif
 	RefPtr loader = frame->loader().activeDocumentLoader();
 	if (!loader)
 		return nullptr;
@@ -258,12 +289,53 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	profile.phase("frame");
 #ifdef SPICEOS_LIVE_BROWSER
 	auto frameReady = NavigationBudget::now();
-#endif
-	writer.insertDataSynchronously(html);
-#ifdef SPICEOS_LIVE_BROWSER
-	if (!stream || stream->done())
-#endif
+	if (fetchDocument && !plain) {
+		printf("WebCore frame ms configure=%lu create=%lu init=%lu begin=%lu\n",
+			configured - extracted, created - configured, initialized - created, frameReady - initialized);
+		// Keep a single parser and preserve token and UTF-16 boundaries.
+		// Never tear down the page while WebCore is inside a writer call.
+		unsigned slowestOffset = 0;
+		unsigned long slowest = 0;
+		for (unsigned pos = 0; pos < html.length();) {
+			if (cancelled()) {
+				if (auto document = frame->document())
+					document->cancelParsing();
+				printf("WebCore superseded at offset=%u\n", pos);
+				return nullptr;
+			}
+			unsigned count = std::min<unsigned>(16384, html.length() - pos);
+			if (pos + count < html.length() && (html[pos + count - 1] & 0xfc00) == 0xd800)
+				--count;
+			auto start = NavigationBudget::now();
+			auto waiting = budget.spent;
+			writer.insertDataSynchronously(html.substringSharingImpl(pos, count));
+			auto cost = NavigationBudget::now() - start - (budget.spent - waiting);
+			if (cost > slowest) {
+				slowest = cost;
+				slowestOffset = pos;
+			}
+			pos += count;
+		}
+		auto inserted = NavigationBudget::now();
+		if (cancelled()) {
+			if (auto document = frame->document())
+				document->cancelParsing();
+			return nullptr;
+		}
 		writer.end();
+		printf("WebCore parser ms insert=%lu end=%lu slowest_without_fetch=%lu offset=%u\n",
+			inserted - frameReady, NavigationBudget::now() - inserted, slowest, slowestOffset);
+		if (cancelled())
+			return nullptr;
+	} else
+#endif
+	{
+		writer.insertDataSynchronously(html);
+#ifdef SPICEOS_LIVE_BROWSER
+		if (!stream || stream->done())
+#endif
+			writer.end();
+	}
 	profile.phase("parse-resources-scripts");
 #ifdef SPICEOS_LIVE_BROWSER
 	auto parsed = NavigationBudget::now();
@@ -278,12 +350,16 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	if (stream)
 		extendPlain(*frame, *stream, session.height * 2);
 	auto laidOut = NavigationBudget::now();
+	if (cancelled())
+		return nullptr;
 	budget.phase(WC_PAINT);
 #endif
 	if (!paintSession(*frame, session))
 		return nullptr;
 	profile.phase("paint");
 #ifdef SPICEOS_LIVE_BROWSER
+	if (fetchDocument && !plain)
+		printf("WebCore JavaScript execution_ms=%lu\n", budget.scriptSpent);
 	if (fetchDocument && !plain)
 		printf("WebCore full ms fetch=%lu preview=%lu frame=%lu parse_and_scripts=%lu resources=%lu layout=%lu paint=%lu chars=%u\n",
 			received - started, extracted - received, frameReady - extracted,
@@ -473,6 +549,8 @@ static void serve(WebCoreSession& session)
 	std::unique_ptr<PlainDocument> remainingPlain;
 #endif
 	__atomic_store_n(&session.state, WC_IDLE, __ATOMIC_RELEASE);
+	puts("WebCore article links ready");
+	puts("WebCore article preview ready");
 	puts("WebCore gzip preview ready");
 	puts("WebCore streaming preview ready");
 	puts("WebCore live session ready");
