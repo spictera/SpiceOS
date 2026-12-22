@@ -64,6 +64,8 @@
 #define LEGACY_HEAP_LIMIT      (LEGACY_MMAP_BASE - 1u)
 #define LEGACY_MMAP_LIMIT      (LEGACY_STACK_TOP - LEGACY_STACK_SIZE)
 #define LEGACY_PAGE_SIZE       4096u
+/* Maximum number of guest arguments laid out on the initial stack. */
+#define LEGACY_MAX_ARGS        16u
 
 /* A legacy ELF file is identified by e_machine = EM_RISCV (243) and the
  * absence of the CHERI ABI flag (EF_RISCV_CHERIABI). This is the only format
