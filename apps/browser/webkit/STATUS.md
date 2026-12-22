@@ -2606,3 +2606,19 @@ layout. The experiment took 303.960 s under changing host load, with
 resources. The experiment was discarded because it saved no passes.
 Next, trace which invalidations and interleaved layout requests trigger
 the additional passes before changing WebCore layout behavior.
+
+### Per-pass style tracing
+
+The four-hart browser suite passed with per-pass tracing. A new fixture
+uses 180 px and 340 px containers and a 250 px query threshold. The
+first resolver call paused for layout. A dependency check invalidated
+styles, the second call resumed, and the pixel test verified both colors.
+
+On gp.se the completion pass and both layout passes each returned 2,092
+update entries and one root. None paused or resumed, and the one layout
+dependency check returned false. Before explicit layout, a full rebuild
+was pending despite loaded stylesheets and no nodes with missing style.
+The three resolution calls took 21.901 s, 14.695 s and 13.612 s. The
+341.034 s navigation included 64.329 s in frame setup and some skipped
+resources. The empty initial frame's resolver time is separate from the
+three page passes. Equal entry counts do not imply equal computed styles.
