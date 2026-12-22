@@ -2498,3 +2498,21 @@ resource waits overlap those stages. The purecap interpreter measured
 1.472 s during navigation. Its timer excludes script compilation and
 does not measure all JavaScript-related work. This was a single live run
 during changing host load, including an overlapping Workbench rebuild.
+
+### Revision 7 interactive article preview
+
+Workbench can follow unambiguous heading and summary links after the
+download validates. Relative links use the redirected document URL and
+HTML base. Selecting a link asks the current render to stop at the next
+checkpoint. The four-hart fixture verified navigation during a delayed
+script, rejection of ambiguous and unsafe links, and Back to the redirected
+source. A live gp.se headline click took 10.72 s to dispatch the next
+navigation and 14.93 s from click to its first text log on the host.
+Frame setup and synchronous work can still delay cancellation.
+
+In a separate four-hart gp.se run the first text arrived at 3.253 s,
+24 rows at 4.312 s and 22 links at 7.229 s. The speculative stylesheet
+was reused. Full paint took 201.158 s with some resources skipped.
+Parser insertion took 90.008 s, writer completion 44.891 s, layout
+42.971 s and paint 8.845 s. Resource waits (45.985 s) overlap other
+phases. These live measurements vary with host load and page content.

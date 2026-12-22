@@ -3,6 +3,7 @@
 #ifdef SPICEOS_LIVE_BROWSER
 #include "NavigationBudget.h"
 #include "PlainDocument.h"
+#include "ContentVisibilityDocumentState.h"
 #endif
 #include "RendererProfile.h"
 #include "Element.h"
@@ -154,7 +155,27 @@ public:
 	void publishLinks(WebCoreSession& session, const URL& url) const { scan.publishLinks(session, url); }
 	String stylesheet() const { return scan.stylesheet(); }
 	bool ready() const { return published; }
+	bool isFeed() const { return scan.isFeed(); }
 };
+
+// The synchronous port has no browser rendering loop to update viewport
+// proximity. Reveal visible cards before painting, including after scrolling.
+// Bound the passes in case changing intrinsic sizes moves another card.
+static void updateFeedViewport(Document& document)
+{
+	auto& visibility = document.contentVisibilityDocumentState();
+	if (!visibility.hasObservationTargets())
+		return;
+	for (unsigned pass = 0; pass < 3; ++pass) {
+		if (visibility.determineInitialVisibleContentVisibility() == HadInitialVisibleContentVisibilityDetermination::Yes) {
+			document.updateLayoutIgnorePendingStylesheets();
+			continue;
+		}
+		document.updateIntersectionObservers();
+		if (document.updateRelevancyOfContentVisibilityElements() == DidUpdateAnyContentRelevancy::No)
+			break;
+	}
+}
 
 // Retain the source until the final chunk has been consumed. The renderer
 // owns one live page. A failed navigation leaves its stream intact.
@@ -242,6 +263,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 				reinterpret_cast<const char*>(href.data()));
 		JSC::LLInt::pagePoll = NavigationBudget::scriptPoll;
 	}
+	bool feed = previewStream && previewStream->isFeed();
 	previewStream.reset();
 	budget.preview = nullptr;
 	budget.prefix = nullptr;
@@ -267,6 +289,12 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	page->settings().setScriptEnabled(fetchDocument && !plain);
 	page->settings().setLoadsImagesAutomatically(!plain);
 	page->settings().setAcceleratedCompositingEnabled(false);
+#ifdef SPICEOS_LIVE_BROWSER
+	// Normal user origin lets author styles override these hints. Keep the
+	// full DOM, script order and resource loading on long article feeds.
+	if (feed)
+		page->settings().setUserStyleSheetLocation(URL { "data:text/css,article%7Bcontent-visibility:auto;contain-intrinsic-block-size:auto%20240px%7D"_s });
+#endif
 	RefPtr frame = page->localMainFrame();
 	if (!frame)
 		return nullptr;
@@ -345,6 +373,15 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	if (!document)
 		return nullptr;
 	document->updateLayoutIgnorePendingStylesheets();
+#ifdef SPICEOS_LIVE_BROWSER
+	if (feed && !cancelled()) {
+		auto before = NavigationBudget::now();
+		updateFeedViewport(*document);
+		printf("WebCore feed layout_ms=%lu reveal_ms=%lu observed=%u\n",
+			before - parsed, NavigationBudget::now() - before,
+			static_cast<unsigned>(document->contentVisibilityDocumentState().hasObservationTargets()));
+	}
+#endif
 	profile.phase("layout");
 #ifdef SPICEOS_LIVE_BROWSER
 	if (stream)
@@ -549,6 +586,7 @@ static void serve(WebCoreSession& session)
 	std::unique_ptr<PlainDocument> remainingPlain;
 #endif
 	__atomic_store_n(&session.state, WC_IDLE, __ATOMIC_RELEASE);
+	puts("WebCore feed visibility ready");
 	puts("WebCore article links ready");
 	puts("WebCore article preview ready");
 	puts("WebCore gzip preview ready");
@@ -629,7 +667,12 @@ static void serve(WebCoreSession& session)
 					frame->view()->setScrollPosition({ 0, session.scroll_y });
 				frame->document()->updateLayoutIgnorePendingStylesheets();
 #ifdef SPICEOS_LIVE_BROWSER
-				if (remainingPlain) 
+				if (!page->userStyleSheet().isEmpty()) {
+					if (RefPtr document = frame->document())
+						updateFeedViewport(*document);
+					puts("WebCore feed viewport refreshed");
+				}
+				if (remainingPlain)
 				{
 					int previous = frame->view()->contentsHeight();
 					extendPlain(*frame, *remainingPlain, frame->view()->scrollY() + session.height * 2);
