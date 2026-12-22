@@ -109,6 +109,46 @@ static bool validViewport(const WebCoreSession& session)
 }
 
 #ifdef SPICEOS_LIVE_BROWSER
+// Only the read-only preview consumes provisional bytes. Scripts, links and
+// the full page wait for the complete, validated response.
+class StreamingPreview {
+	PlainDocument parser;
+	size_t consumed = 0;
+	bool published = false;
+public:
+	static int receive(const char* body, size_t length)
+	{
+		auto& budget = *NavigationBudget::active;
+		auto& stream = *budget.preview;
+		if (length < stream.consumed + 16384 && length < 256 * 1024)
+			return 1;
+		size_t end = std::min<size_t>(length, 256 * 1024);
+		// Defer the last code point if it might span two network reads.
+		size_t split = end;
+		while (split > stream.consumed && end - split < 3 && (body[split - 1] & 0xc0) == 0x80)
+			--split;
+		if (split > stream.consumed && (body[split - 1] & 0x80))
+			end = split - 1;
+		auto bytes = std::span(body + stream.consumed, end - stream.consumed);
+		if (memchr(bytes.data(), 0, bytes.size()))
+			return 0;
+		auto text = String::fromUTF8(bytes);
+		if (text.isNull())
+			return 0;
+		stream.consumed = end;
+		stream.parser.append(text);
+		auto& session = *budget.session;
+		stream.parser.next(&session.text);
+		if (!session.text.count)
+			return length < 256 * 1024;
+		stream.published = true;
+		__atomic_store_n(&session.preview_ready, 1, __ATOMIC_RELEASE);
+		puts("WebCore streaming preview published");
+		return 0;
+	}
+	bool ready() const { return published; }
+};
+
 // Retain the source until the final chunk has been consumed. The renderer
 // owns one live page. A failed navigation leaves its stream intact.
 
@@ -149,6 +189,12 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	NavigationBudget budget(fetchDocument ? &session : nullptr);
 	auto started = NavigationBudget::now();
 	plain = fetchDocument && session.plain;
+	std::unique_ptr<StreamingPreview> previewStream;
+	if (fetchDocument && !plain) {
+		previewStream = std::make_unique<StreamingPreview>();
+		budget.preview = previewStream.get();
+		budget.prefix = StreamingPreview::receive;
+	}
 #endif
 	String html;
 	if (fetchDocument)
@@ -172,7 +218,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		stream = std::make_unique<PlainDocument>(html);
 		html = stream->next();
 	}
-	else if (fetchDocument) 
+	else if (previewStream && !previewStream->ready())
 	{
 		// Limit speculative work even for documents containing only scripts.
 		// The full parser still receives the original, unmodified response.
@@ -181,6 +227,9 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		if (session.text.count)
 			__atomic_store_n(&session.preview_ready, 1, __ATOMIC_RELEASE);
 	}
+	previewStream.reset();
+	budget.preview = nullptr;
+	budget.prefix = nullptr;
 	auto extracted = NavigationBudget::now();
 #endif
 	auto configuration = pageConfigurationWithEmptyClients(std::nullopt, PAL::SessionID::defaultSessionID());
@@ -424,6 +473,7 @@ static void serve(WebCoreSession& session)
 	std::unique_ptr<PlainDocument> remainingPlain;
 #endif
 	__atomic_store_n(&session.state, WC_IDLE, __ATOMIC_RELEASE);
+	puts("WebCore streaming preview ready");
 	puts("WebCore live session ready");
 	for (;;) 
 	{
