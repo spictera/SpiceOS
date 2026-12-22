@@ -55,6 +55,15 @@ full parser share the same download. The serial log records `preview_ms`
 and `paint_ms` from dispatch, excluding browser startup. The full-mode
 `resources` timer overlaps the parser, script and layout timings.
 
+Renderers logging `WebCore streaming preview ready` also tokenize the
+first 256 KiB of uncompressed HTML during download. The tokenizer resumes
+after roughly 16 KiB of new data and stops when it has a batch to show.
+This provisional text is read-only. Workbench clears it on a failed
+navigation. Gzip responses wait for decompression and checksum verification.
+The interactive parser and scripts still wait for the full response.
+Time spent tokenizing during download is included in `fetch`. The
+`preview` field measures work after the download.
+
 Use the **Plain** toolbar button before entering a URL to request a
 text-and-links view. The highlighted button stays selected for web
 navigation until you turn it off. A click on a loaded web page reloads it

@@ -192,7 +192,20 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
     if not rows:
         raise AssertionError('End session link missing after scroll')
     request_log = []
-    with serve(request_log) as metadata:
+    startup = serial.read_text(errors='replace')
+    streaming = 'WebCore streaming preview ready' in startup and 'Browser: WebCore early preview ready' in startup
+    preview_before_tail = False
+
+    def hold_tail():
+        nonlocal preview_before_tail
+        until = min(deadline, time.monotonic() + 15)
+        while time.monotonic() < until:
+            if 'Browser: WebCore preview_ms=' in serial.read_text(errors='replace'):
+                preview_before_tail = True
+                return
+            time.sleep(.1)
+
+    with serve(request_log, hold_tail if streaming else None) as metadata:
         port = int(metadata.split()[0])
         origin = f'http://10.0.2.2:{port}'
         navigate('about:webkit', origin + '/start')
@@ -205,6 +218,8 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             preview = next(line for line in log.splitlines() if line.startswith('Browser: WebCore preview_ms='))
             if log.index(preview) >= log.index(timing) or request_log.count('/page/index.html') != 1:
                 raise AssertionError('Expected an early preview from the same document')
+            if streaming and not preview_before_tail:
+                raise AssertionError('No preview while the document tail was withheld')
             print(preview)
         if ' gzip_calls=' in log:
             # One document (including its redirect), CSS, image and script.

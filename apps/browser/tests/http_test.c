@@ -64,6 +64,17 @@ static void Close(void *p)
 	closes++;
 }
 
+#ifdef TEST_WEBCORE_HTTP
+static HttpPrefix observe;
+static size_t observed;
+static int Prefix(const char *data,size_t length)
+{
+	assert(length > observed && length <= 9 && !memcmp(data,"abcdefghi",length));
+	observed = length;
+	return length < 5;
+}
+#endif
+
 static int FetchBytes(const void *reply,size_t length)
 {
 	memset(responses,0,sizeof(responses));
@@ -73,6 +84,9 @@ static int FetchBytes(const void *reply,size_t length)
 	calls = closes = 0;
 	sent[0] = 0;
 	HttpTransport io = {
+#ifdef TEST_WEBCORE_HTTP
+		.prefix = observe,
+#endif
 		.connect          = Connect,
 		.read             = Read,
 		.write            = Write,.
@@ -349,6 +363,30 @@ static void TestGrowth(void)
 
 int main(void)
 {
+#ifdef TEST_WEBCORE_HTTP
+	observe = Prefix;
+	const char *framed[] = {
+		"Content-Length: 9\r\n\r\nabcdefghi",
+		"Transfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n6\r\ndefghi\r\n0\r\n\r\n",
+		"\r\nabcdefghi"
+	};
+	for(size_t i=0;i<3;i++)
+	{
+		char wire[200];
+		snprintf(wire,sizeof(wire),"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n%s",framed[i]);
+		observed = 0;
+		assert(!Fetch(wire) && observed >= 5 && observed < 9);
+		assert(result.length == 9 && !memcmp(body,"abcdefghi",9));
+	}
+	observed = 0;
+	assert(Fetch("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 9\r\n\r\nabc") == HTTP_EPROTOCOL);
+	assert(observed == 3);
+	observed = 0;
+	assert(Fetch("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Encoding: gzip\r\n\r\nabcdefghi") == HTTP_EGZIP);
+	assert(!observed);
+	observe = NULL;
+	puts("PASS: provisional HTML delivery, cancellation, truncation and gzip exclusion");
+#endif
 	HttpURL u;assert(!HttpParseURL("https://example.com:8443?x#y",&u));
 	assert(u.tls && u.port == 8443 && !strcmp(u.target,"/?x"));
 	const char *bad[] = {

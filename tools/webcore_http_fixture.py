@@ -21,7 +21,7 @@ def png_chunk(kind, data):
 
 
 @contextmanager
-def serve(request_log=None):
+def serve(request_log=None, before_tail=None):
     # Force growth of both encoded and decoded buffers. The PNG also
     # exercises the uncompressed binary path with embedded zero bytes.
     rng = random.Random(42)
@@ -50,6 +50,11 @@ def serve(request_log=None):
             b'<input id="edit" type="text" placeholder="Type">'
             b'<input id="deep" type="checkbox" aria-label="End of document">'
             b'<script src="toggle.js"></script><p>Preview text</p>')
+    if before_tail:
+        # Keep a script and the controls in the unsent tail. Exercise a
+        # tokenizer boundary inside a long comment after Swedish text.
+        html = html.replace(b'x' * 34000, b'').replace(
+            b'<img src="image.png">', '<p>Läs mer</p><!--'.encode() + b'x' * 34000 + b'--><img src="image.png">')
     # Require binary addition at load and a multi-part string with a number on click.
     # Mutating one instance must leave the other instance of the same literal intact.
     script = (b'var keys=function(){return ["title","className"];};'
@@ -222,6 +227,11 @@ def serve(request_log=None):
                 self.send_header('Content-Encoding', 'gzip')
             self.send_header('Content-Length', str(len(payload)))
             self.end_headers()
+            if before_tail and self.path == '/page/index.html' and request_log.count(self.path) == 1:
+                self.wfile.write(payload[:24576])
+                self.wfile.flush()
+                before_tail()
+                payload = payload[24576:]
             self.wfile.write(payload)
 
     with HTTPServer(('127.0.0.1', 0), Handler) as server:
