@@ -2579,3 +2579,9 @@ address. Insertion took 95.288 s including 45.028 s of resource waits.
 Completion took 43.522 s including 0.180138 s of realloc time and no
 tracked network waits. Layout took 37.396 s. The previous run used a
 different document and resource mix. No controlled speedup is implied.
+
+The final descriptor free list passed the host allocator tests, including
+descriptor exhaustion, fallback and reuse. The four-hart browser suite
+passed with the final kernel and profiling renderer. The local 34 KiB
+fixture painted in 8.632 s. Run the installed test image with
+`make -f tools/spicenet_harts.mk run-harts SPICENET_DIR=build/spicenet/alloc HARTS=4 DISK_IMAGE=build/spicenet/desktop-alloc.img`.

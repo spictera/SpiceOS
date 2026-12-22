@@ -65,7 +65,14 @@ extern "C" int __wrap_spiceOSFetchURL(const char* url, char** body, HttpResult* 
 	return status;
 }
 
+#ifdef SPICEOS_COMPLETION_PROFILE
+#include "CompletionProfile.h"
+#endif
+
 class RendererProfile {
+#ifdef SPICEOS_COMPLETION_PROFILE
+	CompletionProfile::Snapshot stages;
+#endif
 	unsigned requests = fetchCount;
 	unsigned decodes = __atomic_load_n(&gzipCount, __ATOMIC_RELAXED);
 	unsigned long fetching = fetchTime;
@@ -83,6 +90,9 @@ public:
 		RendererProfile next;
 		printf("WebCore profile %s ms=%lu realloc=%u moved=%u realloc_us=%lu requests=%u fetch_ms=%lu gzip_calls=%u gzip_ms=%lu\n",
 			label, elapsed, count, moved, next.reallocating - reallocating, fetchCount - requests, fetchTime - fetching, next.decodes - decodes, next.decoding - decoding);
+#ifdef SPICEOS_COMPLETION_PROFILE
+		stages.report(label);
+#endif
 		*this = next;
 	}
 };

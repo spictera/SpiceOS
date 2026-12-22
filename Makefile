@@ -1276,7 +1276,7 @@ build/tests/linux-sample.o: tools/legacy_samples/linux_stack_sample.c tools/lega
 build/tests/linux-sample.elf: build/tests/linux-sample.o tools/legacy_samples/linux_sample.ld
 	$(RV32_LD) -m elf32lriscv -T tools/legacy_samples/linux_sample.ld $< -o $@
 
-build/tests/run-legacy-sample: tools/run_legacy_sample_host.c legacy/legacy_isa.c legacy/dispatch.c legacy/linux_syscall.c
+build/tests/run-legacy-sample: tools/run_legacy_sample_host.c legacy/legacy_isa.c legacy/dispatch.c legacy/linux_syscall.c legacy/stack.h
 	mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -g -O1 -iquote . tools/run_legacy_sample_host.c legacy/legacy_isa.c legacy/dispatch.c legacy/linux_syscall.c -o $@
 

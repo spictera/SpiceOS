@@ -370,6 +370,10 @@ int main(int argc, char **argv)
 		memcpy(runner.arena + offset, image + segment->offset, segment->filesz);
 		/* BSS beyond filesz is already zeroed by mmap. */
 	}
+	/* Place the program header table in the arena for AT_PHDR (musl reads
+	 * PT_TLS from it to initialise its thread pointer). */
+	uint32_t phdr_address = LegacyElfPlacePhdrs(runner.arena, runner.arena_size,
+		image, &parsed, &parsed.load_high);
 	free(image);
 
 	/* The initial program break sits just above the loaded image, aligned. */
@@ -408,11 +412,17 @@ int main(int argc, char **argv)
 	memset(&cpu, 0, sizeof(cpu));
 	cpu.pc = parsed.entry;
 	cpu.personality = personality;
-	/* Lay out the Linux initial stack (argc/argv) inside the arena. */
+	/* Lay out the Linux initial stack (argc/argv/auxv) inside the arena. */
 	{
 		static const char program_name[] = "sample";
 		const char *argv0[] = { program_name };
-		cpu.x[2] = LegacySetupStack(runner.arena, runner.arena_size, personality, 1, argv0);
+		LegacyAuxv_t auxv = { 0 };
+		auxv.phdr = phdr_address;
+		auxv.phnum = parsed.phdr_count;
+		auxv.phent = parsed.phdr_entry;
+		auxv.pagesz = LEGACY_PAGE_SIZE;
+		auxv.entry = parsed.entry;
+		cpu.x[2] = LegacySetupStack(runner.arena, runner.arena_size, personality, 1, argv0, &auxv);
 		if (!cpu.x[2])
 		{
 			fprintf(stderr, "cannot lay out the guest stack\n");
@@ -431,7 +441,7 @@ int main(int argc, char **argv)
 		step = LegacyCpuRun(&cpu, &bus, 8192);
 		if (step == LEGACY_STEP_YIELD)
 		{
-			if (getenv("TRACE_SYSCALLS")) fprintf(stderr, "[sys %u] a0=%x a1=%x a2=%x\n", cpu.x[17], cpu.x[10], cpu.x[11], cpu.x[12]);
+			if (getenv("TRACE_SYSCALLS")) fprintf(stderr, "[sys %u] a0=%x a1=%x a2=%x tp=%x\n", cpu.x[17], cpu.x[10], cpu.x[11], cpu.x[12], cpu.x[4]);
 			if (cpu.personality == LEGACY_PERSONALITY_LINUX)
 				LinuxDispatchSyscall(cpu.x, &guest, &services);
 			else
