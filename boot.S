@@ -2,6 +2,10 @@
 .globl _start
 #include <exec/smp_config.h>
 
+/* Reserve exactly the stack space indexed by mhartid below. */
+.globl __boot_stack_bytes
+.equ __boot_stack_bytes, MAX_HARTS * HART_STACK_SIZE
+
 _start:
     csrr    t0, mhartid
     li      t1, MAX_HARTS
