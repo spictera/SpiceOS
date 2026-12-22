@@ -39,7 +39,7 @@ SECTIONS
 
     .stack (NOLOAD) : ALIGN(16) {
         _stack_bottom = .;
-        . += 16K * 2;
+        . += __boot_stack_bytes;
         _stack_top = .;
     } > RAM
 
