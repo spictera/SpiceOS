@@ -385,6 +385,11 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	RefPtr document = frame->document();
 	if (!document)
 		return nullptr;
+#ifdef SPICEOS_COMPLETION_PROFILE
+	printf("WebCore pre-layout pending=%u full=%u missing=%u sheets_loaded=%u\n",
+		unsigned(document->hasPendingStyleRecalc()), unsigned(document->hasPendingFullStyleRebuild()),
+		unsigned(document->hasNodesWithMissingStyle()), unsigned(document->haveStylesheetsLoaded()));
+#endif
 	document->updateLayoutIgnorePendingStylesheets();
 #if defined(SPICEOS_LIVE_BROWSER) && defined(SPICEOS_EXPERIMENTAL_FEED)
 	if (feed && !cancelled()) {

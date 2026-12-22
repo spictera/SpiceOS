@@ -752,7 +752,7 @@ build/libraries/program_library.o: libraries/program_library.c libraries/program
 	mkdir -p $(@D)
 	$(CC) $(CFLAGS) -fno-builtin -MMD -MP -c $< -o $@
 
-$(LEGACY_BUILD)/library.o: legacy/library.c libraries/legacy_library.h legacy/dispatch.h legacy/linux_syscall.h exec/legacy_compat.h legacy/legacy_elf.h legacy/legacy_isa.h libraries/dos_library.h exec/execbase.h
+$(LEGACY_BUILD)/library.o: legacy/library.c libraries/legacy_library.h legacy/dispatch.h legacy/linux_syscall.h legacy/stack.h exec/legacy_compat.h legacy/legacy_elf.h legacy/legacy_isa.h libraries/dos_library.h exec/execbase.h
 	mkdir -p $(@D)
 	$(CC) $(CFLAGS) -fno-builtin -MMD -MP -c $< -o $@
 
@@ -1321,6 +1321,22 @@ build/tests/linux-mmap.o: tools/legacy_samples/linux_mmap_sample.c tools/legacy_
 
 build/tests/linux-mmap.elf: build/tests/linux-mmap.o tools/legacy_samples/linux_sample.ld
 	$(RV32_LD) -m elf32lriscv -T tools/legacy_samples/linux_sample.ld $< -o $@
+
+# A real static musl binary (built from the vendored third_party/musl) run
+# through the real ELF32 loader + RV32IM interpreter + Linux syscall dispatcher.
+# This exercises musl's own startup (auxv/AT_PHDR/PT_TLS, set_tid_address, ioctl,
+# writev, exit), not just our freestanding samples.
+SDK_BIN ?= $(dir $(shell command -v $(CC) 2>/dev/null || echo /usr/bin/cc))
+MUSL_BUILTINS ?= /home/daleto/apricote/cheri.old/llvm-project/compiler-rt/lib/builtins
+.PHONY: test-linux-musl
+test-linux-musl: build/tests/run-legacy-sample
+	SDK_BIN="$(SDK_BIN)" BUILTINS="$(MUSL_BUILTINS)" \
+		sh third_party/musl-rv32/build.sh
+	build/tests/run-legacy-sample build/musl-rv32/hello.elf > build/tests/linux-musl.out
+	cat build/tests/linux-musl.out
+	grep -q 'hello from musl on riscv32! len=7' build/tests/linux-musl.out
+	grep -q 'sample exited with status 0' build/tests/linux-musl.out
+	@echo 'PASS: real static musl rv32 binary ran to completion through the Linux personality'
 
 .PHONY: test-desktop-settings-host test-desktop-settings
 test-desktop-settings-host:

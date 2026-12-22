@@ -117,6 +117,12 @@ work and tracked waits in insertion and completion. A profiling build
 also reports `parser-insert` and `parser-end` separately. The realloc
 counter measures calls to wrapped newlib `_realloc_r` across the renderer,
 including worker activity. It does not measure total allocation time.
+The profiling renderer also logs `WebCore stages` for phases that enter
+document or frame-loader completion, CSS resolution or render-tree commit.
+Times are inclusive. For example, `document_ms` can include `style_ms`,
+`tree_ms` and `loader_ms`. Calls nested within the same timer count once.
+The probes wrap calls crossing object-file boundaries. Recheck the symbols
+in `CompletionProfile.h` when upgrading WebCore or libc++.
 Run the host boundary checks with
 `c++ -std=c++17 tools/test_webcore_parser_slices.cpp -o /tmp/spice-slices && /tmp/spice-slices`.
 

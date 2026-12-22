@@ -2585,3 +2585,24 @@ descriptor exhaustion, fallback and reuse. The four-hart browser suite
 passed with the final kernel and profiling renderer. The local 34 KiB
 fixture painted in 8.632 s. Run the installed test image with
 `make -f tools/spicenet_harts.mk run-harts SPICENET_DIR=build/spicenet/alloc HARTS=4 DISK_IMAGE=build/spicenet/desktop-alloc.img`.
+
+### WebCore completion and style profiling
+
+The profiling renderer links four additional timers via the WebCore
+symbols in CompletionProfile.h. The four-hart regression suite passed
+with these enabled. In the baseline gp.se run, writer completion took
+47.448 s. Document::finishedParsing occupied 34.961 s of that interval.
+Style resolution took 14.880 s and render-tree commit took 15.948 s.
+FrameLoader::finishedParsing took 6 ms. Layout took another 37.253 s
+including two resolver calls (17.173 s) and two commits (4.132 s).
+Navigation to first full paint took 228.770 s with skipped resources.
+The phase clocks include nested operations and should not be summed.
+
+A separate experiment moved the initial vertical scrollbar reservation
+ahead of HTML insertion. Both gp.se runs required one style resolution
+and one render-tree commit during completion, then two of each during
+layout. The experiment took 303.960 s under changing host load, with
+17 resource requests versus 19 in the baseline. Both runs skipped some
+resources. The experiment was discarded because it saved no passes.
+Next, trace which invalidations and interleaved layout requests trigger
+the additional passes before changing WebCore layout behavior.

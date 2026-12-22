@@ -195,6 +195,38 @@ linker, TLS, threads, floating point, a GUI toolkit and hundreds of syscalls
 that the RV32IM interpreter and Linux dispatcher do not implement yet. This
 sample is the runnable proxy for that.
 
+### Real static musl binary
+
+A real, unmodified **static musl** RV32 program now runs end to end. The
+`test-linux-musl` target builds musl 1.2.6 from the vendored `third_party/musl`
+(`--target=riscv32`, `-march=rv32ima`, static, soft float), links the sample at
+`0x80000`, and runs it through the real ELF32 loader, RV32IM interpreter and
+Linux syscall dispatcher:
+
+```sh
+make test-linux-musl
+# hello from musl on riscv32! len=7
+# sample exited with status 0
+```
+
+Making musl work required these additions, all of which are now in the tree:
+
+- **auxv on the initial stack** — musl's `__init_tls` reads `AT_PHDR`,
+  `AT_PHNUM`, `AT_PHENT` to find `PT_TLS` and set the thread pointer (`tp`).
+  The loader copies the program-header table into the arena (`AT_PHDR`) and
+  `legacy/stack.h` lays out `argc`, `argv`, `envp`, the auxv and the strings
+  (16-byte-aligned `sp`).
+- **`set_tid_address` returns the tid** (not 0), so musl's `exit()` guard sees
+  a valid `pthread_self()->tid` instead of crashing.
+- **A-extension AMOs** — the interpreter now decodes `lr.w`/`sc.w` and the
+  `amo*.w` operations including the `aq`/`rl` bits musl's atomics emit.
+- **rv32 soft-float helpers** — musl's `printf` pulls `__addtf3` and friends
+  (rv32 `long double` is 128-bit); the build script compiles compiler-rt's
+  builtins with `-Xclang -fforce-enable-int128`.
+
+A dynamic-linked or PIE musl binary, or one using threads/`futex`/`clone` or
+file-backed `mmap`, still needs more work (see the status list below).
+
 ## Running a legacy program
 
 Open `legacy.library` and call `Run`, choosing the personality explicitly when
@@ -242,4 +274,4 @@ Deliberately not yet included:
 
 Tests run on the build host: `make test-legacy-compat`,
 `make test-legacy-e2e`, `make test-linux-syscall-host`, `make test-linux-sample`,
-`make test-linux-chat`, `make test-linux-mmap`.
+`make test-linux-chat`, `make test-linux-mmap`, `make test-linux-musl`.
