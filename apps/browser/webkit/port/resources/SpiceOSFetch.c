@@ -168,6 +168,11 @@ static int ReserveBuffer(void* context, int compressed, char** buffer, size_t* c
  * NUL-terminated content type. Returns an HTTP_E* error on failure. */
 int spiceOSFetchURL(const char* url, char** body, HttpResult* result)
 {
+	return spiceOSFetchWithPrefix(url, body, result, NULL);
+}
+
+int spiceOSFetchWithPrefix(const char* url, char** body, HttpResult* result, HttpPrefix prefix)
+{
 	if (!url || !body || !result)
 		return HTTP_EURL;
 	*body = 0;
@@ -193,6 +198,7 @@ int spiceOSFetchURL(const char* url, char** body, HttpResult* result)
 			.write            = Write,
 			.close            = Close,
 			.reserve          = ReserveBuffer,
+			.prefix           = prefix,
 		};
 		e = HttpFetch(&io, url, transport.body, capacity, result);
 		if (!e)
