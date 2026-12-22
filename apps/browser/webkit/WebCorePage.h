@@ -172,6 +172,15 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		stream = std::make_unique<PlainDocument>(html);
 		html = stream->next();
 	}
+	else if (fetchDocument) 
+	{
+		// Limit speculative work even for documents containing only scripts.
+		// The full parser still receives the original, unmodified response.
+		auto preview = std::make_unique<PlainDocument>(html.left(256 * 1024));
+		preview->next(&session.text);
+		if (session.text.count)
+			__atomic_store_n(&session.preview_ready, 1, __ATOMIC_RELEASE);
+	}
 	auto extracted = NavigationBudget::now();
 #endif
 	auto configuration = pageConfigurationWithEmptyClients(std::nullopt, PAL::SessionID::defaultSessionID());
@@ -198,6 +207,9 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	else
 		writer.begin();
 	profile.phase("frame");
+#ifdef SPICEOS_LIVE_BROWSER
+	auto frameReady = NavigationBudget::now();
+#endif
 	writer.insertDataSynchronously(html);
 #ifdef SPICEOS_LIVE_BROWSER
 	if (!stream || stream->done())
@@ -223,6 +235,10 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		return nullptr;
 	profile.phase("paint");
 #ifdef SPICEOS_LIVE_BROWSER
+	if (fetchDocument && !plain)
+		printf("WebCore full ms fetch=%lu preview=%lu frame=%lu parse_and_scripts=%lu resources=%lu layout=%lu paint=%lu chars=%u\n",
+			received - started, extracted - received, frameReady - extracted,
+			parsed - frameReady, budget.spent, laidOut - parsed, NavigationBudget::now() - laidOut, html.length());
 	if (plain)
 		printf("WebCore Plain ms fetch=%lu extract=%lu parse=%lu layout=%lu paint=%lu chars=%u\n",
 			received - started, extracted - received, parsed - extracted, laidOut - parsed,
