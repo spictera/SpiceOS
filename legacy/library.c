@@ -3,6 +3,7 @@
 #include "linux_syscall.h"
 #include "legacy_elf.h"
 #include "legacy_isa.h"
+#include "stack.h"
 #include "libraries/dos_library.h"
 #include <proto/exec.h>
 #include <exec/execbase.h>
@@ -747,8 +748,15 @@ static int LegacyLoadImage(LegacyCompartment_t *compartment, const char *path, u
 	compartment->personality     = requested_personality == LEGACY_PERSONALITY_AUTO ? LegacyElfPersonality(&image) : requested_personality;
 	memset(&compartment->cpu, 0, sizeof(compartment->cpu));
 	compartment->cpu.pc          = image.entry;
-	compartment->cpu.x[2]        = LEGACY_STACK_TOP; /* sp */
 	compartment->cpu.personality = compartment->personality;
+	/* Lay out the initial stack (Linux argc/argv frame) inside the arena. */
+	compartment->cpu.x[2]        = LegacySetupStack(arena_base, arena_size, compartment->personality, 0, 0);
+	if (!compartment->cpu.x[2])
+	{
+		FreeVec(allocation);
+		failure = LEGACY_STATUS_ENOMEM;
+		goto done;
+	}
 	failure = LEGACY_STATUS_OK;
 done:
 	if (file) dos->CloseFile(file);
