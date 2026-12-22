@@ -604,6 +604,156 @@ static void DispatchLinuxProcess(uint32_t registers[32], const LegacyGuestMemory
 	}
 }
 
+#define LINUX_ARGV_MAX  32u
+
+/* Copy a guest NULL-terminated string vector (argv/envp) into a host array of
+ * fixed buffers. Returns the number of entries, or -1 on a bad pointer or too
+ * many entries. */
+static int LinuxReadStringVector(const LegacyGuestMemory_t *guest, uint32_t address,
+	char *storage, size_t stride, size_t count, uint32_t *guest_addresses)
+{
+	if (!address) return 0;
+	int entries = 0;
+	for (; (uint32_t)entries < count; entries++)
+	{
+		uint32_t pointer = 0;
+		if (!LegacyGuestTransferOut(guest, address + (uint32_t)entries * 4u, &pointer, 4))
+			return -1;
+		if (pointer == 0)
+			return entries; /* NULL terminator */
+		char *target = storage + (size_t)entries * stride;
+		if (!LegacyGuestCopyString(guest, pointer, target, stride))
+			return -1;
+		if (guest_addresses) guest_addresses[entries] = pointer;
+	}
+	return entries;
+}
+
+static void DispatchLinuxProcessSyscalls(uint32_t registers[32], const LegacyGuestMemory_t *guest,
+	const LegacyHostServices_t *services, uint32_t number)
+{
+	uint32_t a0 = LinuxArg(registers, 10);
+	uint32_t a1 = LinuxArg(registers, 11);
+	uint32_t a2 = LinuxArg(registers, 12);
+	switch (number)
+	{
+		case LINUX_NR_PIPE2:
+		{
+			if (!services->pipe) { SetLinuxErrno(registers, LINUX_ENOSYS); break; }
+			int fds[2];
+			int result = (int)services->pipe(services->owner, fds);
+			if (result < 0) { SetLinuxErrno(registers, -result); break; }
+			if (!LegacyGuestTransferIn(guest, a0, fds, sizeof(fds)))
+			{ SetLinuxErrno(registers, LINUX_EFAULT); break; }
+			SetLinuxResult(registers, 0);
+			break;
+		}
+		case LINUX_NR_DUP:
+			if (!services->dup2) { SetLinuxErrno(registers, LINUX_ENOSYS); break; }
+		{
+			/* dup(old) picks the next free descriptor: pass -1 to dup2. */
+			int result = services->dup2(services->owner, (int)a0, -1);
+			if (result < 0) SetLinuxErrno(registers, -result);
+			else SetLinuxResult(registers, result);
+			break;
+		}
+		case LINUX_NR_DUP3:
+			if (!services->dup2) { SetLinuxErrno(registers, LINUX_ENOSYS); break; }
+		{
+			int result = services->dup2(services->owner, (int)a0, (int)a1);
+			if (result < 0) SetLinuxErrno(registers, -result);
+			else SetLinuxResult(registers, result);
+			break;
+		}
+		case LINUX_NR_CLONE:
+		{
+			/* RV32 musl's fork() calls clone(SIGCHLD, 0). Only fork-style clone is
+			 * supported: CLONE_VM/CLONE_THREAD would need shared memory (threads),
+			 * which a SASOS compartment does not give two processes. */
+			if (a0 & (LINUX_CLONE_VM | LINUX_CLONE_THREAD))
+			{ SetLinuxErrno(registers, LINUX_ENOTSUP); break; }
+			if (!services->fork) { SetLinuxErrno(registers, LINUX_ENOSYS); break; }
+			int result = services->fork(services->owner);
+			if (result < 0) SetLinuxErrno(registers, -result);
+			else SetLinuxResult(registers, result);
+			break;
+		}
+		case LINUX_NR_WAIT4:
+		{
+			if (!services->wait4) { SetLinuxErrno(registers, LINUX_ENOSYS); break; }
+			int status = 0;
+			int result = services->wait4(services->owner, (int)a0, &status, (int)a2);
+			if (result < 0) { SetLinuxErrno(registers, -result); break; }
+			if (a1)
+			{
+				if (!LegacyGuestTransferIn(guest, a1, &status, sizeof(status)))
+				{ SetLinuxErrno(registers, LINUX_EFAULT); break; }
+			}
+			SetLinuxResult(registers, result);
+			break;
+		}
+		case LINUX_NR_WAITID:
+		{
+			/* waitid(idtype, id, siginfo_t *infop, options, rusage): musl's rv32
+			 * waitpid() emulates wait4 through waitid. Fill the fields musl reads
+			 * (si_code at 0x0c, si_pid at 0x10, si_status at 0x14, si_signo at 0x00). */
+			if (!services->wait4) { SetLinuxErrno(registers, LINUX_ENOSYS); break; }
+			int status = 0;
+			int result = services->wait4(services->owner, -1, &status, 0);
+			if (result < 0) { SetLinuxErrno(registers, -result); break; }
+			uint8_t siginfo[128];
+			memset(siginfo, 0, sizeof(siginfo));
+			/* siginfo_t: si_signo(s32)@0, si_errno@4, si_code@8 on asm-generic
+			 * 32-bit; musl's internal struct siginfo then has si_pid@12,
+			 * si_uid@16, si_status@20. */
+			siginfo[0] = 17; /* SIGCHLD */
+			siginfo[8] = LINUX_CLD_EXITED; /* si_code */
+			siginfo[12] = (uint8_t)result; siginfo[13] = (uint8_t)(result >> 8);
+			siginfo[14] = (uint8_t)(result >> 16); siginfo[15] = (uint8_t)(result >> 24);
+			int code = (status >> 8) & 0xFF;
+			siginfo[20] = (uint8_t)code; /* si_status: exit code */
+			if (a2 && !LegacyGuestTransferIn(guest, a2, siginfo, sizeof(siginfo)))
+			{ SetLinuxErrno(registers, LINUX_EFAULT); break; }
+			SetLinuxResult(registers, 0);
+			break;
+		}
+		case LINUX_NR_EXECVE:
+		{
+			if (!services->execve) { SetLinuxErrno(registers, LINUX_ENOSYS); break; }
+			char path[LINUX_PATH_LIMIT];
+			if (!LegacyGuestCopyString(guest, a0, path, sizeof(path)))
+			{ SetLinuxErrno(registers, LINUX_EFAULT); break; }
+			char argv_storage[LINUX_ARGV_MAX * LINUX_PATH_LIMIT];
+			char envp_storage[LINUX_ARGV_MAX * LINUX_PATH_LIMIT];
+			char *argv[LINUX_ARGV_MAX];
+			char *envp[LINUX_ARGV_MAX];
+			int argc = LinuxReadStringVector(guest, a1, argv_storage, LINUX_PATH_LIMIT, LINUX_ARGV_MAX - 1u, 0);
+			if (argc < 0) { SetLinuxErrno(registers, LINUX_EFAULT); break; }
+			int envc = LinuxReadStringVector(guest, a2, envp_storage, LINUX_PATH_LIMIT, LINUX_ARGV_MAX - 1u, 0);
+			if (envc < 0) { SetLinuxErrno(registers, LINUX_EFAULT); break; }
+			for (int i = 0; i < argc; i++) argv[i] = argv_storage + (size_t)i * LINUX_PATH_LIMIT;
+			argv[argc] = 0;
+			for (int i = 0; i < envc; i++) envp[i] = envp_storage + (size_t)i * LINUX_PATH_LIMIT;
+			envp[envc] = 0;
+			int result = services->execve(services->owner, path, argv, envp);
+			/* execve only returns on failure. */
+			SetLinuxErrno(registers, result < 0 ? -result : LINUX_EIO);
+			break;
+		}
+		case LINUX_NR_GETPPID:
+			SetLinuxResult(registers, services->getppid ? services->getppid(services->owner) : 0);
+			break;
+		case LINUX_NR_KILL:
+			/* Signals are not implemented yet; report success so shells do not
+			 * treat it as fatal. */
+			SetLinuxResult(registers, 0);
+			break;
+		default:
+			SetLinuxErrno(registers, LINUX_ENOSYS);
+			break;
+	}
+}
+
 int LinuxDispatchSyscall(uint32_t registers[32], const LegacyGuestMemory_t *guest, const LegacyHostServices_t *services)
 {
 	if (!registers || !services)
@@ -648,6 +798,17 @@ int LinuxDispatchSyscall(uint32_t registers[32], const LegacyGuestMemory_t *gues
 		case LINUX_NR_MUNMAP:
 		case LINUX_NR_MPROTECT:
 			DispatchLinuxMemory(registers, services, number);
+			return 0;
+		case LINUX_NR_PIPE2:
+		case LINUX_NR_DUP:
+		case LINUX_NR_DUP3:
+		case LINUX_NR_CLONE:
+		case LINUX_NR_WAIT4:
+		case LINUX_NR_WAITID:
+		case LINUX_NR_EXECVE:
+		case LINUX_NR_GETPPID:
+		case LINUX_NR_KILL:
+			DispatchLinuxProcessSyscalls(registers, guest, services, number);
 			return 0;
 		default:
 			SetLinuxErrno(registers, LINUX_ENOSYS);

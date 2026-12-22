@@ -28,6 +28,30 @@
 #define LINUX_NR_IOCTL          29
 #define LINUX_NR_MKDIRAT        34
 #define LINUX_NR_UNLINKAT       35
+#define LINUX_NR_DUP            23
+#define LINUX_NR_DUP3           24
+#define LINUX_NR_PIPE2          59
+#define LINUX_NR_GETPPID        173
+#define LINUX_NR_KILL           129
+#define LINUX_NR_CLONE          220
+#define LINUX_NR_EXECVE         221
+#define LINUX_NR_WAITID         95
+#define LINUX_NR_WAIT4          260
+
+/* clone() flags: only fork-like clone (no CLONE_VM/threads) is accepted. */
+#define LINUX_CLONE_VM          0x00000100u
+#define LINUX_CLONE_THREAD      0x00010000u
+
+/* waitid(2) idtype values and si_code values for a child exit. */
+#define LINUX_P_ALL             0
+#define LINUX_P_PID             1
+#define LINUX_P_PGID            2
+#define LINUX_CLD_EXITED        1
+#define LINUX_CLD_KILLED        2
+
+/* waitid/wait4 options. */
+#define LINUX_WNOHANG           1
+#define LINUX_WEXITED           4
 #define LINUX_NR_LSEEK          62
 #define LINUX_NR_READ           63
 #define LINUX_NR_WRITE          64
@@ -83,6 +107,14 @@
 #define LINUX_ENOSPC            28
 #define LINUX_EACCES            13
 #define LINUX_ENOTTY            25
+#define LINUX_ECHILD            10
+#define LINUX_EAGAIN            11
+#define LINUX_EPIPE             32
+#define LINUX_ENOTSUP           95
+
+/* poll(2) event bits used by the pipe read side. */
+#define LINUX_POLLIN            0x0001
+#define LINUX_POLLOUT           0x0004
 
 /* Linux open(2) flags (generic asm-generic values). */
 #define LINUX_O_RDONLY          0
