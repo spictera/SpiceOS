@@ -203,7 +203,9 @@ typedef struct {
 } WebCorePreview;
 
 static WebCoreSession *session;
-static int renderer_preview,preview_shown;
+static int renderer_preview,preview_shown,renderer_article;
+static unsigned article_shown,article_checked;
+static int renderer_links,article_clicked;
 static int renderer_keyboard,renderer_progress,webcore_plain,renderer_text;
 static lv_obj_t *reader_panel;
 static int reader_more,reader_appending;
@@ -253,6 +255,9 @@ static int LiveAvailable(void)
 		WebCoreLibrary *lib = OpenLibrary(WEBCORE_SESSION_NAME,1);
 		if(!lib)return 0;
 		// The renderer image remains resident even after it goes offline.
+		renderer_links = lib->library.version >= WEBCORE_LINK_VERSION;
+		renderer_article = lib->library.version >= WEBCORE_ARTICLE_VERSION;
+		if(renderer_links)uart_puts("Browser: WebCore preview links supported\r\n");
 		renderer_preview = lib->library.version >= WEBCORE_PREVIEW_VERSION;
 		if(renderer_preview)uart_puts("Browser: WebCore early preview ready\r\n");
 		renderer_text = lib->library.version >= WEBCORE_TEXT_VERSION;
@@ -357,8 +362,7 @@ static void RendererWorker(void)
 static void SendQueuedKey(void)
 {
 	if(!key_count || webcore_busy)return;
-	if(!renderer_keyboard || !live_image || lv_group_get_focused(lv_group_get_default()) != live_image ||
-	   BrowserFetchBusy() || !LiveAvailable())
+	if(!renderer_keyboard || !live_image || lv_group_get_focused(lv_group_get_default()) != live_image || BrowserFetchBusy() || !LiveAvailable())
 	{
 		key_count = 0;
 		return;
@@ -368,15 +372,14 @@ static void SendQueuedKey(void)
 	switch(key)
 	{
 		case LV_KEY_BACKSPACE: session->key = WC_KEY_BACKSPACE; break;
-		case LV_KEY_DEL: session->key = WC_KEY_DELETE; break;
-		case LV_KEY_ENTER: session->key = WC_KEY_ENTER; break;
-		case LV_KEY_ESC: session->key = WC_KEY_ESCAPE; break;
-		case LV_KEY_LEFT: session->key = WC_KEY_LEFT; break;
-		case LV_KEY_RIGHT: session->key = WC_KEY_RIGHT; break;
-		case LV_KEY_UP: session->key = WC_KEY_UP; break;
-		case LV_KEY_DOWN: session->key = WC_KEY_DOWN; break;
-		default:
-			session->key = WC_KEY_TEXT;
+		case LV_KEY_DEL:       session->key = WC_KEY_DELETE; break;
+		case LV_KEY_ENTER:     session->key = WC_KEY_ENTER; break;
+		case LV_KEY_ESC:       session->key = WC_KEY_ESCAPE; break;
+		case LV_KEY_LEFT:      session->key = WC_KEY_LEFT; break;
+		case LV_KEY_RIGHT:     session->key = WC_KEY_RIGHT; break;
+		case LV_KEY_UP:        session->key = WC_KEY_UP; break;
+		case LV_KEY_DOWN:      session->key = WC_KEY_DOWN; break;
+		default:               session->key = WC_KEY_TEXT;
 			/* KeyCode packs UTF-8 bytes into the LVGL key value. */
 			memcpy(session->key_text,&key,sizeof(key));
 			session->key_text[sizeof(key)] = 0;
@@ -391,9 +394,15 @@ int BrowserViewKey(uint32_t key)
 	   lv_group_get_focused(lv_group_get_default()) != live_image ||
 	   BrowserFetchBusy() || pending_preview)return 0;
 	/* Keep Tab traversal and unsupported control keys in Workbench. */
-	if(key < 32 && key != LV_KEY_BACKSPACE && key != LV_KEY_ENTER && key != LV_KEY_ESC &&
-	   key != LV_KEY_LEFT && key != LV_KEY_RIGHT && key != LV_KEY_UP && key != LV_KEY_DOWN &&
-	   key != LV_KEY_DEL)return 0;
+	if(key < 32 && key != LV_KEY_BACKSPACE && 
+		key != LV_KEY_ENTER && 
+		key != LV_KEY_ESC &&
+		key != LV_KEY_LEFT && 
+		key != LV_KEY_RIGHT && 
+		key != LV_KEY_UP && 
+		key != LV_KEY_DOWN &&
+		key != LV_KEY_DEL)
+		return 0;
 	if(key_count < sizeof(key_queue)/sizeof(key_queue[0]))
 		key_queue[key_count++] = key;
 	SendQueuedKey();
@@ -460,8 +469,10 @@ static void DescribeWebCore(WebCorePreview *preview,int live)
 	const uint32_t *pixels = live ? &session->pixels[0][0] : &preview->pixels[0][0];
 	preview->descriptor = (lv_image_dsc_t){
 		.header = {
-			.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
-			.w = width, .h = height,
+			.magic  = LV_IMAGE_HEADER_MAGIC, 
+			.cf     = LV_COLOR_FORMAT_ARGB8888,
+			.w      = width, 
+			.h      = height,
 			.stride = stride
 		},
 		.data_size = height * stride,
@@ -755,6 +766,14 @@ static void Navigate(const char *url,int mode,unsigned index)
 				if(webcore_plain)uart_puts("Browser: WebCore Plain navigation\r\n");
 			}
 			preview_shown = 0;
+			article_shown = article_checked = 0;
+			article_clicked = 0;
+			if(renderer_links)
+			{
+				__atomic_store_n(&session->article_links_ready,0,__ATOMIC_RELAXED);
+				__atomic_store_n(&session->cancel_render,0,__ATOMIC_RELAXED);
+			}
+			if(renderer_article)__atomic_store_n(&session->article_rows,0,__ATOMIC_RELAXED);
 			if(renderer_preview)__atomic_store_n(&session->preview_ready,0,__ATOMIC_RELAXED);
 			webcore_navigation = 1;
 			RequestWebCore(renderer_text && webcore_plain ? WC_READ_TEXT : WC_NAVIGATE);
@@ -855,7 +874,11 @@ static void LoadNextResource(void)
 			return;
 		}
 
-		int started = kind == PAGE_RESOURCE_SCRIPT ? BrowserFetchScriptStart(url) : kind == PAGE_RESOURCE_CSS ? BrowserFetchStyleStart(url) : kind == PAGE_RESOURCE_FONT ? BrowserFetchFontStart(url) : kind == PAGE_RESOURCE_DATA ? BrowserPageStartData(url) : BrowserFetchImageStart(url);
+		int started = kind == PAGE_RESOURCE_SCRIPT ? BrowserFetchScriptStart(url) : 
+			kind == PAGE_RESOURCE_CSS ? BrowserFetchStyleStart(url) : 
+			kind == PAGE_RESOURCE_FONT ? BrowserFetchFontStart(url) : 
+			kind == PAGE_RESOURCE_DATA ? BrowserPageStartData(url) : 
+			BrowserFetchImageStart(url);
 
 		if(started)
 		{
@@ -913,10 +936,45 @@ static void ReaderClosed(lv_event_t *event)
 	reader_more = 0;
 }
 
+/* The embedded Montserrat subset lacks typographic quotes and dashes.
+ * Substitute glyphs at paint time without changing the decoded UTF-8. */
+static uint32_t ReaderGlyph(uint32_t ch)
+{
+	switch(ch)
+	{
+		case 0x00a0: 
+		case 0x2009: 
+		case 0x202f: 
+			return ' ';
+		case 0x2010: 
+		case 0x2011: 
+		case 0x2012: 
+		case 0x2013: 
+		case 0x2014: 
+			return '-';
+		case 0x2018: 
+		case 0x2019: 
+		case 0x201a: 
+			return 0x27;
+		case 0x201c: 
+		case 0x201d: 
+		case 0x201e: 
+			return '"';
+		default: 
+			return ch;
+	}
+}
+
+static bool ReaderGlyphDescriptor(const lv_font_t *font,lv_font_glyph_dsc_t *out,uint32_t ch,uint32_t next)
+{
+	return lv_font_montserrat_16.get_glyph_dsc(font,out,ReaderGlyph(ch),ReaderGlyph(next));
+}
+
 /* WebCore returns decoded text and hrefs. Keep LVGL objects independent
  * of the session buffer so the worker can fill it again while scrolling. */
-static void DisplayReaderBatch(int first,int more,int preview)
+static void DisplayReaderBatch(int first,int more,int preview,unsigned rows)
 {
+	const WebCoreTextBatch *batch = preview==2 ? &session->article : &session->text;
 	if(first)
 	{
 		BrowserPageClear(page);
@@ -933,20 +991,21 @@ static void DisplayReaderBatch(int first,int more,int preview)
 	if(!reader_panel)return;
 	static lv_font_t font;
 	font = lv_font_montserrat_16;
+	font.get_glyph_dsc = ReaderGlyphDescriptor;
 	font.fallback = LV_FONT_DEFAULT;
-	if(preview)
-		lv_label_set_text(lv_label_create(reader_panel),"Text preview - loading full page...");
-	for(unsigned i=0;i<session->text.count && i<WEBCORE_TEXT_ROWS;i++)
+	if(preview && first)
+		lv_label_set_text(lv_label_create(reader_panel),preview==2 ? "Article preview - loading full page..." : "Text preview - loading full page...");
+	for(unsigned i=preview==2 ? article_shown : 0;i<rows && i<WEBCORE_TEXT_ROWS;i++)
 	{
-		if(!memchr(session->text.rows[i].text,0,sizeof(session->text.rows[i].text)))continue;
-		const char *href = session->text.rows[i].href;
+		if(!memchr(batch->rows[i].text,0,sizeof(batch->rows[i].text)))continue;
+		const char *href = batch->rows[i].href;
 		lv_obj_t *label = lv_label_create(reader_panel);
 		lv_obj_set_width(label,lv_pct(100));
 		lv_obj_set_style_text_font(label,&font,0);
-		lv_obj_set_style_text_color(label,lv_color_hex(0x102845),0);
-		lv_label_set_text(label,session->text.rows[i].text);
+		lv_obj_set_style_text_color(label,lv_color_hex(preview==2 && session->article_heading[i] ? 0x175ca0 : 0x102845),0);
+		lv_label_set_text(label,batch->rows[i].text);
 		char resolved[HTTP_URL_SIZE];
-		if(preview || !memchr(href,0,sizeof(session->text.rows[i].href)) || !*href || *href=='#' || HttpResolveURL(first ? session->url : history[history_index],href,resolved))continue;
+		if(preview || !memchr(href,0,sizeof(batch->rows[i].href)) || !*href || *href=='#' || HttpResolveURL(first ? session->url : history[history_index],href,resolved))continue;
 		char *url = malloc(strlen(resolved)+1);
 		if(!url)continue;
 		strcpy(url,resolved);
@@ -960,21 +1019,88 @@ static void DisplayReaderBatch(int first,int more,int preview)
 	lv_obj_update_layout(reader_panel);
 }
 
+/* A link can be activated while WebCore still owns the frame and URL.
+ * Transfer only a cancellation signal until the worker returns ownership. */
+static void OpenArticleLink(lv_event_t *event)
+{
+	if(!webcore_navigation || !article_shown || queued_url[0])return;
+	const char *url = lv_event_get_user_data(event);
+	strcpy(queued_url,url);
+	queued_mode = queued_index = 0;
+	article_clicked = 1;
+	lv_textarea_set_text(address,url);
+	Status("Opening article...");
+	__atomic_store_n(&session->skip_resources,1,__ATOMIC_RELEASE);
+	__atomic_store_n(&session->cancel_render,1,__ATOMIC_RELEASE);
+	uart_puts("Browser: WebCore article selected\r\n");
+}
+
+static void ActivateArticleLinks(void)
+{
+	if(!renderer_links || !reader_panel || article_checked >= article_shown ||
+	   !__atomic_load_n(&session->article_links_ready,__ATOMIC_ACQUIRE))return;
+	unsigned enabled = 0;
+	while(article_checked < article_shown)
+	{
+		unsigned i = article_checked++;
+		const char *target = session->article_links[i];
+		HttpURL parsed;
+		if(!*target || !memchr(target,0,sizeof(session->article_links[i])) || HttpParseURL(target,&parsed))continue;
+		/* The panel's first child is the preview caption. */
+		lv_obj_t *label = lv_obj_get_child(reader_panel,i+1);
+		if(!label)continue;
+		char *url = malloc(strlen(target)+1);
+		if(!url)continue;
+		strcpy(url,target);
+		lv_obj_set_style_text_color(label,lv_color_hex(0x175ca0),0);
+		lv_obj_set_style_text_decor(label,LV_TEXT_DECOR_UNDERLINE,0);
+		lv_obj_add_flag(label,LV_OBJ_FLAG_CLICKABLE);
+		lv_obj_add_event_cb(label,OpenArticleLink,LV_EVENT_CLICKED,url);
+		lv_obj_add_event_cb(label,FreeReaderLink,LV_EVENT_DELETE,url);
+		enabled++;
+	}
+	if(enabled)
+	{
+		/* Show the verified source before accepting a link from a redirect.
+		 * Leave any address the user is currently typing alone. */
+		if(!strcmp(lv_textarea_get_text(address),navigation_url) && strcmp(navigation_url,session->article_source))
+			lv_textarea_set_text(address,session->article_source);
+		lv_label_set_text(lv_obj_get_child(reader_panel,0),"Open an underlined article while the page loads");
+		char line[96];
+		lv_snprintf(line,sizeof(line),"Browser: WebCore article links=%u ready_ms=%u\r\n",enabled,NavigationTime()-navigation_start);
+		uart_puts(line);
+	}
+}
+
 static void PollWebCore(void)
 {
 	unsigned state = __atomic_load_n(&session->state,__ATOMIC_ACQUIRE);
 	if((state==WC_NAVIGATE || state==WC_READ_TEXT) && renderer_progress && webcore_navigation)
 	{
 		unsigned elapsed = (NavigationTime()-navigation_start)/1000;
-		if(renderer_preview && state==WC_NAVIGATE && !preview_shown && !queued_url[0] &&
-		   elapsed && __atomic_load_n(&session->preview_ready,__ATOMIC_ACQUIRE))
+		if(renderer_preview && state==WC_NAVIGATE && !preview_shown && !queued_url[0] && elapsed && __atomic_load_n(&session->preview_ready,__ATOMIC_ACQUIRE))
 		{
 			preview_shown = 1;
-			DisplayReaderBatch(1,0,1);
+			DisplayReaderBatch(1,0,1,session->text.count);
 			char line[80];
 			lv_snprintf(line,sizeof(line),"Browser: WebCore preview_ms=%u\r\n",NavigationTime()-navigation_start);
 			uart_puts(line);
 		}
+		if(renderer_article && state==WC_NAVIGATE && elapsed && !queued_url[0])
+		{
+			unsigned rows = __atomic_load_n(&session->article_rows,__ATOMIC_ACQUIRE);
+			if(rows > article_shown && rows <= WEBCORE_TEXT_ROWS)
+			{
+				DisplayReaderBatch(!article_shown,0,2,rows);
+				preview_shown = 1;
+				article_shown = rows;
+				char line[96];
+				lv_snprintf(line,sizeof(line),"Browser: WebCore article_ms=%u rows=%u\r\n",NavigationTime()-navigation_start,rows);
+				uart_puts(line);
+			}
+			ActivateArticleLinks();
+		}
+		if(article_clicked)return;
 		if(elapsed != progress_second)
 		{
 			static const char *phases[] = {"Downloading HTML","Parsing HTML and scripts","Fetching resources","Layout","Painting"};
@@ -999,7 +1125,7 @@ static void PollWebCore(void)
 	reader_appending = 0;
 	if(text_result)
 	{
-		DisplayReaderBatch(!appended,state==WC_TEXT,0);
+		DisplayReaderBatch(!appended,state==WC_TEXT,0,session->text.count);
 		if(appended)uart_puts("WebCore Plain extended document\r\n");
 		state = WC_PAINTED;
 	}
@@ -1007,6 +1133,18 @@ static void PollWebCore(void)
 	{
 		reader_more = 0;
 		Status("Could not load more text.");
+	}
+	if(webcore_navigation && article_clicked)
+	{
+		webcore_navigation = article_clicked = 0;
+		free(pending_preview);
+		pending_preview = NULL;
+		Commit(session->article_source,pending_mode,pending_index);
+		BrowserPageClear(page);
+		__atomic_store_n(&session->state,WC_IDLE,__ATOMIC_RELEASE);
+		key_count = 0;
+		OpenQueuedPage();
+		return;
 	}
 	if(webcore_navigation)
 	{
@@ -1047,6 +1185,8 @@ static void PollWebCore(void)
 		Commit(pending_route,pending_mode,pending_index);
 		if(network_page && renderer_progress && session->plain)
 			Status("WebCore Plain - scripts and external resources disabled");
+		else if(network_page && renderer_article && (session->limited & 2))
+			Status("WebCore - slow scripts interrupted");
 		else if(network_page && renderer_progress && session->limited)
 			Status("WebCore - some resources skipped after timeout");
 		else Status("WebCore live session");
@@ -1258,9 +1398,12 @@ static void FetchComplete(lv_timer_t *timer)
 			return;
 		}
 	}
-	if(webcore_busy){PollWebCore();return;}
-	if(reader_panel && reader_more && !BrowserFetchBusy() && LiveAvailable() &&
-	   lv_obj_get_scroll_bottom(page) < lv_obj_get_content_height(page))
+	if(webcore_busy)
+	{
+		PollWebCore();
+		return;
+	}
+	if(reader_panel && reader_more && !BrowserFetchBusy() && LiveAvailable() && lv_obj_get_scroll_bottom(page) < lv_obj_get_content_height(page))
 	{
 		reader_appending = webcore_busy = 1;
 		__atomic_store_n(&session->state,WC_MORE_TEXT,__ATOMIC_RELEASE);
@@ -1359,7 +1502,11 @@ static void FetchComplete(lv_timer_t *timer)
 	if(LiveAvailable() && !strncasecmp(result->content_type,"text/html",9) &&
 		result->length > 0 && result->length < sizeof(session->html))
 	{
-		if(pending_preview){free(pending_preview);pending_preview=NULL;}
+		if(pending_preview)
+		{
+			free(pending_preview);
+			pending_preview=NULL;
+		}
 		pending_preview=malloc(sizeof(*pending_preview));
 		if(pending_preview)
 		{
@@ -1438,6 +1585,7 @@ static void TogglePlainView(lv_event_t *event)
 			Status("Wait for the current interaction to finish.");
 			return;
 		}
+		if(article_clicked)return;
 		webcore_plain = !webcore_plain;
 		if(webcore_plain)lv_obj_add_state(plain_button,LV_STATE_CHECKED);
 		else lv_obj_remove_state(plain_button,LV_STATE_CHECKED);
