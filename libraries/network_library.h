@@ -1,3 +1,9 @@
+/*
+ * Copyright (c) 2026 Spictera
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * SpiceOS - CHERI RISC-V Microkernel Operating System
+ */
 #ifndef NETWORK_LIBRARY_H
 #define NETWORK_LIBRARY_H
 #include <exec/types.h>
