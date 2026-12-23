@@ -15,6 +15,8 @@ class StreamingPreview;
 class NavigationBudget {
 public:
 	static inline NavigationBudget* active;
+	static constexpr unsigned long resourceLimitMs = 45000;
+	unsigned declinedFonts = 0;
 	WebCoreSession* session;
 	StreamingPreview* preview = nullptr;
 	HttpPrefix prefix = nullptr;
@@ -22,56 +24,91 @@ public:
 	unsigned stage = WC_DOCUMENT;
 	unsigned long scriptStart = 0, scriptSpent = 0;
 	unsigned scriptDepth = 0;
-	pthread_t worker { };
-	bool pending = false, finalPrefix = false;
-	char stylesheet[HTTP_URL_SIZE] { };
-	char* css = nullptr;
-	HttpResult response { };
-	int fetchStatus = HTTP_EIO;
+	bool finalPrefix = false;
 
-	// Only the C transport runs on this worker. WebCore, JavaScriptCore
-	// and session ownership stay on the renderer task.
-	void speculate(const char* page, const char* href)
+	// Leave one of the network service's four connections for demand loads.
+	// Slots never move. Each worker owns only its slot until pthread_join.
+	struct Fetch {
+		pthread_t worker { };
+		bool pending = false;
+		bool script = false;
+		char url[HTTP_URL_SIZE] { };
+		char* body = nullptr;
+		HttpResult response { };
+		int status = HTTP_EIO;
+
+		void join()
+		{
+			if (pending) 
+		{
+				pthread_join(worker, nullptr);
+				pending = false;
+			}
+		}
+
+		bool valid() const
+		{
+			if (status || !body || response.status != 200)
+				return false;
+			auto* type = response.content_type;
+			return script ? (!strcasecmp(type, "text/javascript") || !strcasecmp(type, "application/javascript"))
+				: !strcasecmp(type, "text/css");
+		}
+	};
+	static constexpr unsigned maxFetches = 3;
+	Fetch jobs[maxFetches];
+	unsigned started = 0, reused = 0;
+	unsigned long joinMs = 0;
+
+	void speculate(const char* page, const char* href, bool script)
 	{
-		HttpURL origin, target;
-		if (!href || !*href || *href == '#' || HttpParseURL(page, &origin)
-			|| HttpResolveURL(page, href, stylesheet) || HttpParseURL(stylesheet, &target)
-			|| target.tls != origin.tls || target.port != origin.port || strcasecmp(target.host, origin.host)
-			|| __atomic_load_n(&session->skip_resources, __ATOMIC_ACQUIRE))
+		if (started == maxFetches || !href || !*href || *href == '#'
+			|| __atomic_load_n(&session->skip_resources, __ATOMIC_ACQUIRE)
+			|| __atomic_load_n(&session->cancel_render, __ATOMIC_ACQUIRE))
 			return;
+		auto& job = jobs[started];
+		HttpURL origin, target;
+		if (HttpParseURL(page, &origin) || HttpResolveURL(page, href, job.url)
+			|| HttpParseURL(job.url, &target) || target.tls != origin.tls
+			|| target.port != origin.port || strcasecmp(target.host, origin.host))
+			return;
+		for (unsigned i = 0; i < started; ++i) {
+			if (!strcmp(jobs[i].url, job.url))
+				return;
+		}
 		pthread_attr_t attr;
 		if (pthread_attr_init(&attr))
 			return;
+		job.script = script;
 		if (!pthread_attr_setstacksize(&attr, 256 * 1024))
-			pending = !pthread_create(&worker, &attr, [](void* arg) -> void* {
-				auto& b = *static_cast<NavigationBudget*>(arg);
-				b.fetchStatus = spiceOSFetchStylesheet(b.stylesheet, &b.css, &b.response);
+			job.pending = !pthread_create(&job.worker, &attr, [](void* arg) -> void* 
+			{
+				auto& fetch = *static_cast<Fetch*>(arg);
+				fetch.status = spiceOSFetchSpeculative(fetch.url, &fetch.body, &fetch.response);
 				return nullptr;
-			}, this);
+			}, &job);
 		pthread_attr_destroy(&attr);
-		if (pending) {
+		if (job.pending) 
+		{
+			++started;
 			__atomic_fetch_add(&session->requests, 1, __ATOMIC_RELAXED);
-			puts("WebCore speculative stylesheet started");
+			puts(script ? "WebCore speculative script started" : "WebCore speculative stylesheet started");
 		}
 	}
-	void join()
-	{
-		if (pending) {
-			pthread_join(worker, nullptr);
-			pending = false;
-		}
-	}
+
 	static bool scriptPoll(JSC::LLInt::PagePoll event)
 	{
 		using JSC::LLInt::PagePoll;
 		auto& b = *active;
-		if (event == PagePoll::Enter) {
+		if (event == PagePoll::Enter) 
+		{
 			if (!b.scriptDepth++)
 				b.scriptStart = now() - b.spent;
 			return true;
 		}
 		auto elapsed = now() - b.spent - b.scriptStart;
-		if (event == PagePoll::Leave) {
+		if (event == PagePoll::Leave) 
+		{
 			if (!--b.scriptDepth)
 				b.scriptSpent += elapsed;
 			return true;
@@ -92,12 +129,18 @@ public:
 	}
 	~NavigationBudget()
 	{
-		if (active == this) {
+		if (active == this) 
+		{
 			JSC::LLInt::pagePoll = nullptr;
 			active = nullptr;
 		}
-		join();
-		spiceOSFetchFree(css);
+		for (unsigned i = 0; i < started; ++i) 
+		{
+			jobs[i].join();
+			spiceOSFetchFree(jobs[i].body);
+		}
+		if (started)
+			printf("WebCore speculative started=%u reused=%u wait_ms=%lu\n", started, reused, joinMs);
 	}
 	void phase(unsigned value)
 	{
@@ -120,7 +163,8 @@ static int fetchWithBudget(const char* url, char** body, HttpResult* result)
 	{
 		auto start = NavigationBudget::now();
 		int status = spiceOSFetchWithPrefix(url, body, result, budget->prefix);
-		if (!status) {
+		if (!status) 
+		{
 			budget->finalPrefix = true;
 			budget->prefix(*body, result->length);
 		}
@@ -135,7 +179,7 @@ static int fetchWithBudget(const char* url, char** body, HttpResult* result)
 	auto& session = *budget->session;
 	// Never abort a network library call in flight. Stop issuing new
 	// requests once the page has spent 45 seconds fetching dependencies.
-	if (session.plain || __atomic_load_n(&session.skip_resources, __ATOMIC_ACQUIRE) || budget->spent >= 45000) 
+	if (session.plain || __atomic_load_n(&session.skip_resources, __ATOMIC_ACQUIRE) || budget->spent >= NavigationBudget::resourceLimitMs)
 	{
 		session.limited |= !session.plain;
 		*body = nullptr;
@@ -145,18 +189,35 @@ static int fetchWithBudget(const char* url, char** body, HttpResult* result)
 
 	budget->phase(WC_RESOURCE);
 	auto start = NavigationBudget::now();
-	if (budget->pending && !strcmp(url, budget->stylesheet)) {
-		budget->join();
-		if (!budget->fetchStatus && budget->response.status == 200
-			&& !strcasecmp(budget->response.content_type, "text/css")) {
-			*result = budget->response;
-			*body = budget->css;
-			budget->css = nullptr;
+	for (unsigned i = 0; i < budget->started; ++i) 
+	{
+		auto& job = budget->jobs[i];
+		if (!job.pending || strcmp(url, job.url))
+			continue;
+		job.join();
+		budget->joinMs += NavigationBudget::now() - start;
+		if (__atomic_load_n(&session.skip_resources, __ATOMIC_ACQUIRE)
+			|| __atomic_load_n(&session.cancel_render, __ATOMIC_ACQUIRE)
+			|| budget->spent + NavigationBudget::now() - start >= NavigationBudget::resourceLimitMs) 
+		{
+			session.limited |= 1;
+			*body = nullptr;
 			budget->spent += NavigationBudget::now() - start;
 			budget->phase(stage);
-			puts("WebCore speculative stylesheet reused");
+			return HTTP_ETIMEOUT;
+		}
+		if (job.valid()) 
+		{
+			*result = job.response;
+			*body = job.body;
+			job.body = nullptr;
+			++budget->reused;
+			budget->spent += NavigationBudget::now() - start;
+			budget->phase(stage);
+			puts(job.script ? "WebCore speculative script reused" : "WebCore speculative stylesheet reused");
 			return HTTP_OK;
 		}
+		break;
 	}
 	__atomic_fetch_add(&session.requests, 1, __ATOMIC_RELAXED);
 	int status = __real_spiceOSFetchURL(url, body, result);
