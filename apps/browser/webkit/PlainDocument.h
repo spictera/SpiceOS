@@ -135,6 +135,8 @@ public:
 			}
 			if (start && (tag == "script"_s || tag == "style"_s || tag == "title"_s || tag == "iframe"_s))
 			{
+				if (scan && tag == "script"_s)
+					scan->tag(*target, tag, true, *token);
 				hidden = tag;
 				continue;
 			}
