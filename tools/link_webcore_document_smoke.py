@@ -16,6 +16,14 @@ COMPANIONS = ('JavaScriptCoreJIT', 'WebCoreDOMAndRendering', 'WebCoreStyle',
               'WebCoreJSBindings', 'WebCoreInspector')
 
 
+def font_wrapper():
+    renderer = ROOT / 'apps/browser/webkit/renderer.cpp'
+    symbol = re.search(r'^#define SPICE_FONT_REQUEST "(_Z\w+)"', renderer.read_text(), re.MULTILINE)
+    if not symbol:
+        raise SystemExit('Missing WebCore font request symbol')
+    return f'-Wl,--wrap={symbol[1]}'
+
+
 def completion_wrappers():
     header = ROOT / 'apps/browser/webkit/CompletionProfile.h'
     symbols = re.findall(r'^#define SPICE_\w+ "(_Z\w+)"', header.read_text(), re.MULTILINE)
@@ -116,7 +124,7 @@ def main():
             checked([sdk / 'llvm-ar', 'rcsT', archive, *objects], f'archive-{target}')
             object_archives.append(archive)
         checked([sdk / 'clang++', *FLAGS, '-mno-relax', '-nostdlib', '-static', '-fPIC',
-                 *(['-Wl,--wrap=spiceOSFetchURL'] if args.renderer else []),
+                 *(['-Wl,--wrap=spiceOSFetchURL', font_wrapper()] if args.renderer else []),
                  *(['-Wl,--wrap=_realloc_r,--wrap=BrowserGzipDecode'] if args.profile else []),
                  *(completion_wrappers() if args.profile else []),
                  '-fuse-ld=lld', '-T', ROOT / 'apps/common/program.ld',

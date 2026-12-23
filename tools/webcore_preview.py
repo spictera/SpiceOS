@@ -1,6 +1,7 @@
 """Exercise the SpiceNet preview in a 640x480 Workbench guest via the QEMU monitor."""
 
 import time
+import threading
 
 
 def verify_preview(process, work, serial, deadline, *, standalone=False, builtin=False, installed=False, frontend=None):
@@ -218,7 +219,22 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
                 return
             time.sleep(.1)
 
-    with serve(request_log, hold_tail if streaming else None, gzip_document=compressed,
+    # No response can complete until three distinct handlers are waiting.
+    # A serial client times out here and fails the overlap assertion.
+    arrivals = set()
+    barrier = threading.Barrier(3, timeout=4)
+    overlapped = threading.Event()
+
+    def hold_parallel(path):
+        arrivals.add(path)
+        try:
+            barrier.wait()
+            if len(arrivals) == 3:
+                overlapped.set()
+        except threading.BrokenBarrierError:
+            pass
+
+    with serve(request_log, hold_tail if streaming else None, gzip_document=compressed, parallel=hold_parallel,
                hold_script=hold_script if links else None) as metadata:
         port = int(metadata.split()[0])
         origin = f'http://10.0.2.2:{port}'
@@ -263,6 +279,13 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             inflates = sum(int(sample['gzip_calls']) for sample in samples)
             if (requests, inflates) != (4, 1):
                 raise AssertionError(f'Unexpected HTTP profile: {requests} fetches, {inflates} gzip calls')
+            if ' shared_bytes=' in phases:
+                # The decoded stylesheet contains 140,000 bytes of comment
+                # text and the incompressible PNG exceeds 32 KiB.
+                shared = sum(int(sample['shared_bytes']) for sample in samples)
+                if shared < 140000 + 32768:
+                    raise AssertionError(f'Expected shared stylesheet and PNG bodies, got {shared} bytes')
+                print(f'PASS: handed {shared} subresource bytes to WebCore without copying')
             if 'WebCore stages ' in log:
                 stages = [line for line in phases.splitlines() if line.startswith('WebCore stages ')]
                 if not any(line.startswith('WebCore stages parser-end ') for line in stages):
@@ -320,15 +343,30 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             pixels = bottom.read_bytes().split(b'\n', 3)[-1]
             offset = pixels.find(bytes.fromhex('f3be26') * 80)
             if offset >= 0 and offset % 3 == 0 and offset // 1920 < 350:
+                # The last drag can still be settling when LVGL presents
+                # the first visible frame. Establish the final position.
+                for _ in range(6):
+                    command(f'screendump "{bottom}"', 1)
+                    pixels = bottom.read_bytes().split(b'\n', 3)[-1]
+                    current = pixels.find(bytes.fromhex('f3be26') * 80)
+                    if current == offset and current >= 0 and current % 3 == 0 and current // 1920 < 350:
+                        break
+                    offset = current
+                else:
+                    continue
                 break
         else:
             raise AssertionError('Could not scroll to the checkbox at 1100px')
         y, x = divmod(offset // 3, 640)
         click(x + 40 - cursor[0], y + 20 - cursor[1])
         checked = work / 'bottom-checked.ppm'
-        command(f'screendump "{checked}"', 1)
-        pixels = checked.read_bytes().split(b'\n', 3)[-1]
-        if pixels[offset:offset + 240] != bytes.fromhex('14cedb') * 80:
+        paint_deadline = min(deadline, time.monotonic() + 12)
+        while time.monotonic() < paint_deadline:
+            command(f'screendump "{checked}"', 1)
+            pixels = checked.read_bytes().split(b'\n', 3)[-1]
+            if pixels[offset:offset + 240] == bytes.fromhex('14cedb') * 80:
+                break
+        else:
             raise AssertionError('Scrolled checkbox did not toggle in place')
         if links:
             source = origin + '/news/index.html'
@@ -374,6 +412,22 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
                 raise AssertionError('Feed card missing after scroll')
             final = feed
             print('PASS: observed feed cards painted initially and after scrolling')
+        if 'WebCore parallel resources ready' in startup:
+            parallel_url = origin + '/parallel'
+            navigate(final, parallel_url)
+            wait_for('Browser: WebCore painted ' + parallel_url)
+            trace = serial.read_text(errors='replace').rsplit('WebCore ordinary HTML route passed', 1)[-1]
+            if not overlapped.is_set() or any(request_log.count(path) != 1 for path in arrivals):
+                raise AssertionError(f'Expected three simultaneous requests without retries: {request_log}')
+            if 'WebCore speculative started=3 reused=3 ' not in trace:
+                raise AssertionError(f'Parallel resources were not all reused: {trace[-800:]}')
+            time.sleep(1)
+            command(f'screendump "{work}/parallel.ppm"', 1)
+            pixels = (work / 'parallel.ppm').read_bytes().split(b'\n', 3)[-1]
+            if bytes.fromhex('318c67') * 240 not in pixels:
+                raise AssertionError('Stylesheets and deferred script did not render together')
+            print('PASS: two stylesheets and one deferred script overlapped and were reused once')
+            final = parallel_url
         if 'WebCore style-pass ' in log:
             containers = origin + '/containers'
             navigate(final, containers)

@@ -83,11 +83,18 @@ as they arrive, appending up to 24 rows. The preview ignores CSS and
 script changes. In revision 6 links only work on the full page.
 The serial log reports each update with `article_ms` and the row count.
 
-After verifying the HTML, the renderer can fetch one same-origin stylesheet
-on a separate worker while setting up the WebCore frame. This request
-doesn't follow redirects. It has a six-second timeout and a 1 MiB buffer
-limit. Only an exact URL match with a successful CSS response can reuse
-the result. The ordinary fetch path handles failed speculation.
+After verifying the HTML, the renderer can start up to three concurrent
+same-origin requests while setting up the WebCore frame. The preview
+scanner considers the first six stylesheet candidates and six deferred
+or async classic scripts in the head. Stylesheets take priority. A base
+URL or a detected CSP meta tag disables speculation. Workers only fetch
+bytes. WebCore still controls script execution and CSS application.
+Each speculative request has a six-second deadline and a 1 MiB limit per
+buffer and does not follow redirects. Reuse requires an exact URL match,
+a 200 response and an expected MIME type. Failed speculation falls back
+to normal loading within the remaining resource budget. The serial line
+`WebCore speculative` reports starts, reused responses and renderer time
+waiting for requested workers. Cleanup joins any remaining workers.
 
 During full navigation the purecap JavaScript interpreter checks elapsed
 time at entry and every 256 bytecode instructions. The limits are 1.5 s
@@ -132,6 +139,32 @@ dependencies, but other changes can also invalidate styles.
 missing styles and stylesheet readiness before the explicit layout call.
 The probes wrap calls crossing object-file boundaries. Recheck the symbols
 in `CompletionProfile.h` when upgrading WebCore or libc++.
+The renderer also wraps WebCore's font request entry point in
+`renderer.cpp`. Once tracked resource waits reach 45 seconds, it declines
+new HTTP(S) font sources before creating a request that the transport
+would reject. Local sources, data URLs and recognized cache hits continue
+through WebCore. This avoids late fallback-font changes after timeout.
+
+### Shared storage and scheduling
+
+The renderer, Workbench and network service are separate tasks. The
+network service writes through a caller-supplied buffer capability. The
+caller waits for the matching reply before reusing the request. TCP still
+copies from its receive ring, and TLS and gzip process the bytes. Up to
+three workers fetch speculative resources while WebCore initializes its
+frame. WebCore takes ownership of each response after joining its worker. DOM,
+style, layout and Cairo painting stay on the renderer task.
+
+For asynchronous subresource delivery, bodies of at least 16 KiB are
+owned by a WebCore data segment until its last reference is released.
+Smaller bodies are copied so a tiny cached resource does not retain a
+32 KiB allocation. Profile field `shared_bytes` counts bytes handed off
+without copying at this boundary. It excludes synchronous HTML byte
+vectors, UTF-8 conversion, subsequent decoding and display composition.
+Cairo paints into the session pixels and LVGL references those pixels.
+
+### Parser tests
+
 Run the host boundary checks with
 `c++ -std=c++17 tools/test_webcore_parser_slices.cpp -o /tmp/spice-slices && /tmp/spice-slices`.
 
@@ -252,9 +285,9 @@ resources and scripts, explicit layout and paint. They exclude LVGL
 presentation. Compare cold loads and reloads separately.
 
 The profiler counts synchronous native fetches in `requests` (one call
-can follow redirects). Their elapsed time in `fetch_ms` includes the
-`gzip_ms` spent decoding compressed bodies. Both times are already included
-in the phase time. The `gzip_calls` field includes retries. The HTTP desktop
+can follow redirects). The `fetch_ms` counter includes waits for
+speculative workers. Worker gzip decoding can overlap renderer work,
+so `gzip_ms` is not additive and may exceed the synchronous fetch time. The `gzip_calls` field includes retries. The HTTP desktop
 fixture expects four fetches and one gzip decode for its large stylesheet.
 Subtract `fetch_ms` from the parsing phase to estimate the remaining work,
 which still combines parsing, script execution and other WebCore activity.

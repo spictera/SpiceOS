@@ -2622,3 +2622,27 @@ The three resolution calls took 21.901 s, 14.695 s and 13.612 s. The
 341.034 s navigation included 64.329 s in frame setup and some skipped
 resources. The empty initial frame's resolver time is separate from the
 three page passes. Equal entry counts do not imply equal computed styles.
+
+### Font timeout and shared subresource bodies
+
+A font-only gp.se experiment declined 12 remote sources after the network
+budget expired. Completion returned 2,088 updates in one resolver pass.
+No rebuild was pending afterward, and layout required no additional style
+passes. Full paint took 187.609 s with some resources skipped.
+
+The combined four-hart renderer also transfers ownership of large response
+bodies into WebCore data segments. The local browser regression passed,
+including 190,350 shared bytes, visible CSS and PNG content, interaction,
+container queries, cancellation and Back. The host HTTP suite passed.
+On live gp.se, 1,016,055 bytes avoided a copy at the subresource handoff.
+Twelve remote font sources were declined after the resource timeout.
+There was one page style pass with 2,091 updates and no further pass in
+layout. First text arrived at 5.085 s and 22 links at 13.013 s. Full
+paint took 294.463 s including 221.199 s parsing and completing the page.
+Tracked resource waits overlapped that time by 47.283 s. The screenshot
+showed the masthead and headlines with a resource timeout warning. Host
+load, content and requests differed across live runs. The tests verify
+less work at two boundaries and do not establish an overall speedup.
+
+Run the combined installed image with
+`make -f tools/spicenet_harts.mk run-harts SPICENET_DIR=build/spicenet/alloc HARTS=4 DISK_IMAGE=build/spicenet/desktop-share.img`.

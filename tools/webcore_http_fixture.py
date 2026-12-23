@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 import gzip
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import random
 import struct
 import threading
@@ -21,7 +21,7 @@ def png_chunk(kind, data):
 
 
 @contextmanager
-def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_script=None):
+def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_script=None, parallel=None):
     # Force growth of both encoded and decoded buffers. The PNG also
     # exercises the uncompressed binary path with embedded zero bytes.
     rng = random.Random(42)
@@ -218,6 +218,14 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
         '/probe/style.css': ('text/css; charset=utf-8', encoded),
         '/probe/image.png': ('image/png', png),
     }
+    routes['/parallel'] = ('text/html; charset=utf-8',
+                           b'<!doctype html><head><link rel="stylesheet" href="/first.css">'
+                           b'<link rel="stylesheet" href="/second.css">'
+                           b'<script defer src="/ready.js"></script></head>'
+                           b'<body><div id="box"></div></body>')
+    routes['/first.css'] = ('text/css', gzip.compress(b'#box{height:80px;background:#d34458}', mtime=0))
+    routes['/second.css'] = ('text/css', gzip.compress(b'#box.ready{background:#318c67}', mtime=0))
+    routes['/ready.js'] = ('text/javascript', b'document.getElementById("box").className="ready";')
     routes['/containers'] = ('text/html; charset=utf-8',
                              b'<!doctype html><style>body{margin:0}section{container-type:inline-size}'
                              b'div{height:60px;background:#9c4cba}'
@@ -236,6 +244,8 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
         def do_GET(self):
             if request_log is not None:
                 request_log.append(self.path)
+            if parallel and self.path in ('/first.css', '/second.css', '/ready.js'):
+                parallel(self.path)
             if self.path == '/hold.js' and hold_script:
                 hold_script()
             if self.path in ('/start', '/newsstart'):
@@ -268,7 +278,7 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
                 payload = payload[split:]
             self.wfile.write(payload)
 
-    with HTTPServer(('127.0.0.1', 0), Handler) as server:
+    with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
