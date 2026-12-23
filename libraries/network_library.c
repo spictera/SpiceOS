@@ -1,3 +1,9 @@
+/*
+ * Copyright (c) 2026 Spictera
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * SpiceOS - CHERI RISC-V Microkernel Operating System
+ */
 #include "libraries/network_library.h"
 #include "services/service.h"
 static int Request(NetworkingRequest_t *r)
