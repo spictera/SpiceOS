@@ -156,7 +156,7 @@ public:
 		return !stream.scan.full() && length < 384 * 1024;
 	}
 	void publishLinks(WebCoreSession& session, const URL& url) const { scan.publishLinks(session, url); }
-	String stylesheet() const { return scan.stylesheet(); }
+	void speculate(NavigationBudget& budget, const URL& page) const { scan.speculate(budget, page); }
 	bool ready() const { return published; }
 #if defined(SPICEOS_EXPERIMENTAL_FEED)
 	bool isFeed() const { return scan.isFeed(); }
@@ -172,8 +172,10 @@ static void updateFeedViewport(Document& document)
 	auto& visibility = document.contentVisibilityDocumentState();
 	if (!visibility.hasObservationTargets())
 		return;
-	for (unsigned pass = 0; pass < 3; ++pass) {
-		if (visibility.determineInitialVisibleContentVisibility() == HadInitialVisibleContentVisibilityDetermination::Yes) {
+	for (unsigned pass = 0; pass < 3; ++pass) 
+	{
+		if (visibility.determineInitialVisibleContentVisibility() == HadInitialVisibleContentVisibilityDetermination::Yes) 
+		{
 			document.updateLayoutIgnorePendingStylesheets();
 			continue;
 		}
@@ -265,10 +267,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	}
 	if (previewStream) {
 		previewStream->publishLinks(session, documentURL);
-		auto href = previewStream->stylesheet().utf8();
-		if (href.length())
-			budget.speculate(reinterpret_cast<const char*>(documentURL.string().utf8().data()),
-				reinterpret_cast<const char*>(href.data()));
+		previewStream->speculate(budget, documentURL);
 		JSC::LLInt::pagePoll = NavigationBudget::scriptPoll;
 	}
 #if defined(SPICEOS_EXPERIMENTAL_FEED)
@@ -327,14 +326,17 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	profile.phase("frame");
 #ifdef SPICEOS_LIVE_BROWSER
 	auto frameReady = NavigationBudget::now();
-	if (fetchDocument && !plain) {
+	if (fetchDocument && !plain) 
+	{
 		printf("WebCore frame ms configure=%lu create=%lu init=%lu begin=%lu\n",
 			configured - extracted, created - configured, initialized - created, frameReady - initialized);
 		// Keep a single parser and preserve token and UTF-16 boundaries.
 		// Never tear down the page while WebCore is inside a writer call.
 		ParserSlices slices;
-		for (unsigned pos = 0; pos < html.length();) {
-			if (cancelled()) {
+		for (unsigned pos = 0; pos < html.length();) 
+		{
+			if (cancelled()) 
+			{
 				if (auto document = frame->document())
 					document->cancelParsing();
 				printf("WebCore superseded at offset=%u\n", pos);
@@ -348,7 +350,8 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 			pos += count;
 		}
 		auto inserted = NavigationBudget::now();
-		if (cancelled()) {
+		if (cancelled()) 
+		{
 			if (auto document = frame->document())
 				document->cancelParsing();
 			return nullptr;
@@ -365,7 +368,8 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 			slices.calls, slices.overTarget, slices.first, slices.waits, budget.spent - endWait);
 		if (cancelled())
 			return nullptr;
-	} else
+	} 
+	else
 #endif
 	{
 		writer.insertDataSynchronously(html);
@@ -392,7 +396,8 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 #endif
 	document->updateLayoutIgnorePendingStylesheets();
 #if defined(SPICEOS_LIVE_BROWSER) && defined(SPICEOS_EXPERIMENTAL_FEED)
-	if (feed && !cancelled()) {
+	if (feed && !cancelled()) 
+	{
 		auto before = NavigationBudget::now();
 		updateFeedViewport(*document);
 		printf("WebCore feed layout_ms=%lu reveal_ms=%lu observed=%u\n",
@@ -413,12 +418,15 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		return nullptr;
 	profile.phase("paint");
 #ifdef SPICEOS_LIVE_BROWSER
-	if (fetchDocument && !plain)
+	if (fetchDocument && !plain) 
+	{
+		if (budget.declinedFonts)
+			printf("WebCore skipped remote font sources=%u after resource timeout\n", budget.declinedFonts);
 		printf("WebCore JavaScript execution_ms=%lu\n", budget.scriptSpent);
-	if (fetchDocument && !plain)
 		printf("WebCore full ms fetch=%lu preview=%lu frame=%lu parse_and_scripts=%lu resources=%lu layout=%lu paint=%lu chars=%u\n",
 			received - started, extracted - received, frameReady - extracted,
 			parsed - frameReady, budget.spent, laidOut - parsed, NavigationBudget::now() - laidOut, html.length());
+	}
 	if (plain)
 		printf("WebCore Plain ms fetch=%lu extract=%lu parse=%lu layout=%lu paint=%lu chars=%u\n",
 			received - started, extracted - received, parsed - extracted, laidOut - parsed,
@@ -607,6 +615,7 @@ static void serve(WebCoreSession& session)
 #if defined(SPICEOS_LIVE_BROWSER) && defined(SPICEOS_EXPERIMENTAL_FEED)
 	puts("WebCore feed visibility ready");
 #endif
+	puts("WebCore parallel resources ready");
 	puts("WebCore article links ready");
 	puts("WebCore article preview ready");
 	puts("WebCore gzip preview ready");
@@ -687,14 +696,16 @@ static void serve(WebCoreSession& session)
 					frame->view()->setScrollPosition({ 0, session.scroll_y });
 				frame->document()->updateLayoutIgnorePendingStylesheets();
 #if defined(SPICEOS_LIVE_BROWSER) && defined(SPICEOS_EXPERIMENTAL_FEED)
-				if (!page->userStyleSheet().isEmpty()) {
+				if (!page->userStyleSheet().isEmpty()) 
+				{
 					if (RefPtr document = frame->document())
 						updateFeedViewport(*document);
 					puts("WebCore feed viewport refreshed");
 				}
 #endif
 #ifdef SPICEOS_LIVE_BROWSER
-				if (remainingPlain) {
+				if (remainingPlain) 
+				{
 					int previous = frame->view()->contentsHeight();
 					extendPlain(*frame, *remainingPlain, frame->view()->scrollY() + session.height * 2);
 					if (frame->view()->contentsHeight() > previous)
