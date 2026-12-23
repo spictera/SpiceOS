@@ -7,6 +7,7 @@
 // Linker wrapping keeps allocator probes local to this renderer image.
 struct _reent;
 extern "C" void* __real__realloc_r(_reent*, void*, size_t);
+extern "C" size_t spiceOSSharedResponseBytes();
 static unsigned reallocCalls;
 static unsigned reallocMoves;
 static unsigned long reallocTime;
@@ -73,6 +74,7 @@ class RendererProfile {
 #ifdef SPICEOS_COMPLETION_PROFILE
 	CompletionProfile::Snapshot stages;
 #endif
+	size_t shared = spiceOSSharedResponseBytes();
 	unsigned requests = fetchCount;
 	unsigned decodes = __atomic_load_n(&gzipCount, __ATOMIC_RELAXED);
 	unsigned long fetching = fetchTime;
@@ -88,8 +90,8 @@ public:
 		unsigned count = __atomic_load_n(&reallocCalls, __ATOMIC_RELAXED) - calls;
 		unsigned moved = __atomic_load_n(&reallocMoves, __ATOMIC_RELAXED) - moves;
 		RendererProfile next;
-		printf("WebCore profile %s ms=%lu realloc=%u moved=%u realloc_us=%lu requests=%u fetch_ms=%lu gzip_calls=%u gzip_ms=%lu\n",
-			label, elapsed, count, moved, next.reallocating - reallocating, fetchCount - requests, fetchTime - fetching, next.decodes - decodes, next.decoding - decoding);
+		printf("WebCore profile %s ms=%lu realloc=%u moved=%u realloc_us=%lu requests=%u fetch_ms=%lu gzip_calls=%u gzip_ms=%lu shared_bytes=%zu\n",
+			label, elapsed, count, moved, next.reallocating - reallocating, fetchCount - requests, fetchTime - fetching, next.decodes - decodes, next.decoding - decoding, next.shared - shared);
 #ifdef SPICEOS_COMPLETION_PROFILE
 		stages.report(label);
 #endif
