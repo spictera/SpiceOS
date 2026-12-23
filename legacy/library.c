@@ -27,7 +27,7 @@
  * to the scheduler.
  */
 
-#define LEGACY_MAX_COMPARTMENTS 4u
+#define LEGACY_MAX_COMPARTMENTS 8u
 #define LEGACY_TASK_STACK_SIZE  (64u * 1024u)
 #define LEGACY_BATCH            (8u * 1024u)  /* instructions between yields */
 
@@ -113,6 +113,8 @@ struct LegacyCompartment {
 	uint32_t personality;     /* LEGACY_PERSONALITY_AMIGA or _LINUX */
 	int32_t state;            /* 0=free, 1=loading, 2=running, 3=finished */
 	uint32_t stop;
+	int pid;                  /* Linux pid (compartment index + 1) */
+	struct LegacyCompartment *parent_compartment;
 	LegacyMapping_t mappings[LEGACY_MAX_MAPPINGS];
 	volatile uint32_t lock;
 	char name[64];
@@ -127,6 +129,9 @@ static void LockLegacy(void)
 	while (__atomic_exchange_n(&legacy_lock, 1u, __ATOMIC_ACQUIRE))
 		WaitWord(&legacy_lock, 1u);
 }
+static void LegacyGuestTask(void);
+static int LegacyLoadImage(LegacyCompartment_t *compartment, const char *path, uint32_t requested_personality, int *status);
+static LegacyPipe_t *HostPipeFor(LegacyHostState_t *state, int handle, int *is_write);
 static void UnlockLegacy(void)
 {
 	__atomic_store_n(&legacy_lock, 0u, __ATOMIC_RELEASE);
@@ -377,6 +382,21 @@ static DOSFile_t *HostFile(LegacyHostState_t *state, int handle)
 static int64_t HostReadFile(void *owner, int handle, void *buffer, uint64_t length)
 {
 	LegacyHostState_t *state = (LegacyHostState_t *)owner;
+	int is_write = 0;
+	LegacyPipe_t *pipe = HostPipeFor(state, handle, &is_write);
+	if (pipe)
+	{
+		if (is_write) return -1;
+		uint8_t *out = (uint8_t *)buffer;
+		uint64_t produced = 0;
+		while (produced < length && pipe->used)
+		{
+			out[produced++] = pipe->buffer[pipe->head];
+			pipe->head = (pipe->head + 1u) % LEGACY_PIPE_CAPACITY;
+			pipe->used--;
+		}
+		return (int64_t)produced;
+	}
 	DOSLibrary_t *dos = LegacyDos(state);
 	DOSFile_t *file = HostFile(state, handle);
 	if (!dos || !file)
@@ -387,6 +407,21 @@ static int64_t HostReadFile(void *owner, int handle, void *buffer, uint64_t leng
 static int64_t HostWriteFile(void *owner, int handle, const void *buffer, uint64_t length)
 {
 	LegacyHostState_t *state = (LegacyHostState_t *)owner;
+	int is_write = 0;
+	LegacyPipe_t *pipe = HostPipeFor(state, handle, &is_write);
+	if (pipe)
+	{
+		if (!is_write) return -1;
+		const uint8_t *in = (const uint8_t *)buffer;
+		uint64_t accepted = 0;
+		while (accepted < length && pipe->used < LEGACY_PIPE_CAPACITY)
+		{
+			pipe->buffer[pipe->tail] = in[accepted++];
+			pipe->tail = (pipe->tail + 1u) % LEGACY_PIPE_CAPACITY;
+			pipe->used++;
+		}
+		return (int64_t)accepted;
+	}
 	DOSLibrary_t *dos = LegacyDos(state);
 	DOSFile_t *file = HostFile(state, handle);
 	if (!dos || !file)
@@ -410,7 +445,19 @@ static int HostCloseFile(void *owner, int handle)
 	DOSLibrary_t *dos = LegacyDos(state);
 	DOSFile_t *file = HostFile(state, handle);
 	if (!dos || !file)
+	{
+		/* Closing a pipe end: drop the reference, free the pipe when unused. */
+		int is_write = 0;
+		LegacyPipe_t *pipe = HostPipeFor(state, handle, &is_write);
+		if (pipe)
+		{
+			if (is_write) { if (pipe->writers) pipe->writers--; }
+			else if (pipe->readers) pipe->readers--;
+			if (pipe->readers == 0 && pipe->writers == 0) pipe->used_slot = 0;
+			return 0;
+		}
 		return -1;
+	}
 	int result = dos->CloseFile(file);
 	if (result == 0)
 		state->files[handle] = 0;
@@ -646,6 +693,215 @@ static int HostMprotect(void *owner, uint32_t address, uint32_t length, uint32_t
 	return -LINUX_EINVAL;
 }
 
+/* --- Linux process services (pipe, dup2, fork, execve, wait4) ------------
+ *
+ * A SpiceOS compartment is one process: one bounded arena capability. fork()
+ * therefore allocates a *new* compartment with a fresh arena and copies the
+ * parent's arena into it, so parent and child share no writable memory. A
+ * pipe is a host-side buffer (LegacyPipe_t) referenced only by handles; the
+ * guest moves bytes through read/write, never through shared memory.
+ */
+
+static LegacyPipe_t *HostPipeAllocate(void)
+{
+	for (unsigned i = 0; i < 8; i++)
+	{
+		if (legacy_pipes[i].used_slot) continue;
+		memset(&legacy_pipes[i], 0, sizeof(legacy_pipes[i]));
+		legacy_pipes[i].used_slot = 1;
+		legacy_pipes[i].readers = 1;
+		legacy_pipes[i].writers = 1;
+		legacy_pipe_count++;
+		return &legacy_pipes[i];
+	}
+	return 0;
+}
+
+static uint32_t PipeHandleIndex(const LegacyPipe_t *pipe)
+{
+	return (uint32_t)(pipe - legacy_pipes);
+}
+
+static int64_t HostPipe(void *owner, int fds[2])
+{
+	LegacyHostState_t *state = (LegacyHostState_t *)owner;
+	if (state->pipe_fd_count + 2 > LEGACY_MAX_FILES)
+		return -LINUX_EMFILE;
+	LegacyPipe_t *pipe = HostPipeAllocate();
+	if (!pipe)
+		return -LINUX_EMFILE;
+	uint32_t base = LEGACY_PIPE_BASE + state->pipe_fd_count;
+	state->pipes[state->pipe_fd_count]     = pipe;
+	state->pipe_fds[state->pipe_fd_count]  = base;      /* read end */
+	state->pipe_fd_count++;
+	state->pipes[state->pipe_fd_count]     = pipe;
+	state->pipe_fds[state->pipe_fd_count]  = base + 1u; /* write end */
+	state->pipe_fd_count++;
+	fds[0] = (int)base;
+	fds[1] = (int)(base + 1u);
+	return 0;
+}
+
+/* Find the pipe backing a guest file descriptor, and whether it is the read or
+ * write end. Returns 0 when the handle is not a pipe. */
+static LegacyPipe_t *HostPipeFor(LegacyHostState_t *state, int handle, int *is_write)
+{
+	for (uint32_t i = 0; i < state->pipe_fd_count; i++)
+	{
+		if (state->pipe_fds[i] != (uint32_t)handle) continue;
+		if (is_write) *is_write = (i & 1u) != 0;
+		return state->pipes[i];
+	}
+	return 0;
+}
+
+/* Minimal dup2 for pipe handles: duplicate a pipe end onto a new handle (or
+ * onto a requested handle). File descriptors are not duplicated yet. */
+static int HostDup2(void *owner, int old_handle, int new_handle)
+{
+	LegacyHostState_t *state = (LegacyHostState_t *)owner;
+	int is_write = 0;
+	LegacyPipe_t *pipe = HostPipeFor(state, old_handle, &is_write);
+	if (!pipe) return -LINUX_ENOSYS;
+	if (state->pipe_fd_count >= LEGACY_MAX_FILES) return -LINUX_EMFILE;
+	uint32_t target = new_handle >= 0 ? (uint32_t)new_handle
+		: (LEGACY_PIPE_BASE + state->pipe_fd_count);
+	/* Drop the old entry for `target` if present, then add a new one. */
+	for (uint32_t i = 0; i < state->pipe_fd_count; i++)
+		if (state->pipe_fds[i] == target) { state->pipe_fds[i] = 0; }
+	state->pipes[state->pipe_fd_count]    = pipe;
+	state->pipe_fds[state->pipe_fd_count] = target;
+	state->pipe_fd_count++;
+	if (is_write) pipe->writers++; else pipe->readers++;
+	return (int)target;
+}
+
+static int HostWait4(void *owner, int pid, int *status, int options)
+{
+	LegacyHostState_t *state = (LegacyHostState_t *)owner;
+	LegacyCompartment_t *self = state->compartment;
+	(void)options;
+	for (unsigned i = 0; i < LEGACY_MAX_COMPARTMENTS; i++)
+	{
+		LegacyCompartment_t *child = &compartments[i];
+		if (child == self || child->parent_compartment != self) continue;
+		if (child->state != 3) continue; /* not exited yet */
+		if (pid > 0 && child->pid != pid) continue;
+		if (status) *status = (int)((child->exit_code & 0xFF) << 8);
+		int reaped = child->pid;
+		child->parent_compartment = 0;
+		/* The child's arena/task are released by the reaper path in
+		 * LegacyRelease; mark it free once its exit status is collected. */
+		child->state = 0;
+		return reaped;
+	}
+	return -LINUX_ECHILD;
+}
+
+static int HostGetPpid(void *owner)
+{
+	LegacyHostState_t *state = (LegacyHostState_t *)owner;
+	return state->compartment->parent_compartment
+		? state->compartment->parent_compartment->pid : 0;
+}
+
+/* Allocate a fresh arena for a forked child and copy the parent's arena into
+ * it. This is the heart of the isolation model: the child gets its own arena
+ * capability, bounded to the same size, with a private copy of the memory --
+ * parent and child cannot see each other's writes. */
+static void *LegacyCloneArena(LegacyCompartment_t *parent, void **out_allocation)
+{
+	uint32_t arena_size = parent->arena_size;
+	size_t bounded = __builtin_cheri_round_representable_length(arena_size);
+	size_t alignment = ~__builtin_cheri_representable_alignment_mask(bounded);
+	void *allocation = AllocVec(bounded + alignment, MEMF_ANY);
+	if (!allocation) return 0;
+	uint64_t base = (__builtin_cheri_address_get(allocation) + alignment) & ~(uint64_t)alignment;
+	void *arena = __builtin_cheri_bounds_set_exact(__builtin_cheri_address_set(allocation, base), arena_size);
+	if (!__builtin_cheri_tag_get(arena)) { FreeVec(allocation); return 0; }
+	uint8_t *destination = (uint8_t *)__builtin_cheri_address_set(arena, __builtin_cheri_base_get(arena));
+	uint8_t *source = (uint8_t *)__builtin_cheri_address_set(parent->arena, __builtin_cheri_base_get(parent->arena));
+	memcpy(destination, source, arena_size);
+	*out_allocation = allocation;
+	return arena;
+}
+
+/* Linux fork(): spawn a new compartment as a private copy of the caller. */
+static int HostFork(void *owner)
+{
+	LegacyHostState_t *state = (LegacyHostState_t *)owner;
+	LegacyCompartment_t *parent = state->compartment;
+	LegacyCompartment_t *child = 0;
+	LockLegacy();
+	for (unsigned i = 0; i < LEGACY_MAX_COMPARTMENTS; i++)
+		if (compartments[i].state == 0) { child = &compartments[i]; break; }
+	if (!child) { UnlockLegacy(); return -LINUX_EAGAIN; }
+	/* Claim the slot while still holding the table lock. */
+	child->state = 1;
+	child->stop = 0;
+	child->exit_code = 0;
+	child->parent_compartment = parent;
+	child->pid = (int)(child - compartments) + 1;
+	child->personality = parent->personality;
+	child->arena_size = parent->arena_size;
+	child->image_low = parent->image_low;
+	child->image_high = parent->image_high;
+	child->entry = parent->entry;
+	memcpy(child->mappings, parent->mappings, sizeof(child->mappings));
+	memcpy(child->cpu.x, parent->cpu.x, sizeof(child->cpu.x));
+	child->cpu = parent->cpu;
+	child->cpu.personality = parent->personality;
+	UnlockLegacy();
+	/* Copy the parent's arena into a brand-new bounded capability. */
+	void *allocation = 0;
+	child->arena = LegacyCloneArena(parent, &allocation);
+	if (!child->arena)
+	{
+		LockLegacy(); child->state = 0; UnlockLegacy();
+		return -LINUX_ENOMEM;
+	}
+	child->allocation = allocation;
+	child->cpu.x[10] = 0; /* fork returns 0 in the child */
+	if (!AddTask(&child->task, LegacyGuestTask, child->task_stack,
+		(int)sizeof(child->task_stack), 0))
+	{
+		FreeVec(allocation);
+		LockLegacy(); child->state = 0; UnlockLegacy();
+		return -LINUX_EAGAIN;
+	}
+	LockLegacy();
+	child->state = 2;
+	UnlockLegacy();
+	return child->pid;
+}
+
+/* Linux execve(): reload the image into the current compartment's arena. The
+ * pid and arena capability are kept; only the contents change. */
+static int HostExecve(void *owner, const char *path, char *const argv[], char *const envp[])
+{
+	LegacyHostState_t *state = (LegacyHostState_t *)owner;
+	LegacyCompartment_t *compartment = state->compartment;
+	(void)envp;
+	uint32_t saved_state = (uint32_t)compartment->state;
+	compartment->state = 1; /* pause: prevent others from treating it as running */
+	/* LegacyLoadImage allocates a NEW arena; free the old one after a swap. */
+	void *old_arena = compartment->arena;
+	void *old_allocation = compartment->allocation;
+	uint32_t old_size = compartment->arena_size;
+	int load_status = 0;
+	if (!LegacyLoadImage(compartment, path, compartment->personality, &load_status))
+	{
+		compartment->arena = old_arena;
+		compartment->allocation = old_allocation;
+		compartment->arena_size = old_size;
+		compartment->state = (int32_t)saved_state;
+		return -LINUX_ENOENT;
+	}
+	if (old_allocation) FreeVec(old_allocation);
+	compartment->state = (int32_t)saved_state;
+	return 0;
+}
+
 static LegacyHostServices_t MakeServices(LegacyHostState_t *state)
 {
 	LegacyHostServices_t services = { 0 };
@@ -678,6 +934,12 @@ static LegacyHostServices_t MakeServices(LegacyHostState_t *state)
 	services.mmap            = HostMmap;
 	services.munmap          = HostMunmap;
 	services.mprotect        = HostMprotect;
+	services.pipe            = HostPipe;
+	services.dup2            = HostDup2;
+	services.fork            = HostFork;
+	services.wait4           = HostWait4;
+	services.execve          = HostExecve;
+	services.getppid         = HostGetPpid;
 	services.exit            = HostExit;
 	services.owner           = state;
 	return services;
@@ -881,6 +1143,8 @@ static LegacyCompartment_t *LegacyRun(const char *path, const LegacyRunOptions_t
 	compartment->state      = 1;
 	compartment->stop       = 0;
 	compartment->exit_code  = 0;
+	compartment->pid        = (int)(compartment - compartments) + 1;
+	compartment->parent_compartment = 0;
 	compartment->arena      = 0;
 	compartment->allocation = 0;
 	compartment->arena_size = 0;
