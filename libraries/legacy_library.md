@@ -26,7 +26,7 @@ by side as separate SpiceOS tasks.
 A legacy program is a plain 32-bit RISC-V binary. Instead of executing it
 natively (where a legacy pointer in a register is an *untagged* capability and
 could not safely name guest memory), `legacy.library` runs it on a small
-RV32IM interpreter (`legacy/legacy_isa.c`) on a normal SpiceOS task.
+RV32IM interpreter (`exec/legacy_isa.c`) on a normal SpiceOS task.
 
 The guest's entire address space is **one bounded CHERI capability**, the
 *arena*:
@@ -78,57 +78,45 @@ Supported families:
 
 The guest follows the standard RV32 Linux syscall ABI: `a7` selects the syscall
 number, `a0..a5` are arguments, and `a0` returns the result or `-errno`. The
-dispatcher (`legacy/linux_syscall.c`) maps them onto the same host services
+dispatcher (`libraries/linux_syscall.c`) maps them onto the same host services
 and the same arena bounds checks. Supported today:
 
 - file I/O — `openat`, `close`, `read`, `write`, `writev`, `lseek`, `unlinkat`,
   `mkdirat`, `fstat`, `fstatat`;
-- process — `exit`, `exit_group`, `getpid`, `gettid`, `getuid`, `geteuid`,
-  `set_tid_address`, `set_robust_list`, `sched_yield`, `rt_sigaction`,
-  `rt_sigprocmask`, `uname`;
+- process — `exit`, `exit_group`, `getpid`, `gettid`, `getppid`, `getuid`,
+  `geteuid`, `set_tid_address`, `set_robust_list`, `sched_yield`,
+  `rt_sigaction`, `rt_sigprocmask`, `uname`;
+- process management — `fork`/`clone`, `execve`, `wait4`, `pipe2`, `dup`,
+  `dup2`; each process is its own compartment (see below);
 - time — `clock_gettime`, `gettimeofday`, `nanosleep`;
-- memory — `brk` (query or move the guest heap break within the arena), and
-  anonymous `mmap` / `munmap` / `mprotect` implemented the SpiceOS (SASOS) way:
-  see below;
+- memory — `brk` (reports no change; the arena is the guest heap), `mmap` /
+  `munmap` / `mprotect` return `-ENOSYS` for now;
 - `ioctl` returns `-ENOTTY` so `isatty()` is false.
 
 Unsupported syscall numbers return `-ENOSYS`. The numbers are the asm-generic
-RV32 (ILP32) table in [`legacy/linux_syscall.h`](linux_syscall.h).
+RV32 (ILP32) table in [`libraries/linux_syscall.h`](linux_syscall.h).
 
-### Memory mapping without an MMU (SASOS `mmap`)
+### Processes each get their own arena
 
-SpiceOS is a single-address-space capability OS: there is no page table to
-reprogram when a Linux guest calls `mmap`. Instead a mapping is a region of the
-guest arena backed by **its own bounded capability**:
-
-- the guest address space between the image and the stack is split — the heap
-  (`brk` / `AllocVec`) grows up to `LEGACY_HEAP_LIMIT`, `mmap` regions grow up
-  from `LEGACY_MMAP_BASE` toward the stack, so a heap object and a mapping can
-  never alias;
-- `mmap(MAP_ANONYMOUS)` carves a page-aligned region and records its
-  `PROT_*` bits in the compartment's mapping table;
-- the compartment's map callback (`LegacyArenaMap`) treats each mapping as a
-  capability boundary: an access inside a mapping must stay within its bounds
-  and obey `PROT_READ`/`PROT_WRITE`, and the arena's plain range does not
-  reach inside a mapping. A store to a `PROT_READ` mapping faults in the
-  interpreter exactly like an out-of-bounds access;
-- `munmap` deactivates the region (whole-mapping granularity, since a
-  capability cannot be split); `mprotect` updates its protection bits.
-
-This is the capability model standing in for the MMU: the protection is the
-capability's bounds and permissions, not a page-table entry.
-
-[`tools/legacy_samples/linux_mmap_sample.c`](../tools/legacy_samples/linux_mmap_sample.c)
-exercises it: `mmap` a page, write and read it back, `mprotect(PROT_READ)`, then
-store to it and let the compartment fault. Run it with `make test-linux-mmap`.
+`fork` does **not** share the parent's hybrid memory region with the child.
+SpiceOS is a single-address-space capability OS: the arena is one CHERI
+capability owned by the compartment. A child is therefore a new compartment
+with a **private, deep-copied arena**, so neither process can read or write the
+other's memory (no shared mappings, no COW for now). `execve` replaces the
+current compartment's arena contents with the new ELF; the arena is not
+re-shared with anyone. Pipes (`pipe2`) are a host-side bounded buffer rather
+than shared guest memory — a `read` on a pipe copies bytes into the guest's
+own arena through the normal bounds-checked map callback. This is the same
+model the host runner (`tools/run_legacy_sample_host.c`) implements, so the
+process syscalls behave identically on the build host and in the kernel.
 
 ## Writing a legacy program (Amiga personality)
 
-Include [`legacy/stub.h`](../legacy/stub.h) and link with
-[`legacy/stub.S`](../legacy/stub.S):
+Include [`legacy_stub.h`](legacy_stub.h) and link with
+[`legacy_stub.S`](legacy_stub.S):
 
 ```c
-#include <legacy/stub.h>
+#include <libraries/legacy_stub.h>
 
 int main(void)
 {
@@ -146,7 +134,7 @@ int main(void)
 clang --target=riscv32-unknown-elf -march=rv32im -mabi=ilp32 \
   -ffreestanding -nostdlib -I . \
   -Ttext=0x80000 -Wl,-e,_legacy_start \
-  legacy/stub.S tools/legacy_samples/hello_legacy.c -o hello.elf
+  libraries/legacy_stub.S tools/legacy_samples/hello_legacy.c -o hello.elf
 ```
 
 A sample lives at [`tools/legacy_samples/hello_legacy.c`](../tools/legacy_samples/hello_legacy.c).
@@ -154,95 +142,6 @@ A sample lives at [`tools/legacy_samples/hello_legacy.c`](../tools/legacy_sample
 A Linux-personality guest is an ordinary RV32 Linux binary (e.g. a static
 musl-linked ELF); it uses `a7` syscall numbers directly and needs no SpiceOS
 stub.
-
-### Linux personality sample
-
-[`tools/legacy_samples/linux_stack_sample.c`](../tools/legacy_samples/linux_stack_sample.c)
-is a raw RV32 Linux-syscall program (no libc, no SpiceOS headers) that
-exercises the guest stack (recursive frames, stack buffers) and proves the
-Linux personality works end to end: it builds a string on the stack and writes
-it with `write(1, ...)`, calls `uname`/`getpid`, opens and reads a file with
-`openat`/`read`, and exits with `exit_group(42)`.
-
-```sh
-# Compile to ELF32 at >= LEGACY_BASE_ADDRESS, link, and run on the host
-make test-linux-sample
-```
-
-The target builds the ELF32 with `clang --target=riscv32-unknown-elf -march=rv32im`,
-loads it with `LegacyElfParse`, runs the RV32IM interpreter and Linux syscall
-dispatcher through `tools/run_legacy_sample_host.c`, and asserts on the guest's
-stdout and exit status. Because a static Linux binary has no `PT_INTERP` /
-`PT_DYNAMIC`, auto-sniff cannot distinguish it from an Amiga image; the runner
-passes `LEGACY_PERSONALITY_LINUX` explicitly, exactly as a SpiceOS launcher
-should.
-
-### Linux "chat" application sample
-
-[`tools/legacy_samples/linux_chat_sample.c`](../tools/legacy_samples/linux_chat_sample.c)
-is a small but real application shaped like a Slack-style CLI: it allocates a
-message list with `heap_alloc()` on top of `brk()`, reads a nickname from
-`/chat-config.txt`, stores three chat messages, prints a transcript to stdout
-and writes it to `/chat-outbox.log`. It proves the Linux personality runs
-application-shaped code (heap, files, formatting), not just hello-worlds.
-
-```sh
-make test-linux-chat
-```
-
-A full Slack or LibreOffice cannot run on this first cut — they need a dynamic
-linker, TLS, threads, floating point, a GUI toolkit and hundreds of syscalls
-that the RV32IM interpreter and Linux dispatcher do not implement yet. This
-sample is the runnable proxy for that.
-
-### Real static musl binary
-
-A real, unmodified **static musl** RV32 program now runs end to end. The
-`test-linux-musl` target builds musl 1.2.6 from the vendored `third_party/musl`
-(`--target=riscv32`, `-march=rv32ima`, static, soft float), links the sample at
-`0x80000`, and runs it through the real ELF32 loader, RV32IM interpreter and
-Linux syscall dispatcher:
-
-```sh
-make test-linux-musl
-# hello from musl on riscv32! len=7
-# sample exited with status 0
-```
-
-Making musl work required these additions, all of which are now in the tree:
-
-- **auxv on the initial stack** — musl's `__init_tls` reads `AT_PHDR`,
-  `AT_PHNUM`, `AT_PHENT` to find `PT_TLS` and set the thread pointer (`tp`).
-  The loader copies the program-header table into the arena (`AT_PHDR`) and
-  `legacy/stack.h` lays out `argc`, `argv`, `envp`, the auxv and the strings
-  (16-byte-aligned `sp`).
-- **`set_tid_address` returns the tid** (not 0), so musl's `exit()` guard sees
-  a valid `pthread_self()->tid` instead of crashing.
-- **A-extension AMOs** — the interpreter now decodes `lr.w`/`sc.w` and the
-  `amo*.w` operations including the `aq`/`rl` bits musl's atomics emit.
-- **rv32 soft-float helpers** — musl's `printf` pulls `__addtf3` and friends
-  (rv32 `long double` is 128-bit); the build script compiles compiler-rt's
-  builtins with `-Xclang -fforce-enable-int128`.
-
-A dynamic-linked or PIE musl binary, or one using threads/`futex`/`clone` or
-file-backed `mmap`, still needs more work (see the status list below).
-
-#### Tool-shaped static musl programs
-
-The syscall surface is enough for real command-line tools built static against
-musl. `make test-linux-tools` runs a probe that exercises the syscalls behind
-`ls`, `mkdir`, `rmdir` and `grep`:
-
-- `mkdir` / `rmdir` (→ `mkdirat`, `unlinkat(AT_REMOVEDIR)`)
-- `stat` (→ `statx`, reports `S_IFDIR` for directories)
-- `ls` (→ `openat(O_DIRECTORY)` + `getdents64` directory enumeration)
-- `grep`-style file scanning (→ `openat`/`read`/`fgets`/`strstr`)
-
-So a **static musl build of `grep`, `ls`, `mkdir`, `rmdir`** would run today
-once compiled for rv32 with the same `build.sh` steps. `bash` is different: it
-needs `fork`/`execve`/`wait4`, job-control signals, process groups and a real
-`tty`/`ioctl`, none of which exist yet — so bash, pipes and pipelines do not
-work. Threads (`clone`/`futex`) are likewise not implemented.
 
 ## Running a legacy program
 
@@ -263,7 +162,7 @@ if (compartment) {
 CloseLibrary(&legacy->library);
 ```
 
-`LegacyImageRecognised()` (from `legacy/legacy_elf.h`) sniffs a file header so a
+`LegacyImageRecognised()` (from `exec/legacy_elf.h`) sniffs a file header so a
 launcher can pick `legacy.library` for ELF32 RISC-V images and
 `program.library` for native CHERI images. When the personality is `AUTO`,
 `LegacyElfPersonality()` picks Linux for a dynamic-linked image (`PT_INTERP` or
@@ -285,11 +184,8 @@ Deliberately not yet included:
   illegal instructions so a guest can implement them in software;
 - an AmigaOS-style vector table (`jsr -offset(a6)`) trampoline that forwards
   through `__legacy_vector` to the same service dispatch;
-- Linux `getdents64`, a real wall-clock bridge for
-  `clock_gettime`/`gettimeofday`/`nanosleep`, and file-backed `mmap` (needs a
-  page cache the capability model does not have).
+- Linux `mmap`/`munmap`/`brk` mapping onto the arena heap, `getdents64`, and a
+  real wall-clock bridge for `clock_gettime`/`gettimeofday`/`nanosleep`.
 
 Tests run on the build host: `make test-legacy-compat`,
-`make test-legacy-e2e`, `make test-linux-syscall-host`, `make test-linux-sample`,
-`make test-linux-chat`, `make test-linux-mmap`, `make test-linux-musl`,
-`make test-linux-tools`.
+`make test-legacy-e2e`, `make test-linux-syscall-host`.

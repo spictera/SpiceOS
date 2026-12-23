@@ -1351,6 +1351,24 @@ test-linux-tools: build/tests/run-legacy-sample
 	grep -q 'sample exited with status 0' build/tests/linux-tools.out
 	@echo 'PASS: static musl mkdir/stat/ls(opendir+readdir)/rmdir/grep work'
 
+# Process-syscall probe: fork, pipe2, execve and wait4 through the Linux
+# personality. execve targets /procsample.elf inside the scratch directory, so
+# the probe is copied there before running.
+.PHONY: test-linux-process
+test-linux-process: build/tests/run-legacy-sample
+	SDK_BIN="$(SDK_BIN)" BUILTINS="$(MUSL_BUILTINS)" \
+		PROCESS_SOURCE="$(CURDIR)/tools/legacy_samples/musl_process_sample.c" \
+		sh third_party/musl-rv32/build.sh
+	rm -rf build/tests/linux-process-scratch
+	mkdir -p build/tests/linux-process-scratch
+	cp build/musl-rv32/process.elf build/tests/linux-process-scratch/procsample.elf
+	build/tests/run-legacy-sample build/musl-rv32/process.elf build/tests/linux-process-scratch > build/tests/linux-process.out
+	cat build/tests/linux-process.out
+	grep -q 'process probe: failures=0' build/tests/linux-process.out
+	grep -q 'execve child exited 7' build/tests/linux-process.out
+	grep -q 'sample exited with status 0' build/tests/linux-process.out
+	@echo 'PASS: fork, pipe2, execve and wait4 work with private per-process arenas'
+
 .PHONY: test-desktop-settings-host test-desktop-settings
 test-desktop-settings-host:
 	mkdir -p build/tests

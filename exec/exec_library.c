@@ -1,3 +1,10 @@
+/*
+ * Copyright (c) 2026 Spictera
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * SpiceOS - CHERI RISC-V Microkernel Operating System
+ */
+
 #include <exec/exec_library.h>
 #include <exec/kernel_services.h>
 #include <exec/smp_config.h>

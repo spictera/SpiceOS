@@ -1,3 +1,10 @@
+/*
+ * Copyright (c) 2026 Spictera
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * SpiceOS - CHERI RISC-V Microkernel Operating System
+ */
+
 #include <exec/lists.h>
 
 /* (-258) RemHead: Removes and returns first node (NULL if list is empty) */

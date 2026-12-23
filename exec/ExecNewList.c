@@ -1,3 +1,10 @@
+/*
+ * Copyright (c) 2026 Spictera
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * SpiceOS - CHERI RISC-V Microkernel Operating System
+ */
+
 #include <exec/lists.h>
 
 void ExecNewList(List_t *list) 

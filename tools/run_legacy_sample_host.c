@@ -83,6 +83,7 @@ typedef struct Runner {
 	int exit_code;
 	int exited;
 	int exec_requested;
+	int blocked; /* a syscall would block; replay the ecall next turn */
 	uint64_t instructions;
 	int pid;
 	int parent_pid;
@@ -227,6 +228,11 @@ static int64_t HarnessRead(void *owner, int handle, void *buffer, uint64_t lengt
 	if (fd->kind == FD_PIPE_READ)
 	{
 		HarnessPipe_t *pipe = &pipes[fd->host];
+		if (pipe->used == 0 && pipe->writers > 0)
+		{
+			runner->blocked = 1; /* would block: replay the ecall after others run */
+			return -LINUX_EAGAIN;
+		}
 		uint64_t produced = 0;
 		uint8_t *out = (uint8_t *)buffer;
 		while (produced < length && pipe->used)
@@ -573,6 +579,15 @@ static int HarnessWait4(void *owner, int pid, int *status, int options)
 		child->arena = NULL;
 		return reaped;
 	}
+	/* If a live child matches, block: scheduler replays this wait4 later. */
+	for (unsigned i = 0; i < HARNESS_MAX_PROCESSES; i++)
+	{
+		Runner *child = &processes[i];
+		if (!child->active || child == parent) continue;
+		if (child->parent_pid != parent->pid) continue;
+		if (wanted > 0 && child->pid != wanted) continue;
+		if (!child->exited) { parent->blocked = 1; return -LINUX_EAGAIN; }
+	}
 	return -LINUX_ECHILD;
 }
 
@@ -786,7 +801,17 @@ int main(int argc, char **argv)
 				if (getenv("TRACE_SYSCALLS"))
 					fprintf(stderr, "[pid %d sys %u] a0=%x a1=%x a2=%x\n",
 						runner->pid, runner->cpu.x[17], runner->cpu.x[10], runner->cpu.x[11], runner->cpu.x[12]);
+				uint32_t saved_a0 = runner->cpu.x[10];
+				runner->blocked = 0;
 				LinuxDispatchSyscall(runner->cpu.x, &guest, &services);
+				if (runner->blocked)
+				{
+					/* Undo the ecall: rewind PC to the ecall instruction and restore
+					 * a0 so the same syscall is retried after other processes run. */
+					runner->cpu.pc -= 4;
+					runner->cpu.x[10] = saved_a0;
+					runner->blocked = 0;
+				}
 				/* execve reloads the image and asks us to restart this process. */
 				if (runner->exec_requested)
 				{

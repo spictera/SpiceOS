@@ -1,3 +1,10 @@
+/*
+ * Copyright (c) 2026 Spictera
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * SpiceOS - CHERI RISC-V Microkernel Operating System
+ */
+
 /* Generated from the field order of tc_Context in exec/types.h. 16 bytes per slot. */
 #ifndef CTX_OFFSETS_H
 #define CTX_OFFSETS_H
