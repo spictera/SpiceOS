@@ -228,7 +228,7 @@ int spiceOSFetchWithPrefix(const char* url, char** body, HttpResult* result, Htt
 	return Fetch(url, body, result, prefix, 0);
 }
 
-int spiceOSFetchStylesheet(const char* url, char** body, HttpResult* result)
+int spiceOSFetchSpeculative(const char* url, char** body, HttpResult* result)
 {
 	return Fetch(url, body, result, NULL, 1);
 }
