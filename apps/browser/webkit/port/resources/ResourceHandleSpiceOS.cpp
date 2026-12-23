@@ -7,6 +7,7 @@
 #include "ResourceHandleClient.h"
 #include "NetworkLoadMetrics.h"
 #include "SharedBuffer.h"
+#include <memory>
 #include <wtf/text/WTFString.h>
 
 extern "C" {
@@ -43,6 +44,30 @@ static bool fetchResource(const URL& url, ResourceResponse& response, char*& bod
 	return true;
 }
 
+// ResourceHandle runs on the renderer task. The segment may outlive
+// didFinishLoading, and its final reference owns the original Exec vector.
+static size_t sharedResponseBytes;
+extern "C" size_t spiceOSSharedResponseBytes()
+{
+	return sharedResponseBytes;
+}
+
+static Ref<SharedBuffer> responseBuffer(char* body, size_t length)
+{
+	std::unique_ptr<char, decltype(&spiceOSFetchFree)> owner(body, spiceOSFetchFree);
+	// Avoid pinning a full initial allocation in cache for tiny resources.
+	if (length < HTTP_BODY_LIMIT / 2)
+		return SharedBuffer::create(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(body), length));
+	sharedResponseBytes += length;
+	return SharedBuffer::create(DataSegment::Provider 
+	{
+		[owner = WTF::move(owner), length] 
+		{
+			return std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(owner.get()), length);
+		}
+	});
+}
+
 bool ResourceHandle::start()
 {
 	if (!client())
@@ -54,14 +79,16 @@ bool ResourceHandle::start()
 	char *body = nullptr;
 	size_t length = 0;
 	ResourceResponse response;
-	if (!fetchResource(requestURL, response, body, length)) {
+	if (!fetchResource(requestURL, response, body, length)) 
+	{
 		ResourceError error("SpiceOS"_s, -1, requestURL, "Native subresource loading failed"_s);
 		client()->didFail(this, error);
 		return true;
 	}
 
-	RefPtr<SharedBuffer> buffer = SharedBuffer::create(std::span<const uint8_t>(reinterpret_cast<uint8_t*>(body), length));
-	client()->didReceiveResponseAsync(this, WTF::move(response), [this, protectedThis = Ref { *this }, buffer = WTF::move(buffer)] {
+	RefPtr<SharedBuffer> buffer = responseBuffer(body, length);
+	client()->didReceiveResponseAsync(this, WTF::move(response), [this, protectedThis = Ref { *this }, buffer = WTF::move(buffer)] 
+	{
 		if (!client())
 			return;
 		if (buffer->size())
@@ -69,7 +96,6 @@ bool ResourceHandle::start()
 		if (client())
 			client()->didFinishLoading(this, NetworkLoadMetrics::emptyMetrics());
 	});
-	spiceOSFetchFree(body);
 	return true;
 }
 
@@ -91,10 +117,13 @@ void ResourceHandle::platformLoadResourceSynchronously(NetworkingContext*, const
 	data.clear();
 	char *body = nullptr;
 	size_t length = 0;
-	if (fetchResource(request.url(), response, body, length)) {
+	if (fetchResource(request.url(), response, body, length)) 
+	{
 		data.append(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(body), length));
 		spiceOSFetchFree(body);
-	} else {
+	} 
+	else 
+	{
 		error = ResourceError("SpiceOS"_s, -1, request.url(), "Native subresource loading failed"_s);
 	}
 }
