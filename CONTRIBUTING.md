@@ -31,7 +31,7 @@ Before diving into the code, please keep the three pillars of SpiceOS in mind:
 
 1. **Fork & Clone:** Fork the repository and clone it locally:
    ```bash
-   git clone https://github.com<your-username>/SpiceOS.git
+   git clone https://github.com/spictera/SpiceOS.git
    cd SpiceOS
    ```
 2. **Toolchain:** Ensure you have the CHERI-RISC-V LLVM/Clang toolchain and QEMU with CHERI support installed (refer to the build instructions in `Makefile` and `INSTALLER.md`).
@@ -58,7 +58,8 @@ Before diving into the code, please keep the three pillars of SpiceOS in mind:
 4. **Submit the PR:** Open a Pull Request against `main` with a clear summary of your changes and link any related issues.
 
 ---
+## License & Contributor Agreement
+SpiceOS is licensed under the **Apache-2.0 License**. 
 
-## License
+By submitting a Pull Request or contribution to this repository, you certify that you have the right to submit the work and you grant **Spictera** (and the project maintainers) a perpetual, worldwide, non-exclusive, irrevocable license to use, modify, distribute, and relicense your contribution under both the Apache-2.0 License and any commercial or alternative licenses used for SpiceOS.
 
-SpiceOS is licensed under the **Apache-2.0 License**. By contributing to this repository, you agree that your contributions will be licensed under the same license.
