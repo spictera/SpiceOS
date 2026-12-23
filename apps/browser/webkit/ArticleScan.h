@@ -16,15 +16,39 @@ class ArticleScan {
 	bool heading = false;
 	bool inHead = true;
 	bool blocked = false;
-	String candidate;
+	static constexpr unsigned maxCandidates = 6;
+	String sheets[maxCandidates], scripts[maxCandidates];
+	unsigned sheetCount = 0, scriptCount = 0;
 	String anchor, blockTarget, baseHref;
 	String links[WEBCORE_TEXT_ROWS];
 	bool mixed = false;
 	bool haveBase = false;
 public:
-	String stylesheet() const { return blocked ? String() : candidate; }
+	void speculate(NavigationBudget& budget, const URL& page) const
+	{
+		if (blocked)
+			return;
+		auto origin = page.string().utf8();
+		auto start = [&](const String& value, bool script) 
+		{
+			URL resolved { page, value };
+			if (!resolved.isValid() || !resolved.protocolIsInHTTPFamily() || resolved.hasCredentials()
+				|| resolved.hasFragmentIdentifier())
+				return;
+			auto address = resolved.string().utf8();
+			if (address.length() && address.length() < HTTP_URL_SIZE)
+				budget.speculate(reinterpret_cast<const char*>(origin.data()), reinterpret_cast<const char*>(address.data()), script);
+		};
+		for (unsigned i = 0; i < sheetCount && budget.started < budget.maxFetches; ++i)
+			start(sheets[i], false);
+		for (unsigned i = 0; i < scriptCount && budget.started < budget.maxFetches; ++i)
+			start(scripts[i], true);
+	}
 #if defined(SPICEOS_EXPERIMENTAL_FEED)
-	bool isFeed() const { return articleCount >= 8; }
+	bool isFeed() const 
+	{ 
+		return articleCount >= 8; 
+	}
 #endif
 	bool full() const { return rows == WEBCORE_TEXT_ROWS; }
 
@@ -40,7 +64,8 @@ public:
 			return;
 		memcpy(session.article_source, page.data(), page.length() + 1);
 		unsigned count = 0;
-		for (unsigned i = 0; i < rows; ++i) {
+		for (unsigned i = 0; i < rows; ++i) 
+		{
 			auto& out = session.article_links[i];
 			out[0] = 0;
 			if (links[i].isEmpty())
@@ -63,7 +88,8 @@ public:
 	{
 		if (block.isNull() || !skipped.isNull())
 			return;
-		if (!value.trim([](char16_t ch) { return ch <= 32; }).isEmpty()) {
+		if (!value.trim([](char16_t ch) { return ch <= 32; }).isEmpty()) 
+		{
 			if (anchor.isEmpty() || (!blockTarget.isEmpty() && blockTarget != anchor))
 				mixed = true;
 			else
@@ -76,12 +102,14 @@ public:
 	template<typename Token>
 	void tag(WebCoreSession& session, const AtomString& name, bool start, Token& token)
 	{
-		if (!skipped.isNull()) {
+		if (!skipped.isNull()) 
+		{
 			if (!start && name == skipped)
 				skipped = AtomString();
 			return;
 		}
-		if (start && (name == "nav"_s || name == "template"_s || name == "noscript"_s)) {
+		if (start && (name == "nav"_s || name == "template"_s || name == "noscript"_s)) 
+		{
 			skipped = name;
 			return;
 		}
@@ -89,12 +117,15 @@ public:
 			inHead = false;
 		if (name == "a"_s)
 			anchor = String();
-		if (start && (name == "a"_s || (name == "base"_s && !haveBase))) {
-			for (auto& attr : token.attributes()) {
+		if (start && (name == "a"_s || (name == "base"_s && !haveBase))) 
+		{
+			for (auto& attr : token.attributes()) 
+			{
 				if (StringView(attr.name.span()) != "href"_s)
 					continue;
 				StringView value(attr.value.span());
-				if (name == "base"_s) {
+				if (name == "base"_s) 
+				{
 					blocked = haveBase = true;
 					baseHref = value.toString();
 				} else if (value.length() < HTTP_URL_SIZE)
@@ -102,16 +133,20 @@ public:
 				break;
 			}
 		}
-		if (start && inHead && name == "meta"_s) {
-			for (auto& attr : token.attributes()) {
+		if (start && inHead && name == "meta"_s) 
+		{
+			for (auto& attr : token.attributes()) 
+			{
 				if (StringView(attr.name.span()) == "http-equiv"_s)
 					blocked |= equalIgnoringASCIICase(StringView(attr.value.span()), "content-security-policy"_s);
 			}
 		}
-		if (start && inHead && name == "link"_s && candidate.isEmpty()) {
+		if (start && inHead && name == "link"_s && sheetCount < maxCandidates) 
+		{
 			bool css = false;
 			String href;
-			for (auto& attr : token.attributes()) {
+			for (auto& attr : token.attributes()) 
+			{
 				StringView key(attr.name.span());
 				StringView value(attr.value.span());
 				if (key == "rel"_s)
@@ -122,10 +157,32 @@ public:
 					|| key == "integrity"_s || key == "referrerpolicy"_s || key == "title"_s)
 					return;
 			}
-			if (css)
-				candidate = href;
+			if (css && !href.isEmpty())
+				sheets[sheetCount++] = href;
 		}
-		if (name == "article"_s) {
+		if (start && inHead && name == "script"_s && scriptCount < maxCandidates) 
+		{
+			bool deferred = false;
+			String src;
+			for (auto& attr : token.attributes()) 
+			{
+				StringView key(attr.name.span());
+				StringView value(attr.value.span());
+				if (key == "defer"_s || key == "async"_s)
+					deferred = true;
+				else if (key == "src"_s && value.length() < HTTP_URL_SIZE)
+					src = value.toString();
+				else if (key == "type"_s && (value.isEmpty() || equalIgnoringASCIICase(value, "text/javascript"_s)
+					|| equalIgnoringASCIICase(value, "application/javascript"_s)))
+					continue;
+				else if (key != "id"_s && !key.startsWith("data-"_s))
+					return;
+			}
+			if (deferred && !src.isEmpty())
+				scripts[scriptCount++] = src;
+		}
+		if (name == "article"_s) 
+		{
 #if defined(SPICEOS_EXPERIMENTAL_FEED)
 			if (start)
 				++articleCount;
@@ -135,7 +192,8 @@ public:
 		if (name == "main"_s)
 			main = start;
 		bool title = name == "h1"_s || name == "h2"_s || name == "h3"_s;
-		if (start && (title || (name == "p"_s && (article || main)))) {
+		if (start && (title || (name == "p"_s && (article || main)))) 
+		{
 			text.clear();
 			mixed = false;
 			blockTarget = String();
