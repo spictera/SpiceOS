@@ -1,3 +1,9 @@
+/*
+ * Copyright (c) 2026 Spictera
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * SpiceOS - CHERI RISC-V Microkernel Operating System
+ */
 .section .filesystem_header, "a"
 .balign 16
 .globl filesystem_module_header
