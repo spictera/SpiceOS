@@ -107,7 +107,16 @@ static int Run(void)
     uart_puts("NETWORK TEST: DNS passed\r\n");
     r=(NetworkingRequest_t){.operation=NET_OP_RESOLVE,.timeout_ms=200};
     memcpy(r.hostname,"timeout.nettest.invalid",24);
-    CHECK(network->Request(&r)==NET_ETIMEOUT);
+    MessagePort_t *reply=CreateMsgPort();CHECK(reply);
+    CHECK(network->RequestWithReply(&r,NULL)==NET_EINVAL);
+    CHECK(network->RequestWithReply(&r,reply)==NET_ETIMEOUT);
+    for (unsigned i=0;i<32;i++) {
+        r=(NetworkingRequest_t){.operation=NET_OP_STATUS};
+        CHECK(network->RequestWithReply(&r,reply)==NET_OK);
+        CHECK(r.config.address[0]==10 && !r.message.queued && !GetMsg(reply));
+    }
+    CHECK(DeleteMsgPort(reply));
+    uart_puts("NETWORK TEST: private reply port reuse after timeout passed\r\n");
     CHECK(Echo(TEST_PLAIN_PORT,NULL));
     uart_puts("NETWORK TEST: TCP, invalid buffers, stale handles and timeout passed\r\n");
     CHECK(Echo(TEST_TLS_PORT,test_ca));

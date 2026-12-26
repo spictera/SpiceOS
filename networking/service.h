@@ -67,5 +67,6 @@ typedef struct NetworkingRequest {
 /* Synchronous helper. Caller retains request/buffers until the reply arrives.
  * Obtain a service port through network.library; no lwIP pointers cross IPC. */
 int NetworkingCall(MessagePort_t *port, NetworkingRequest_t *request);
+int NetworkingCallWithReply(MessagePort_t *port, NetworkingRequest_t *request, MessagePort_t *reply);
 
 #endif

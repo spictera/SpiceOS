@@ -9,7 +9,7 @@
 #include <exec/types.h>
 #include "networking/service.h"
 #define NETWORK_LIBRARY_NAME "network.library"
-#define NETWORK_LIBRARY_VERSION 2
+#define NETWORK_LIBRARY_VERSION 3
 #define NETWORK_LIBRARY_REVISION 0
 
 typedef struct NetworkLibrary {
@@ -21,6 +21,8 @@ typedef struct NetworkLibrary {
 	int  (*IsReady)      (void);
 	int  (*GetIPv4Config)(NetworkIPv4Config_t *config);
 	int  (*Request)      (NetworkingRequest_t *request);
+	/* v3. Caller owns an empty private port, one outstanding call at a time. */
+	int  (*RequestWithReply)(NetworkingRequest_t *request, MessagePort_t *reply);
 } NetworkLibrary_t;
 extern NetworkLibrary_t NetworkLibrary;
 #endif

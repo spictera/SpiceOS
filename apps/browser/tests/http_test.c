@@ -320,6 +320,7 @@ static void TestGrowth(void)
 			.reserve = GrowTracked
 		};
 		assert(HttpFetch(&io,"http://example.com/",grown[0],32,&result) == 0);
+		assert(!grown[1]);
 		assert(result.length==size && grown[0][size-1] == 'x' && calls == 1 && closes == 1);
 		free(grown[0]);
 	}
@@ -350,18 +351,23 @@ static void TestGrowth(void)
 		assert(result.length == 32769 && grown[0][32768] == 'x');
 		assert(body_growths == 1);
 #ifdef TEST_WEBCORE_HTTP
-		free(grown[0]);
-		free(grown[1]);
-		grown[0] = malloc(33);
-		grown[1] = malloc(17);
-		io.encoded = (unsigned char *)grown[1];
-		io.prefix = DecodedPrefix;
-		observed = calls = closes = 0;
-		sent[0] = 0;
-		assert(!HttpFetch(&io,"http://example.com/",grown[0],32,&result));
-		assert(observed == 32769 && observed == result.length);
-		for(size_t j=0;j<observed;j++)assert(grown[0][j] == 'x');
+		for(int lazy = 0; lazy <= 1; ++lazy)
+		{
+			free(grown[0]);
+			free(grown[1]);
+			grown[0] = malloc(33);
+			grown[1] = lazy ? NULL : malloc(17);
+			io.encoded = (unsigned char *)grown[1];
+			io.encoded_capacity = lazy ? 0 : 16;
+			io.prefix = DecodedPrefix;
+			observed = calls = closes = 0;
+			sent[0] = 0;
+			assert(!HttpFetch(&io,"http://example.com/",grown[0],32,&result));
+			assert(grown[1] && observed == 32769 && observed == result.length);
+			for(size_t j=0;j<observed;j++)assert(grown[0][j] == 'x');
+		}
 		io.prefix = NULL;
+		io.encoded_capacity = 16;
 #endif
 		/* Reject the speculative reservation and require normal growth
 		 * to recover using the original buffer. */
@@ -370,7 +376,12 @@ static void TestGrowth(void)
 		calls = closes = body_growths = 0;
 		sent[0] = 0;
 		grown[0] = malloc(33);
+#ifdef TEST_WEBCORE_HTTP
+		grown[1] = NULL;
+		io.encoded_capacity = 0;
+#else
 		grown[1] = malloc(17);
+#endif
 		io.encoded = (unsigned char *)grown[1];
 		io.context = &body_growths;
 		assert(HttpFetch(&io,"http://example.com/",grown[0],32,&result) == 0);

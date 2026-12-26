@@ -1,7 +1,7 @@
 #include "service.h"
 #include <exec/execbase.h>
 #include <proto/exec.h>
-int NetworkingCall(MessagePort_t *port, NetworkingRequest_t *r)
+static int Call(MessagePort_t *port, NetworkingRequest_t *r, MessagePort_t *reply)
 {
 	if (!port || !r || !__builtin_cheri_tag_get(r) || __builtin_cheri_sealed_get(r)) return NET_EINVAL;
 	uint64_t a=__builtin_cheri_address_get(r), b=__builtin_cheri_base_get(r);
@@ -13,7 +13,8 @@ int NetworkingCall(MessagePort_t *port, NetworkingRequest_t *r)
 	if (a<b || a-b>size || sizeof(*r)>size-(a-b) || (__builtin_cheri_perms_get(r)&perms)!=perms || r->message.queued)
 		return NET_EINVAL;
 
-	MessagePort_t *reply = CreateMsgPort();
+	int temporary = !reply;
+	if (temporary) reply = CreateMsgPort();
 	if (!reply) return NET_ENOSPC;
 
 	r->message.next=NULL; r->message.reply_port=reply; r->message.payload=r;
@@ -21,7 +22,7 @@ int NetworkingCall(MessagePort_t *port, NetworkingRequest_t *r)
 
 	if (!PutMsg(port,&r->message)) 
 	{ 
-		DeleteMsgPort(reply); 
+		if (temporary) DeleteMsgPort(reply);
 		return NET_EIO; 
 	}
 
@@ -35,7 +36,18 @@ int NetworkingCall(MessagePort_t *port, NetworkingRequest_t *r)
 	} while (message!=&r->message);
 
 	int result=r->result;
-	DeleteMsgPort(reply);
+	if (temporary) DeleteMsgPort(reply);
 
 	return result;
+}
+
+int NetworkingCall(MessagePort_t *port, NetworkingRequest_t *r)
+{
+	return Call(port, r, NULL);
+}
+
+int NetworkingCallWithReply(MessagePort_t *port, NetworkingRequest_t *r, MessagePort_t *reply)
+{
+	if (!reply || reply == port) return NET_EINVAL;
+	return Call(port, r, reply);
 }

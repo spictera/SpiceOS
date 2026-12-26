@@ -16,6 +16,7 @@
 
 typedef struct FetchTransport {
 	NetworkLibrary_t* network;
+	MessagePort_t* reply;
 	uint64_t connection;
 	uint32_t deadline;
 	int speculative;
@@ -36,13 +37,22 @@ static uint32_t Remaining(const FetchTransport* transport)
 	return left > 0 ? (uint32_t)left : 0;
 }
 
+/* A fetch issues synchronous calls in sequence, including redirects.
+ * Each concurrent worker has its own transport and private reply port. */
+static int SendRequest(FetchTransport* transport, NetworkingRequest_t* request)
+{
+	if (transport->reply)
+		return transport->network->RequestWithReply(request, transport->reply);
+	return transport->network->Request(request);
+}
+
 static int Request(FetchTransport* transport, NetworkingRequest_t* request)
 {
 	uint32_t left = Remaining(transport);
 	if (!left)
 		return HTTP_ETIMEOUT;
 	request->timeout_ms = left < 15000 ? left : 15000;
-	int result = transport->network->Request(request);
+	int result = SendRequest(transport, request);
 	if (result)
 		return result == NET_ETIMEOUT ? HTTP_ETIMEOUT : HTTP_EIO;
 	return 0;
@@ -125,7 +135,7 @@ static void Close(void* context)
 		.connection = transport->connection,
 		.timeout_ms = 1000,
 	};
-	transport->network->Request(&request);
+	SendRequest(transport, &request);
 	transport->connection = 0;
 }
 
@@ -180,9 +190,11 @@ static int Fetch(const char* url, char** body, HttpResult* result, HttpPrefix pr
 		return HTTP_EURL;
 	*body = 0;
 	FetchTransport transport = { 0 };
-	transport.network = (NetworkLibrary_t*)OpenLibrary(NETWORK_LIBRARY_NAME, NETWORK_LIBRARY_VERSION);
+	transport.network = (NetworkLibrary_t*)OpenLibrary(NETWORK_LIBRARY_NAME, 2);
 	if (!transport.network)
 		return HTTP_EIO;
+	if (transport.network->library.version >= 3)
+		transport.reply = CreateMsgPort();
 	transport.speculative = speculative;
 	transport.deadline = Now() + (speculative ? 6000 : 45000);
 
@@ -206,6 +218,8 @@ static int Fetch(const char* url, char** body, HttpResult* result, HttpPrefix pr
 			transport.body[result->length] = 0;
 	}
 	Close(&transport);
+	if (transport.reply)
+		DeleteMsgPort(transport.reply);
 	CloseLibrary(&transport.network->library);
 	if (transport.encoded)
 		FreeVec(transport.encoded);

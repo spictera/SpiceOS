@@ -40,7 +40,8 @@ typedef struct HttpTransport {
 	void (*close)(void *);
 	unsigned char *encoded;
 	size_t encoded_capacity;
-	/* Optional growth; preserve existing bytes and reserve capacity+1 bytes.
+	/* With reserve, encoded and encoded_capacity may both start at zero.
+	 * Optional growth; preserve existing bytes and reserve capacity+1 bytes.
 	 * The callback owns and tracks the updated buffer; body is passed by value. */
 	int (*reserve)(void *,int encoded,char **buffer,size_t *capacity,size_t minimum);
 	HttpPrefix prefix;

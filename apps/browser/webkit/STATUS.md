@@ -2665,3 +2665,39 @@ gp.se speedup. The live benchmark ended before navigation.
 
 Run the tested image with
 `make -f tools/spicenet_harts.mk run-harts SPICENET_DIR=build/spicenet/alloc HARTS=4 DISK_IMAGE=build/spicenet/desktop-fast.img`.
+
+### Network handoff and gzip buffers
+
+Fetch workers share response slots with the renderer, which joins the worker
+before taking the body. NetworkingCall posts a request with a buffer capability
+and waits for the matching reply. It creates and deletes a reply port per
+operation. This handoff alone does not establish zero-copy delivery throughout
+the network stack.
+
+WebCore now allocates gzip input storage only for compressed responses.
+Three simultaneous identity responses avoid three 64 KiB reservations.
+The host HTTP sanitizer suite passed with fixed and lazy streaming buffers,
+buffered gzip, and uncompressed responses. Both modified transport sources
+cross-compiled for purecap. The desktop-fast image predates this change.
+
+### Private reply port per fetch
+
+Version 3 of network.library appends RequestWithReply. WebCore opens
+version 2 or newer and uses the new entry point when available. A fetch
+owns one private port across sequential operations through close, including
+redirects. Workers never share a reply queue. Older libraries and failed
+port allocations fall back to Request. Both paths wait for the exact reply
+before the stack request goes out of scope.
+
+The QEMU network test passed DNS timeout followed by 32 status calls on
+the same port, port deletion, TCP, TLS and certificate rejection. The
+four-hart WebCore fixture passed overlap, one request per resource and
+the final pixel check with lazy gzip allocation and private ports enabled.
+It reported 19 ms waiting for workers and 24.367 s to cold paint versus
+24 ms and 17.806 s on the previous build. This does not show a page-load
+speedup. Frame setup took 13.263 s including a 6.545 s first style pass
+with zero updates. Parsing and scripts took 10.270 s. Profile first-use
+style initialization separately from subsequent navigations.
+
+Run the paired kernel and image with
+`make -f tools/spicenet_harts.mk run-harts SPICENET_DIR=build/spicenet/lazy HARTS=4 DISK_IMAGE=build/spicenet/desktop-lazy.img`.
