@@ -1495,3 +1495,10 @@ test-webcore-document-spiceos: build/tests/kernel-webcore.elf workbench.bin buil
 .PHONY: test-webcore-http-spiceos
 test-webcore-http-spiceos: build/tests/kernel-webcore.elf workbench.bin build-webcore-document-smoke
 	python3 tools/test_exec_memory_qemu.py --kernel build/tests/kernel-webcore.elf --qemu "$(QEMU_SYSTEM)" --timeout 600 --fresh-disk --webcore-http --loaded-program-only --program "$(WEBCORE_SMOKE_OUTPUT)/webcore-document.bin" $(if $(WEBKIT_RUNTIME_TEST_OUTPUT),--output "$(WEBKIT_RUNTIME_TEST_OUTPUT)")
+
+.PHONY: test-navigation-budget
+test-navigation-budget:
+	mkdir -p build/tests
+	$(HOST_CC) -ffunction-sections -fsanitize=address,undefined -c apps/browser/webkit/port/resources/SpiceOSHttp.c -o build/tests/navigation-http.o
+	$(CXX) -std=c++17 -pthread -fsanitize=address,undefined -Wl,--gc-sections tools/test_navigation_budget.cpp build/tests/navigation-http.o -o build/tests/test-navigation-budget
+	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-navigation-budget

@@ -191,8 +191,9 @@ seconds, with a 45-second deadline per resource.
 Network buffers grow until allocation fails. Local files remain capped at 32 KiB.
 The browser libc keeps up to eight freed blocks per 16-byte size class through
 2 KiB (about 1 MiB of cached payload). Reused blocks are cleared before reuse.
-Cache contention bypasses the cache instead of spinning, so a worker cannot
-deadlock behind a preempted GUI task. Allocation failure tries to release the
+Each size class uses atomic masks to reserve and publish individual slots.
+A preempted worker leaves other slots available. Workers check each candidate
+once before falling back to Exec. Allocation failure tries to release the
 cache before retrying Exec. `realloc` keeps an existing block when its capacity
 already covers the request.
 The DOM bridge bounds traversal at 20,000 nodes / 256 levels and stylesheet discovery

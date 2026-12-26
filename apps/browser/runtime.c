@@ -21,7 +21,6 @@
 
 typedef struct __attribute__((aligned(16))) Allocation {
 	size_t bytes,capacity;
-	struct Allocation *next;
 	void *allocation;
 } Allocation;
 
@@ -32,22 +31,38 @@ enum {
 	CACHE_LIMIT   = 8 
 };
 
-static Allocation *cached[CACHE_BINS];
-static unsigned cached_count[CACHE_BINS],cache_lock;
+/* Each occupied bit reserves one pointer slot until its consumer has
+ * copied the capability. Only published slots have a ready bit. */
+typedef struct {
+	unsigned occupied,ready;
+	Allocation *slots[CACHE_LIMIT];
+} CacheBin;
+static CacheBin cached[CACHE_BINS];
+_Static_assert(CACHE_LIMIT < sizeof(unsigned)*8, "Cache mask overflow");
+_Static_assert(__atomic_always_lock_free(sizeof(unsigned),0), "Cache needs lock-free masks");
 typedef uint64_t RuntimeWord __attribute__((may_alias));
 extern void uart_puts(const char *);
 int errno;
 
-static int CacheTryLock(void)
+/* Try each candidate at most once. A preempted task holds only its
+ * own slot and cannot prevent other allocations or releases. */
+static Allocation *TakeCached(CacheBin *bin)
 {
-	/* Never spin: the owner may be a preempted task on this same hart.
-	 * Contention simply bypasses this optional cache and uses Exec. */
-	return __atomic_exchange_n(&cache_lock,1,__ATOMIC_ACQUIRE)==0;
-}
-
-static void CacheUnlock(void)
-{
-	__atomic_store_n(&cache_lock,0,__ATOMIC_RELEASE);
+	unsigned candidates = __atomic_load_n(&bin->ready,__ATOMIC_RELAXED);
+	while(candidates)
+	{
+		unsigned slot = __builtin_ctz(candidates);
+		unsigned bit = 1u << slot;
+		if(__atomic_fetch_and(&bin->ready,~bit,__ATOMIC_ACQUIRE) & bit)
+		{
+			Allocation *a = bin->slots[slot];
+			bin->slots[slot] = NULL;
+			__atomic_fetch_and(&bin->occupied,~bit,__ATOMIC_RELEASE);
+			return a;
+		}
+		candidates &= ~bit;
+	}
+	return NULL;
 }
 
 static void Clear(void *p,size_t n)
@@ -78,18 +93,11 @@ static void Trim(void)
 {
 	for(unsigned i = 0;i < CACHE_BINS;i++)
 	{
-		if(!CacheTryLock())return;
-
-		Allocation *a = cached[i];
-		cached[i] = NULL;
-		cached_count[i] = 0;
-		CacheUnlock();
-
-		while(a)
+		for(unsigned n = 0;n < CACHE_LIMIT;n++)
 		{
-			Allocation *next = a->next;
+			Allocation *a = TakeCached(&cached[i]);
+			if(!a)break;
 			Release(a);
-			a = next;
 		}
 	}
 }
@@ -104,20 +112,8 @@ static void *Allocate(size_t n)
 
 	Allocation *a = NULL;
 
-	if(capacity && capacity <= CACHE_MAX && CacheTryLock())
-	{
-		unsigned i = capacity/CACHE_QUANTUM-1;
-		a = cached[i];
-
-		if(a)
-		{
-			cached[i] = a->next;
-			cached_count[i]--;
-		}
-
-		CacheUnlock();
-		if(a)Clear(a+1,capacity);
-	}
+	if(capacity && capacity <= CACHE_MAX)
+		a = TakeCached(&cached[capacity/CACHE_QUANTUM-1]);
 	if(!a) a = AllocVec(capacity+sizeof(*a),MEMF_ANY);
 	if(!a)
 	{
@@ -128,7 +124,6 @@ static void *Allocate(size_t n)
 	if(!a)return NULL;
 	a->bytes      = n;
 	a->capacity   = capacity;
-	a->next       = NULL;
 	a->allocation = a;
 
 	return a+1;
@@ -145,21 +140,23 @@ void free(void *p)
 
 	Allocation *a=(Allocation *)p-1;
 
-	if(a->capacity && a->capacity <= CACHE_MAX && a->capacity % CACHE_QUANTUM == 0 && CacheTryLock())
+	if(a->capacity && a->capacity <= CACHE_MAX && a->capacity % CACHE_QUANTUM == 0)
 	{
-		unsigned i = a->capacity / CACHE_QUANTUM - 1;
-
-		if(cached_count[i] < CACHE_LIMIT)
+		CacheBin *bin = &cached[a->capacity/CACHE_QUANTUM-1];
+		unsigned candidates = ((1u << CACHE_LIMIT)-1) & ~__atomic_load_n(&bin->occupied,__ATOMIC_RELAXED);
+		while(candidates)
 		{
-			Clear(p,a->capacity);
-			a->next = cached[i];
-			cached[i] = a;
-			cached_count[i]++;
-			CacheUnlock();
-
-			return;
+			unsigned slot = __builtin_ctz(candidates);
+			unsigned bit = 1u << slot;
+			if(!(__atomic_fetch_or(&bin->occupied,bit,__ATOMIC_ACQUIRE) & bit))
+			{
+				Clear(p,a->capacity);
+				bin->slots[slot] = a;
+				__atomic_fetch_or(&bin->ready,bit,__ATOMIC_RELEASE);
+				return;
+			}
+			candidates &= ~bit;
 		}
-		CacheUnlock();
 	}
 	Release(a);
 }

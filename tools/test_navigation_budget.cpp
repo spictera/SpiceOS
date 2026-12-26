@@ -1,0 +1,109 @@
+#include <initializer_list>
+#include <atomic>
+#include <cassert>
+#include <cstdlib>
+#include <unistd.h>
+#include "../apps/browser/webkit/session.h"
+#include "../apps/browser/webkit/NavigationBudget.h"
+
+static WebCoreSession session;
+static std::atomic<unsigned> entered, freed;
+static std::atomic<bool> unblock, fourth;
+
+extern "C" int spiceOSFetchSpeculative(const char* url, char** body, HttpResult* result)
+{
+	++entered;
+	while (entered < 3 || (strstr(url, "slow") && !unblock))
+		usleep(1000);
+	if (strstr(url, "fourth"))
+		fourth = true;
+	*body = strdup(url);
+	result->status = 200;
+	strcpy(result->content_type, "text/css");
+	return HTTP_OK;
+}
+
+extern "C" void spiceOSFetchFree(void* body)
+{
+	if (body) {
+		free(body);
+		++freed;
+	}
+}
+
+static unsigned demand;
+extern "C" int __real_spiceOSFetchURL(const char* url, char** body, HttpResult*)
+{
+	assert(!strcmp(url, "https://example.test/demand"));
+	++demand;
+	*body = nullptr;
+	return HTTP_EIO;
+}
+extern "C" int spiceOSFetchWithPrefix(const char*, char**, HttpResult*, HttpPrefix) { abort(); }
+
+static void* cancel(void*)
+{
+	while (!fourth)
+		usleep(1000);
+	__atomic_store_n(&session.cancel_render, 1, __ATOMIC_RELEASE);
+	return nullptr;
+}
+
+int main()
+{
+	alarm(10);
+	{
+		NavigationBudget budget(&session);
+		budget.phase(WC_RESOURCE);
+		for (auto url : { "/slow", "/two", "/three", "/fourth", "/two", "https://other.test/" })
+			budget.speculate("https://example.test/", url, false);
+		assert(budget.queued == 4);
+		budget.startWorkers();
+		while (entered < 3)
+			usleep(1000);
+		pthread_t thread;
+		assert(!pthread_create(&thread, nullptr, cancel, nullptr));
+		HttpResult result {};
+		char* body = nullptr;
+		assert(fetchWithBudget("https://example.test/slow", &body, &result) == HTTP_ETIMEOUT);
+		assert(!pthread_join(thread, nullptr));
+		assert(!body && entered == 4);
+		__atomic_store_n(&session.cancel_render, 0, __ATOMIC_RELEASE);
+		assert(fetchWithBudget("https://example.test/fourth", &body, &result) == HTTP_OK);
+		assert(!strcmp(body, "https://example.test/fourth"));
+		spiceOSFetchFree(body);
+	}
+	// The renderer must be able to leave scope while the first fetch is stalled.
+	unblock = true;
+	while (freed != 4)
+		usleep(1000);
+	assert(!__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE));
+
+	// A demand load may overtake the backlog. Even a failed demand
+	// must prevent workers fetching that same candidate a second time.
+	unblock = false;
+	{
+		NavigationBudget budget(&session);
+		budget.phase(WC_RESOURCE);
+		for (auto url : { "/slow1", "/slow2", "/slow3", "/demand", "/last" })
+			budget.speculate("https://example.test/", url, false);
+		budget.startWorkers();
+		while (entered < 7)
+			usleep(1000);
+		assert(entered == 7);
+		HttpResult result {};
+		char* body = nullptr;
+		for (unsigned i = 0; i < 2; ++i)
+			assert(fetchWithBudget("https://example.test/demand", &body, &result) == HTTP_EIO);
+		assert(demand == 2);
+		unblock = true;
+		while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE))
+			usleep(1000);
+		assert(entered == 8);
+		assert(fetchWithBudget("https://example.test/last", &body, &result) == HTTP_OK);
+		assert(!strcmp(body, "https://example.test/last"));
+		spiceOSFetchFree(body);
+	}
+	while (freed != 8)
+		usleep(1000);
+}

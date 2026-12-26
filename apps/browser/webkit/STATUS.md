@@ -2701,3 +2701,36 @@ style initialization separately from subsequent navigations.
 
 Run the paired kernel and image with
 `make -f tools/spicenet_harts.mk run-harts SPICENET_DIR=build/spicenet/lazy HARTS=4 DISK_IMAGE=build/spicenet/desktop-lazy.img`.
+
+### Detached speculative fetches
+
+The renderer publishes a batch of up to eight same-origin URLs before
+frame setup. Up to three workers across navigations claim requests using
+atomic compare-and-exchange. When a fetch finishes, its worker immediately
+checks for another URL, even while the renderer is initializing styles.
+A demand load can claim an unstarted URL first. Each response is subject
+to the existing 1 MiB speculative buffer limit. This trades extra memory
+for overlap when earlier requests are slow.
+
+Workers publish completion with release/acquire atomics. Each worker owns
+a batch reference independent of the page, so cancellation and teardown
+can release the renderer's reference immediately. Workers check the stop
+flag between requests. The renderer forwards cancellation at checkpoints
+and during waits. A synchronous WebCore demand load still needs its matching
+result. It checks cancellation between short sleeps. Ordinary network calls
+still wait for their own replies.
+
+Run `make test-navigation-budget` for the host regression covering a stalled
+first response, backlog progress, reuse, cancellation, late cleanup and
+demand loads overtaking the queue. The `--parallel-only` mode of
+`tools/test_spicenet_webkit.py` checks a cold navigation. The server holds
+three requests until all arrive, then keeps the first stylesheet blocked
+until the fourth request arrives. The test checks reuse counts, request
+counts and the final color produced by the two deferred scripts.
+
+The four-hart cold test passed with the worker-driven queue. All four
+requests reached the server in the same logged second, each response was
+reused once, and the final pixel check passed. Worker wait rounded to 0 ms.
+The renderer-driven refill had delayed the fourth request by eight seconds
+and failed the barrier. Cold paint took 18.481 s versus 18.659 s in those
+single runs. These measurements establish overlap. Overall speedup remains unmeasured.

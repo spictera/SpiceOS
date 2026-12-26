@@ -32,6 +32,7 @@ static void *Worker(void *arg)
         memset(p,(unsigned char)salt,n);
         unsigned char *q=BrowserRealloc(p,n+40);assert(q&&q[0]==salt&&q[n-1]==salt);
         BrowserFree(q);
+        if(i%127==0)Trim();
     }
     return NULL;
 }
@@ -53,12 +54,16 @@ int main(void)
     before=calls;assert(!BrowserCalloc(SIZE_MAX,2)&&calls==before);
     p=BrowserRealloc(NULL,16);assert(p);BrowserFree(p);BrowserFree(NULL);Trim();assert(!live);
     p=BrowserMalloc(16);assert(p);memset(p,0x55,16);BrowserFree(p);
-    assert(CacheTryLock());before=calls;
-    void *bypass=BrowserMalloc(16);assert(bypass&&calls==before+1);BrowserFree(bypass);
-    CacheUnlock();before=calls;
+    // Simulate a preempted producer with an unpublished slot.
+    __atomic_fetch_or(&cached[0].occupied,2u,__ATOMIC_ACQUIRE);
+    before=calls;
     unsigned char *q=BrowserMalloc(8);assert(q==p&&calls==before);
     for(size_t i=0;i<8;i++)assert(!q[i]);
-    BrowserFree(q);Trim();assert(!live);
+    BrowserFree(q);
+    unsigned char *other=BrowserMalloc(32);assert(other);BrowserFree(other);
+    Trim();assert(!live);
+    assert(cached[0].occupied==2 && !cached[0].ready);
+    __atomic_fetch_and(&cached[0].occupied,~2u,__ATOMIC_RELEASE);
     void *blocks[CACHE_LIMIT+5];
     for(unsigned i=0;i<CACHE_LIMIT+5;i++){blocks[i]=BrowserMalloc(16);assert(blocks[i]);}
     for(unsigned i=0;i<CACHE_LIMIT+5;i++)BrowserFree(blocks[i]);

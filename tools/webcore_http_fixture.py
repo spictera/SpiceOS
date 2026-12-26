@@ -246,7 +246,7 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
         def do_GET(self):
             if request_log is not None:
                 request_log.append(self.path)
-            if parallel and self.path in ('/first.css', '/second.css', '/ready.js'):
+            if parallel and self.path in ('/first.css', '/second.css', '/ready.js', '/finish.js'):
                 parallel(self.path)
             if self.path == '/hold.js' and hold_script:
                 hold_script()

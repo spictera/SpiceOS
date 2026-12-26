@@ -4,7 +4,7 @@ import time
 import threading
 
 
-def verify_preview(process, work, serial, deadline, *, standalone=False, builtin=False, installed=False, frontend=None):
+def verify_preview(process, work, serial, deadline, *, standalone=False, builtin=False, installed=False, frontend=None, parallel_only=False):
     cursor = [320, 240]
 
     def command(text, delay=.2):
@@ -114,6 +114,50 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
     if standalone:
         wait_for('Program: loaded /System/WebCore')
         wait_for('WebCore live session ready')
+
+    def check_parallel(previous):
+        # The first response stays blocked until a freed slot starts the
+        # fourth request. Waiting for the first stylesheet would deadlock.
+        arrivals = set()
+        barrier = threading.Barrier(3, timeout=4)
+        fourth = threading.Event()
+        refilled = threading.Event()
+        request_log = []
+
+        def hold_parallel(path):
+            if path == '/finish.js':
+                fourth.set()
+                return
+            arrivals.add(path)
+            try:
+                barrier.wait()
+                if path == '/first.css' and len(arrivals) == 3 and fourth.wait(4):
+                    refilled.set()
+            except threading.BrokenBarrierError:
+                pass
+
+        with serve(request_log, parallel=hold_parallel) as metadata:
+            origin = f'http://10.0.2.2:{int(metadata.split()[0])}'
+            parallel_url = origin + '/parallel'
+            navigate(previous, parallel_url)
+            wait_for('Browser: WebCore painted ' + parallel_url)
+            trace = serial.read_text(errors='replace').rsplit('WebCore ordinary HTML route passed', 1)[-1]
+            if not refilled.is_set() or any(request_log.count(path) != 1 for path in arrivals | {'/finish.js'}):
+                raise AssertionError(f'Expected three simultaneous requests and refill before first.css finished, without retries: {request_log}')
+            if 'WebCore speculative started=4 reused=4 ' not in trace:
+                raise AssertionError(f'Parallel resources were not all reused: {trace[-800:]}')
+            time.sleep(1)
+            command(f'screendump "{work}/parallel.ppm"', 1)
+            pixels = (work / 'parallel.ppm').read_bytes().split(b'\n', 3)[-1]
+            if bytes.fromhex('318c67') * 240 not in pixels:
+                raise AssertionError('Stylesheets and deferred script did not render together')
+            print('PASS: three concurrent requests and a queued script were each reused once')
+            return parallel_url
+
+    if parallel_only:
+        wait_for('networking.service: DHCP address acquired')
+        check_parallel('about:welcome')
+        return
     if not frontend:
         navigate('about:welcome', 'about:webkit')
     target = work / 'webcore.ppm'
@@ -219,22 +263,7 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
                 return
             time.sleep(.1)
 
-    # No response can complete until three distinct handlers are waiting.
-    # A serial client times out here and fails the overlap assertion.
-    arrivals = set()
-    barrier = threading.Barrier(3, timeout=4)
-    overlapped = threading.Event()
-
-    def hold_parallel(path):
-        arrivals.add(path)
-        try:
-            barrier.wait()
-            if len(arrivals) == 3:
-                overlapped.set()
-        except threading.BrokenBarrierError:
-            pass
-
-    with serve(request_log, hold_tail if streaming else None, gzip_document=compressed, parallel=hold_parallel,
+    with serve(request_log, hold_tail if streaming else None, gzip_document=compressed,
                hold_script=hold_script if links else None) as metadata:
         port = int(metadata.split()[0])
         origin = f'http://10.0.2.2:{port}'
@@ -413,21 +442,7 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             final = feed
             print('PASS: observed feed cards painted initially and after scrolling')
         if 'WebCore parallel resources ready' in startup:
-            parallel_url = origin + '/parallel'
-            navigate(final, parallel_url)
-            wait_for('Browser: WebCore painted ' + parallel_url)
-            trace = serial.read_text(errors='replace').rsplit('WebCore ordinary HTML route passed', 1)[-1]
-            if not overlapped.is_set() or any(request_log.count(path) != 1 for path in arrivals | {'/finish.js'}):
-                raise AssertionError(f'Expected three simultaneous requests without retries: {request_log}')
-            if 'WebCore speculative started=4 reused=4 ' not in trace:
-                raise AssertionError(f'Parallel resources were not all reused: {trace[-800:]}')
-            time.sleep(1)
-            command(f'screendump "{work}/parallel.ppm"', 1)
-            pixels = (work / 'parallel.ppm').read_bytes().split(b'\n', 3)[-1]
-            if bytes.fromhex('318c67') * 240 not in pixels:
-                raise AssertionError('Stylesheets and deferred script did not render together')
-            print('PASS: three concurrent requests and a queued script were each reused once')
-            final = parallel_url
+            final = check_parallel(final)
         if 'WebCore style-pass ' in log:
             containers = origin + '/containers'
             navigate(final, containers)

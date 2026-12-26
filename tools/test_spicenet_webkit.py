@@ -25,8 +25,11 @@ def main():
     parser.add_argument('--timeout', type=int, default=900)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--frontend-input', action='store_true', help='Test the SDL desktop shortcut under xvfb-run')
+    mode.add_argument('--parallel-only', action='store_true', help='Check concurrent WebCore loading on a cold navigation')
     mode.add_argument('--interactive', action='store_true', help='Open QEMU for manual browsing')
     args = parser.parse_args()
+    if args.parallel_only and args.builtin:
+        parser.error('--parallel-only requires WebCore')
     if args.frontend_input and args.builtin:
         parser.error('--frontend-input tests the WebKit desktop')
     pointer = 'virtio-tablet-device' if args.interactive or args.frontend_input else 'virtio-mouse-device'
@@ -85,7 +88,8 @@ def main():
                     time.sleep(.2)
                 frontend = QemuX11Input(640, 480, process.pid, absolute_motion=True)
             verify_preview(process, work, serial, deadline, standalone=True,
-                           builtin=args.builtin is not None, installed=args.installed is not None, frontend=frontend)
+                           builtin=args.builtin is not None, installed=args.installed is not None, frontend=frontend,
+                           parallel_only=args.parallel_only)
         finally:
             if frontend:
                 frontend.close()

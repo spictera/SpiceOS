@@ -268,6 +268,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	if (previewStream) {
 		previewStream->publishLinks(session, documentURL);
 		previewStream->speculate(budget, documentURL);
+		budget.startWorkers();
 		JSC::LLInt::pagePoll = NavigationBudget::scriptPoll;
 	}
 #if defined(SPICEOS_EXPERIMENTAL_FEED)
@@ -288,12 +289,14 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		std::get<PageConfiguration::LocalMainFrameCreationParameters>(configuration.mainFrameCreationParameters).effectiveSandboxFlags.remove(SandboxFlag::Scripts);
 #ifdef SPICEOS_LIVE_BROWSER
 	auto configured = NavigationBudget::now();
+	budget.reportWorkers();
 	if (cancelled())
 		return nullptr;
 #endif
 	Ref page = Page::create(WTF::move(configuration));
 #ifdef SPICEOS_LIVE_BROWSER
 	auto created = NavigationBudget::now();
+	budget.reportWorkers();
 #endif
 	page->settings().setScriptEnabled(fetchDocument && !plain);
 	page->settings().setLoadsImagesAutomatically(!plain);
@@ -311,6 +314,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	frame->init();
 #ifdef SPICEOS_LIVE_BROWSER
 	auto initialized = NavigationBudget::now();
+	budget.reportWorkers();
 	if (cancelled())
 		return nullptr;
 #endif
@@ -326,6 +330,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	profile.phase("frame");
 #ifdef SPICEOS_LIVE_BROWSER
 	auto frameReady = NavigationBudget::now();
+	budget.reportWorkers();
 	if (fetchDocument && !plain) 
 	{
 		printf("WebCore frame ms configure=%lu create=%lu init=%lu begin=%lu\n",
@@ -346,6 +351,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 			auto start = NavigationBudget::now();
 			auto waiting = budget.spent;
 			writer.insertDataSynchronously(html.substringSharingImpl(pos, count));
+			budget.reportWorkers();
 			slices.record(pos, NavigationBudget::now() - start, budget.spent - waiting);
 			pos += count;
 		}
