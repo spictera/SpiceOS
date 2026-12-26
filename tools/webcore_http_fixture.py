@@ -221,11 +221,13 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
     routes['/parallel'] = ('text/html; charset=utf-8',
                            b'<!doctype html><head><link rel="stylesheet" href="/first.css">'
                            b'<link rel="stylesheet" href="/second.css">'
-                           b'<script defer src="/ready.js"></script></head>'
+                           b'<script defer src="/ready.js"></script>'
+                           b'<script defer src="/finish.js"></script></head>'
                            b'<body><div id="box"></div></body>')
     routes['/first.css'] = ('text/css', gzip.compress(b'#box{height:80px;background:#d34458}', mtime=0))
     routes['/second.css'] = ('text/css', gzip.compress(b'#box.ready{background:#318c67}', mtime=0))
-    routes['/ready.js'] = ('text/javascript', b'document.getElementById("box").className="ready";')
+    routes['/ready.js'] = ('text/javascript', b'window.readyClass="ready";')
+    routes['/finish.js'] = ('text/javascript', b'document.getElementById("box").className=window.readyClass;')
     routes['/containers'] = ('text/html; charset=utf-8',
                              b'<!doctype html><style>body{margin:0}section{container-type:inline-size}'
                              b'div{height:60px;background:#9c4cba}'

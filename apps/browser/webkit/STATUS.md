@@ -2646,3 +2646,22 @@ less work at two boundaries and do not establish an overall speedup.
 
 Run the combined installed image with
 `make -f tools/spicenet_harts.mk run-harts SPICENET_DIR=build/spicenet/alloc HARTS=4 DISK_IMAGE=build/spicenet/desktop-share.img`.
+
+### Rolling parallel resource loading
+
+The head scanner queues up to eight eligible same-origin URLs, with stylesheets
+first. Three workers can fetch concurrently, leaving a fourth connection for
+demand loads. When WebCore takes a validated response, the renderer reuses
+that slot for the next URL. Demand loads remove matching queued entries.
+The backlog holds URLs only. WebCore still controls script execution order.
+
+The focused four-hart QEMU test held two stylesheets and a deferred script
+until all three arrived. A fourth deferred script used the first script's
+result to turn the test box green. The screenshot passed, each resource was
+requested once, and the renderer reported four reuses and 24 ms of worker
+wait. Cold navigation took 17.806 s including 9.666 s of frame setup and
+7.634 s of parsing and script work. This local test does not measure a
+gp.se speedup. The live benchmark ended before navigation.
+
+Run the tested image with
+`make -f tools/spicenet_harts.mk run-harts SPICENET_DIR=build/spicenet/alloc HARTS=4 DISK_IMAGE=build/spicenet/desktop-fast.img`.

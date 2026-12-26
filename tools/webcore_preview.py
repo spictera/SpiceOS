@@ -417,16 +417,16 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             navigate(final, parallel_url)
             wait_for('Browser: WebCore painted ' + parallel_url)
             trace = serial.read_text(errors='replace').rsplit('WebCore ordinary HTML route passed', 1)[-1]
-            if not overlapped.is_set() or any(request_log.count(path) != 1 for path in arrivals):
+            if not overlapped.is_set() or any(request_log.count(path) != 1 for path in arrivals | {'/finish.js'}):
                 raise AssertionError(f'Expected three simultaneous requests without retries: {request_log}')
-            if 'WebCore speculative started=3 reused=3 ' not in trace:
+            if 'WebCore speculative started=4 reused=4 ' not in trace:
                 raise AssertionError(f'Parallel resources were not all reused: {trace[-800:]}')
             time.sleep(1)
             command(f'screendump "{work}/parallel.ppm"', 1)
             pixels = (work / 'parallel.ppm').read_bytes().split(b'\n', 3)[-1]
             if bytes.fromhex('318c67') * 240 not in pixels:
                 raise AssertionError('Stylesheets and deferred script did not render together')
-            print('PASS: two stylesheets and one deferred script overlapped and were reused once')
+            print('PASS: three concurrent requests and a queued script were each reused once')
             final = parallel_url
         if 'WebCore style-pass ' in log:
             containers = origin + '/containers'
