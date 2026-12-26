@@ -186,17 +186,13 @@ static int Fetch(const char* url, char** body, HttpResult* result, HttpPrefix pr
 	transport.speculative = speculative;
 	transport.deadline = Now() + (speculative ? 6000 : 45000);
 
-	size_t capacity = 0, encodedCapacity = 0;
+	size_t capacity = 0;
 	int e = ReserveBuffer(&transport, 0, &transport.body, &capacity, HTTP_BODY_LIMIT);
-	if (!e)
-		e = ReserveBuffer(&transport, 1, &transport.encoded, &encodedCapacity, HTTP_ENCODED_LIMIT);
 	if (!e)
 	{
 		HttpTransport io = {
 			.context          = &transport,
 			.subresource      = 1,
-			.encoded          = (unsigned char*)transport.encoded,
-			.encoded_capacity = encodedCapacity,
 			.connect          = Connect,
 			.read             = Read,
 			.write            = Write,
