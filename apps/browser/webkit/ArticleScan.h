@@ -39,9 +39,9 @@ public:
 			if (address.length() && address.length() < HTTP_URL_SIZE)
 				budget.speculate(reinterpret_cast<const char*>(origin.data()), reinterpret_cast<const char*>(address.data()), script);
 		};
-		for (unsigned i = 0; i < sheetCount && budget.started < budget.maxFetches; ++i)
+		for (unsigned i = 0; i < sheetCount && budget.queued < budget.maxQueued; ++i)
 			start(sheets[i], false);
-		for (unsigned i = 0; i < scriptCount && budget.started < budget.maxFetches; ++i)
+		for (unsigned i = 0; i < scriptCount && budget.queued < budget.maxQueued; ++i)
 			start(scripts[i], true);
 	}
 #if defined(SPICEOS_EXPERIMENTAL_FEED)
