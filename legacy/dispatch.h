@@ -121,6 +121,12 @@ typedef struct LegacyHostServices {
 	int      (*execve)         (void *owner, const char *path, char *const argv[], char *const envp[]);
 	int      (*getppid)        (void *owner);
 
+	/* Optional POSIX helpers used by the Linux personality. All may be NULL;
+	 * get_pid falls back to 1 when absent. */
+	int      (*rename_path)    (void *owner, const char *old_path, const char *new_path);
+	int64_t  (*get_random)     (void *owner, void *buffer, uint64_t length);
+	int      (*get_pid)        (void *owner);
+
 	/* lifecycle */
 
 	int      (*exit)           (void *owner, int code);

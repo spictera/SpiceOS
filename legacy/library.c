@@ -5,6 +5,7 @@
 #include "legacy_isa.h"
 #include "stack.h"
 #include "libraries/dos_library.h"
+#include "devices/virtio.entropy/entropy.h"
 #include <proto/exec.h>
 #include <exec/execbase.h>
 #include <exec/memory.h>
@@ -42,6 +43,7 @@
 #define LEGACY_MAX_LIBS         16u
 #define LEGACY_MAX_MAPPINGS     32u
 #define LEGACY_HOST_HANDLE_BASE 0x100u
+#define HOST_DIR_BASE           0x1000
 #define LEGACY_PIPE_CAPACITY    (4u * 1024u)
 #define LEGACY_PIPE_BASE        0x800u
 
@@ -130,7 +132,8 @@ static void LockLegacy(void)
 		WaitWord(&legacy_lock, 1u);
 }
 static void LegacyGuestTask(void);
-static int LegacyLoadImage(LegacyCompartment_t *compartment, const char *path, uint32_t requested_personality, int *status);
+static int LegacyLoadImage(LegacyCompartment_t *compartment, const char *path,
+	uint32_t requested_personality, uint32_t argc, const char *const *argv, int *status);
 static LegacyPipe_t *HostPipeFor(LegacyHostState_t *state, int handle, int *is_write);
 static void UnlockLegacy(void)
 {
@@ -345,7 +348,7 @@ static int HostOpenFile(void *owner, const char *path, uint32_t mode)
 {
 	LegacyHostState_t *state = (LegacyHostState_t *)owner;
 	DOSLibrary_t *dos = LegacyDos(state);
-	if (!dos || state->file_count >= LEGACY_MAX_FILES)
+	if (!dos)
 		return -1;
 	uint32_t flags;
 	switch (mode)
@@ -356,6 +359,11 @@ static int HostOpenFile(void *owner, const char *path, uint32_t mode)
 		case 3: flags = DOS_OPEN_WRITE | DOS_OPEN_CREATE | DOS_OPEN_APPEND; break;
 		default: return -1;
 	}
+	int slot = -1;
+	for (uint32_t i = 0; i < state->file_count; i++)
+		if (!state->files[i]) { slot = (int)i; break; }
+	if (slot < 0 && state->file_count >= LEGACY_MAX_FILES)
+		return -1;
 	DOSFile_t *file;
 	if (dos->library.version >= DOS_FLAGS_LIBRARY_VERSION)
 	{
@@ -368,8 +376,10 @@ static int HostOpenFile(void *owner, const char *path, uint32_t mode)
 			(mode == 1 ? DOS_MODE_WRITE : DOS_MODE_APPEND));
 	if (!file)
 		return -1;
-	state->files[state->file_count++] = file;
-	return (int)(state->file_count - 1u);
+	if (slot < 0)
+		slot = (int)state->file_count++;
+	state->files[slot] = file;
+	return slot;
 }
 
 static DOSFile_t *HostFile(LegacyHostState_t *state, int handle)
@@ -443,6 +453,17 @@ static int HostCloseFile(void *owner, int handle)
 {
 	LegacyHostState_t *state = (LegacyHostState_t *)owner;
 	DOSLibrary_t *dos = LegacyDos(state);
+	if (dos && handle >= HOST_DIR_BASE &&
+		(uint32_t)(handle - HOST_DIR_BASE) < state->directory_count)
+	{
+		uint32_t index = (uint32_t)(handle - HOST_DIR_BASE);
+		DOSDirectory_t *directory = state->directories[index];
+		if (!directory)
+			return -1;
+		int result = dos->CloseDir(directory);
+		state->directories[index] = 0;
+		return result;
+	}
 	DOSFile_t *file = HostFile(state, handle);
 	if (!dos || !file)
 	{
@@ -485,19 +506,25 @@ static int HostDeleteDir(void *owner, const char *path)
 
 /* Directory handles are indices into the state's directory table; the guest
  * receives HOST_DIR_BASE + index so they cannot collide with file handles. */
-#define HOST_DIR_BASE 0x1000
 
 static int HostOpenDir(void *owner, const char *path)
 {
 	LegacyHostState_t *state = (LegacyHostState_t *)owner;
 	DOSLibrary_t *dos = LegacyDos(state);
-	if (!dos || state->directory_count >= LEGACY_MAX_FILES)
+	if (!dos)
+		return -1;
+	int slot = -1;
+	for (uint32_t i = 0; i < state->directory_count; i++)
+		if (!state->directories[i]) { slot = (int)i; break; }
+	if (slot < 0 && state->directory_count >= LEGACY_MAX_FILES)
 		return -1;
 	DOSDirectory_t *directory = dos->OpenDir(path);
 	if (!directory)
 		return -1;
-	state->directories[state->directory_count++] = directory;
-	return (int)(HOST_DIR_BASE + state->directory_count - 1u);
+	if (slot < 0)
+		slot = (int)state->directory_count++;
+	state->directories[slot] = directory;
+	return HOST_DIR_BASE + slot;
 }
 
 static int HostReadDir(void *owner, int handle, char *name, size_t capacity)
@@ -550,12 +577,47 @@ static int HostGetCurrentDir(void *owner, char *buffer, size_t capacity)
 	DOSLibrary_t *dos = LegacyDos(state);
 	return dos ? dos->GetCurrentDir(buffer, capacity) : -1;
 }
+_Static_assert(SPICE_FS_PERM_READ == 0x01 && SPICE_FS_PERM_UPDATE == 0x04 && SPICE_FS_PERM_EXECUTE == 0x10,
+	"Linux faccessat permission mapping must match SpiceFS");
+
 static int HostCheckAccess(void *owner, const char *path, uint8_t permissions)
 {
 	LegacyHostState_t *state = (LegacyHostState_t *)owner;
 	DOSLibrary_t *dos = LegacyDos(state);
 	return dos && dos->library.version >= DOS_ACCESS_LIBRARY_VERSION ?
 		dos->CheckAccess(path, permissions) : -1;
+}
+
+static int HostRenamePath(void *owner, const char *old_path, const char *new_path)
+{
+	LegacyHostState_t *state = (LegacyHostState_t *)owner;
+	DOSLibrary_t *dos = LegacyDos(state);
+	if (!dos || dos->library.version < DOS_MOVE_LIBRARY_VERSION || !dos->MovePaths)
+		return -1;
+	SpiceFSMove_t move;
+	size_t old_len = strlen(old_path);
+	size_t new_len = strlen(new_path);
+	if (old_len >= sizeof(move.source) || new_len >= sizeof(move.destination))
+		return -1;
+	memcpy(move.source, old_path, old_len + 1);
+	memcpy(move.destination, new_path, new_len + 1);
+	return dos->MovePaths(&move, 1);
+}
+
+static int64_t HostGetRandom(void *owner, void *buffer, uint64_t length)
+{
+	(void)owner;
+	if (!buffer || length == 0)
+		return 0;
+	if (length > VIRTIO_RNG_MAX_READ)
+		length = VIRTIO_RNG_MAX_READ;
+	return VirtioRNGRead((uint8_t *)buffer, (size_t)length);
+}
+
+static int HostGetPid(void *owner)
+{
+	LegacyHostState_t *state = (LegacyHostState_t *)owner;
+	return state->compartment->pid;
 }
 static int HostExit(void *owner, int code)
 {
@@ -889,7 +951,10 @@ static int HostExecve(void *owner, const char *path, char *const argv[], char *c
 	void *old_allocation = compartment->allocation;
 	uint32_t old_size = compartment->arena_size;
 	int load_status = 0;
-	if (!LegacyLoadImage(compartment, path, compartment->personality, &load_status))
+	uint32_t argc = 0;
+	if (argv)
+		while (argc < LEGACY_MAX_ARGS && argv[argc]) argc++;
+	if (!LegacyLoadImage(compartment, path, compartment->personality, argc, (const char *const *)argv, &load_status))
 	{
 		compartment->arena = old_arena;
 		compartment->allocation = old_allocation;
@@ -897,6 +962,9 @@ static int HostExecve(void *owner, const char *path, char *const argv[], char *c
 		compartment->state = (int32_t)saved_state;
 		return -LINUX_ENOENT;
 	}
+	memset(compartment->mappings, 0, sizeof(compartment->mappings));
+	state->heap_cursor = (compartment->image_high - LEGACY_BASE_ADDRESS + 15u) & ~15u;
+	state->map_cursor = 0;
 	if (old_allocation) FreeVec(old_allocation);
 	compartment->state = (int32_t)saved_state;
 	return 0;
@@ -940,6 +1008,9 @@ static LegacyHostServices_t MakeServices(LegacyHostState_t *state)
 	services.wait4           = HostWait4;
 	services.execve          = HostExecve;
 	services.getppid         = HostGetPpid;
+	services.rename_path     = HostRenamePath;
+	services.get_random      = HostGetRandom;
+	services.get_pid         = HostGetPid;
 	services.exit            = HostExit;
 	services.owner           = state;
 	return services;
@@ -998,7 +1069,8 @@ static void LegacyGuestTask(void)
 
 /* --- public interface ---------------------------------------------------- */
 
-static int LegacyLoadImage(LegacyCompartment_t *compartment, const char *path, uint32_t requested_personality, int *status)
+static int LegacyLoadImage(LegacyCompartment_t *compartment, const char *path,
+	uint32_t requested_personality, uint32_t argc, const char *const *argv, int *status)
 {
 	DOSLibrary_t *dos = (DOSLibrary_t *)OpenLibrary(DOS_LIBRARY_NAME, DOS_LIBRARY_VERSION);
 	if (!dos) 
@@ -1110,7 +1182,7 @@ static int LegacyLoadImage(LegacyCompartment_t *compartment, const char *path, u
 	auxv.phent = image.phdr_entry;
 	auxv.pagesz = LEGACY_PAGE_SIZE;
 	auxv.entry = image.entry;
-	compartment->cpu.x[2]        = LegacySetupStack(arena_base, arena_size, compartment->personality, 0, 0, &auxv);
+	compartment->cpu.x[2]        = LegacySetupStack(arena_base, arena_size, compartment->personality, argc, argv, &auxv);
 	if (!compartment->cpu.x[2])
 	{
 		FreeVec(allocation);
@@ -1160,7 +1232,9 @@ static LegacyCompartment_t *LegacyRun(const char *path, const LegacyRunOptions_t
 
 	int load_status = LEGACY_STATUS_EIO;
 	uint32_t requested_personality = options ? options->personality : LEGACY_PERSONALITY_AUTO;
-	if (!LegacyLoadImage(compartment, path, requested_personality, &load_status))
+	uint32_t argc = options ? options->argument_count : 0;
+	const char *const *argv = options ? options->arguments : 0;
+	if (!LegacyLoadImage(compartment, path, requested_personality, argc, argv, &load_status))
 	{
 		LockLegacy();
 		compartment->state = 0;
@@ -1169,11 +1243,9 @@ static LegacyCompartment_t *LegacyRun(const char *path, const LegacyRunOptions_t
 		return 0;
 	}
 
-	/* Arguments are not yet materialised for the guest; the startup stub
-	 * receives argc=0/argv=NULL. */
+	/* Linux _start reads argc/argv from the stack frame built above. */
 	compartment->cpu.x[10] = 0;
 	compartment->cpu.x[11] = 0;
-	(void)options;
 
 	if (!AddTask(&compartment->task, LegacyGuestTask, compartment->task_stack,
 		(int)sizeof(compartment->task_stack), 0))

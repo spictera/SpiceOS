@@ -25,12 +25,21 @@
  */
 
 /* asm-generic/unistd.h syscall numbers (RV32/ILP32). */
+#define LINUX_NR_GETCWD         17
+#define LINUX_NR_DUP            23
+#define LINUX_NR_DUP3           24
+#define LINUX_NR_FCNTL64        25
 #define LINUX_NR_IOCTL          29
 #define LINUX_NR_MKDIRAT        34
 #define LINUX_NR_UNLINKAT       35
-#define LINUX_NR_DUP            23
-#define LINUX_NR_DUP3           24
+#define LINUX_NR_RENAMEAT       38
+#define LINUX_NR_FACCESSAT      48
+#define LINUX_NR_CHDIR          49
 #define LINUX_NR_PIPE2          59
+#define LINUX_NR_RENAMEAT2      276
+#define LINUX_NR_GETRANDOM      278
+#define LINUX_NR_CLOCK_GETTIME64 403
+#define LINUX_NR_FACCESSAT2     439
 #define LINUX_NR_GETPPID        173
 #define LINUX_NR_KILL           129
 #define LINUX_NR_CLONE          220
@@ -110,7 +119,22 @@
 #define LINUX_ECHILD            10
 #define LINUX_EAGAIN            11
 #define LINUX_EPIPE             32
+#define LINUX_ERANGE            34
 #define LINUX_ENOTSUP           95
+
+/* fcntl(2) commands (minimal POSIX/musl subset). */
+#define LINUX_F_DUPFD           0
+#define LINUX_F_GETFD           1
+#define LINUX_F_SETFD           2
+#define LINUX_F_GETFL           3
+#define LINUX_F_SETFL           4
+#define LINUX_F_DUPFD_CLOEXEC   1030
+
+/* faccessat(2) mode bits. */
+#define LINUX_F_OK              0
+#define LINUX_X_OK              1
+#define LINUX_W_OK              2
+#define LINUX_R_OK              4
 
 /* poll(2) event bits used by the pipe read side. */
 #define LINUX_POLLIN            0x0001

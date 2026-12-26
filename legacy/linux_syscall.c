@@ -83,6 +83,184 @@ static void DispatchLinuxFile(uint32_t registers[32], const LegacyGuestMemory_t 
 
 	switch (number)
 	{
+		case LINUX_NR_GETCWD:
+		{
+			if (!services->get_current_dir)
+			{
+				SetLinuxErrno(registers, LINUX_ENOSYS);
+				break;
+			}
+			uint32_t size = a1;
+			if (size == 0)
+			{
+				SetLinuxErrno(registers, LINUX_EINVAL);
+				break;
+			}
+			char cwd[LINUX_PATH_LIMIT];
+			size_t cap = size < sizeof(cwd) ? size : sizeof(cwd);
+			int result = services->get_current_dir(services->owner, cwd, cap);
+			if (result < 0)
+			{
+				SetLinuxErrno(registers, result == -1 ? LINUX_ERANGE : LinuxErrnoFromHost(result));
+				break;
+			}
+			size_t length = 0;
+			while (length < cap && cwd[length]) length++;
+			if (length + 1 > cap)
+			{
+				SetLinuxErrno(registers, LINUX_ERANGE);
+				break;
+			}
+			if (!LegacyGuestTransferIn(guest, a0, cwd, length + 1))
+			{
+				SetLinuxErrno(registers, LINUX_EFAULT);
+				break;
+			}
+			SetLinuxResult(registers, (int64_t)(length + 1));
+			break;
+		}
+		case LINUX_NR_CHDIR:
+		{
+			if (!services->change_dir)
+			{
+				SetLinuxErrno(registers, LINUX_ENOSYS);
+				break;
+			}
+			if (!LegacyGuestCopyString(guest, a0, path, sizeof(path)))
+			{
+				SetLinuxErrno(registers, LINUX_EFAULT);
+				break;
+			}
+			int result = services->change_dir(services->owner, path);
+			if (result < 0) SetLinuxErrno(registers, LinuxErrnoFromHost(result));
+			else SetLinuxResult(registers, 0);
+			break;
+		}
+		case LINUX_NR_FACCESSAT:
+		case LINUX_NR_FACCESSAT2:
+		{
+			if ((int32_t)a0 != LINUX_AT_FDCWD)
+			{
+				SetLinuxErrno(registers, LINUX_EINVAL);
+				break;
+			}
+			if (!LegacyGuestCopyString(guest, a1, path, sizeof(path)))
+			{
+				SetLinuxErrno(registers, LINUX_EFAULT);
+				break;
+			}
+			if (a2 & ~(uint32_t)(LINUX_R_OK | LINUX_W_OK | LINUX_X_OK))
+			{
+				SetLinuxErrno(registers, LINUX_EINVAL);
+				break;
+			}
+			if (a2 == LINUX_F_OK)
+			{
+				if (services->stat_path)
+				{
+					uint32_t mode = 0; uint64_t size = 0;
+					int result = services->stat_path(services->owner, path, &mode, &size);
+					if (result < 0) SetLinuxErrno(registers, LinuxErrnoFromHost(result));
+					else SetLinuxResult(registers, 0);
+					break;
+				}
+				if (!services->check_access) { SetLinuxErrno(registers, LINUX_ENOSYS); break; }
+			}
+			if (!services->check_access)
+			{
+				SetLinuxErrno(registers, LINUX_ENOSYS);
+				break;
+			}
+			/* Map Linux R_OK/W_OK/X_OK to SPICE_FS_PERM_READ/UPDATE/EXECUTE. */
+			uint8_t permissions = 0;
+			if (a2 & LINUX_R_OK) permissions |= 0x01u;
+			if (a2 & LINUX_W_OK) permissions |= 0x04u;
+			if (a2 & LINUX_X_OK) permissions |= 0x10u;
+			int result = services->check_access(services->owner, path, permissions);
+			if (result < 0) SetLinuxErrno(registers, LinuxErrnoFromHost(result));
+			else SetLinuxResult(registers, 0);
+			break;
+		}
+		case LINUX_NR_RENAMEAT:
+		case LINUX_NR_RENAMEAT2:
+		{
+			if (!services->rename_path)
+			{
+				SetLinuxErrno(registers, LINUX_ENOSYS);
+				break;
+			}
+			uint32_t newdirfd = a2;
+			uint32_t newpath_addr = LinuxArg(registers, 13);
+			uint32_t flags = number == LINUX_NR_RENAMEAT2 ? LinuxArg(registers, 14) : 0;
+			if ((int32_t)a0 != LINUX_AT_FDCWD || (int32_t)newdirfd != LINUX_AT_FDCWD || flags != 0)
+			{
+				SetLinuxErrno(registers, LINUX_EINVAL);
+				break;
+			}
+			char new_path[LINUX_PATH_LIMIT];
+			if (!LegacyGuestCopyString(guest, a1, path, sizeof(path)) ||
+				!LegacyGuestCopyString(guest, newpath_addr, new_path, sizeof(new_path)))
+			{
+				SetLinuxErrno(registers, LINUX_EFAULT);
+				break;
+			}
+			int result = services->rename_path(services->owner, path, new_path);
+			if (result < 0) SetLinuxErrno(registers, LinuxErrnoFromHost(result));
+			else SetLinuxResult(registers, 0);
+			break;
+		}
+		case LINUX_NR_READLINKAT:
+		{
+			if ((int32_t)a0 != LINUX_AT_FDCWD)
+			{
+				SetLinuxErrno(registers, LINUX_EINVAL);
+				break;
+			}
+			if (!LegacyGuestCopyString(guest, a1, path, sizeof(path)))
+			{
+				SetLinuxErrno(registers, LINUX_EFAULT);
+				break;
+			}
+			/* SpiceFS has no symbolic links yet: report ENOENT when absent and
+			 * EINVAL when the path exists but is not a symlink. */
+			if (services->stat_path)
+			{
+				uint32_t mode = 0; uint64_t size = 0;
+				int result = services->stat_path(services->owner, path, &mode, &size);
+				if (result < 0)
+				{
+					SetLinuxErrno(registers, LinuxErrnoFromHost(result));
+					break;
+				}
+			}
+			SetLinuxErrno(registers, LINUX_EINVAL);
+			break;
+		}
+		case LINUX_NR_FCNTL64:
+		{
+			switch (a1)
+			{
+				case LINUX_F_GETFD:
+				case LINUX_F_SETFD:
+				case LINUX_F_GETFL:
+				case LINUX_F_SETFL:
+					SetLinuxResult(registers, 0);
+					break;
+				case LINUX_F_DUPFD:
+				case LINUX_F_DUPFD_CLOEXEC:
+					if (!services->dup2) { SetLinuxErrno(registers, LINUX_ENOSYS); break; }
+					{
+						int result = services->dup2(services->owner, (int)a0, -1);
+						if (result < 0) SetLinuxErrno(registers, -result);
+						else SetLinuxResult(registers, result);
+					}
+					break;
+				default:
+					SetLinuxErrno(registers, LINUX_EINVAL);
+					break;
+			}
+			break;
+		}
 		case LINUX_NR_OPENAT:
 		{
 			if (!services->open_file) 
@@ -331,35 +509,43 @@ static void DispatchLinuxFile(uint32_t registers[32], const LegacyGuestMemory_t 
 				break;
 			}
 			/* The dispatcher does not know whether `handle` is a directory or a
-			 * file; the host read_dir returns <0 -> ENOTDIR for a non-directory. */
-			uint8_t record[64];
+			 * file; the host read_dir returns <0 -> ENOTDIR for a non-directory.
+			 * Size the record buffer for the maximum LINUX_PATH_LIMIT name plus
+			 * header (19 bytes), NUL, and 8-byte alignment. */
+			uint8_t record[288];
 			uint32_t written = 0;
+			uint64_t entry_index = 1;
 			int error = 0;
 			for (;;)
 			{
-				if (written + sizeof(record) + 8 > count) break;
+				if (written + 32 > count) break;
 				char name[LINUX_PATH_LIMIT];
 				int has_entry = services->read_dir(services->owner, handle, name, sizeof(name));
 				if (has_entry < 0) { if (written == 0) error = LinuxErrnoFromHost(has_entry); break; }
 				if (has_entry == 0) break;
 				uint32_t name_length = 0;
-				while (name[name_length]) name_length++;
+				while (name[name_length] && name_length + 1 < sizeof(name)) name_length++;
 				/* struct linux_dirent64: u64 d_ino; s64 d_off; u16 d_reclen;
 				 * u8 d_type; char d_name[]; (NUL-terminated, 8-byte aligned). */
 				uint32_t record_length = (19u + name_length + 1u + 7u) & ~7u;
-				if (written + record_length > count) break;
-				uint8_t *out = record;
-				for (unsigned i = 0; i < 19u; i++) out[i] = 0;
-				out[16] = (uint8_t)(record_length);
-				out[17] = (uint8_t)(record_length >> 8);
-				out[18] = LINUX_DT_UNKNOWN;
-				for (uint32_t i = 0; i < name_length; i++) out[19 + i] = (uint8_t)name[i];
-				out[19 + name_length] = 0;
-				for (uint32_t i = record_length; i < sizeof(record); i++) out[i] = 0;
-				if (!LegacyGuestTransferIn(guest, buffer + written, out, record_length))
+				if (record_length > sizeof(record) || written + record_length > count)
+				{
+					if (written == 0) error = LINUX_EINVAL;
+					break;
+				}
+				memset(record, 0, record_length);
+				record[0] = (uint8_t)entry_index;
+				record[1] = (uint8_t)(entry_index >> 8);
+				record[8] = (uint8_t)entry_index;
+				record[9] = (uint8_t)(entry_index >> 8);
+				record[16] = (uint8_t)(record_length);
+				record[17] = (uint8_t)(record_length >> 8);
+				record[18] = LINUX_DT_UNKNOWN;
+				memcpy(record + 19, name, name_length);
+				entry_index++;
+				if (!LegacyGuestTransferIn(guest, buffer + written, record, record_length))
 				{ error = LINUX_EFAULT; break; }
 				written += record_length;
-				if (written + 32 > count) break;
 			}
 			if (error) SetLinuxErrno(registers, error);
 			else SetLinuxResult(registers, (int64_t)written);
@@ -492,8 +678,43 @@ static void DispatchLinuxProcess(uint32_t registers[32], const LegacyGuestMemory
 			break;
 		case LINUX_NR_GETPID:
 		case LINUX_NR_GETTID:
-			SetLinuxResult(registers, 1);
+			SetLinuxResult(registers, services->get_pid ? services->get_pid(services->owner) : 1);
 			break;
+		case LINUX_NR_GETRANDOM:
+		{
+			if (!services->get_random)
+			{
+				SetLinuxErrno(registers, LINUX_ENOSYS);
+				break;
+			}
+			uint32_t length = a1;
+			if (length > 4096u) length = 4096u;
+			uint8_t temporary[256];
+			uint32_t produced = 0;
+			while (produced < length)
+			{
+				uint32_t chunk = length - produced;
+				if (chunk > sizeof(temporary)) chunk = sizeof(temporary);
+				int64_t n = services->get_random(services->owner, temporary, chunk);
+				if (n <= 0)
+				{
+					if (produced == 0)
+					{
+						SetLinuxErrno(registers, LINUX_EIO);
+						return;
+					}
+					break;
+				}
+				if (!LegacyGuestTransferIn(guest, a0 + produced, temporary, (uint64_t)n))
+				{
+					SetLinuxErrno(registers, LINUX_EFAULT);
+					return;
+				}
+				produced += (uint32_t)n;
+			}
+			SetLinuxResult(registers, produced);
+			break;
+		}
 		case LINUX_NR_GETUID:
 		case LINUX_NR_GETEUID:
 			SetLinuxResult(registers, 1000);
@@ -537,6 +758,7 @@ static void DispatchLinuxProcess(uint32_t registers[32], const LegacyGuestMemory
 			break;
 		}
 		case LINUX_NR_CLOCK_GETTIME:
+		case LINUX_NR_CLOCK_GETTIME64:
 		case LINUX_NR_GETTIMEOFDAY:
 		case LINUX_NR_NANOSLEEP:
 			/* No wall-clock bridge yet; report zeroed time so libc startup does
@@ -545,7 +767,7 @@ static void DispatchLinuxProcess(uint32_t registers[32], const LegacyGuestMemory
 			uint8_t zeros[16];
 			memset(zeros, 0, sizeof(zeros));
 			uint32_t address = a1;
-			uint32_t size = number == LINUX_NR_GETTIMEOFDAY ? 8u : 8u;
+			uint32_t size = number == LINUX_NR_CLOCK_GETTIME64 ? 16u : 8u;
 			if (number == LINUX_NR_NANOSLEEP)
 			{
 				SetLinuxResult(registers, 0);
@@ -761,6 +983,14 @@ int LinuxDispatchSyscall(uint32_t registers[32], const LegacyGuestMemory_t *gues
 	uint32_t number = LinuxArg(registers, 17); /* a7 */
 	switch (number)
 	{
+		case LINUX_NR_GETCWD:
+		case LINUX_NR_CHDIR:
+		case LINUX_NR_FACCESSAT:
+		case LINUX_NR_FACCESSAT2:
+		case LINUX_NR_RENAMEAT:
+		case LINUX_NR_RENAMEAT2:
+		case LINUX_NR_READLINKAT:
+		case LINUX_NR_FCNTL64:
 		case LINUX_NR_OPENAT:
 		case LINUX_NR_CLOSE:
 		case LINUX_NR_READ:
@@ -786,8 +1016,10 @@ int LinuxDispatchSyscall(uint32_t registers[32], const LegacyGuestMemory_t *gues
 		case LINUX_NR_RT_SIGPROCMASK:
 		case LINUX_NR_UNAME:
 		case LINUX_NR_CLOCK_GETTIME:
+		case LINUX_NR_CLOCK_GETTIME64:
 		case LINUX_NR_GETTIMEOFDAY:
 		case LINUX_NR_NANOSLEEP:
+		case LINUX_NR_GETRANDOM:
 		case LINUX_NR_IOCTL:
 		case LINUX_NR_FSTAT:
 		case LINUX_NR_FSTATAT:

@@ -339,6 +339,33 @@ static int Step(LegacyCpu_t *cpu, const LegacyBus_t *bus, uint32_t insn)
 					return LEGACY_STEP_YIELD;
 				}
 			}
+			/* Zicntr read-only counters (cycle/time/instret, low and high).
+			 * Writes to these CSRs (nonzero rs1/uimm for CSRRS/CSRRC, or any
+			 * CSRRW/CSRRWI) are illegal per the RISC-V privileged spec. */
+			if (f3 == 2 || f3 == 3 || f3 == 6 || f3 == 7)
+			{
+				uint32_t csr = (insn >> 20) & 0xFFFu;
+				if (rs1 != 0)
+					return LEGACY_STEP_ILLEGAL;
+				uint32_t value;
+				switch (csr)
+				{
+					case 0xC00u: /* cycle */
+					case 0xC01u: /* time */
+					case 0xC02u: /* instret */
+						value = (uint32_t)cpu->instructions;
+						break;
+					case 0xC80u: /* cycleh */
+					case 0xC81u: /* timeh */
+					case 0xC82u: /* instreth */
+						value = (uint32_t)(cpu->instructions >> 32);
+						break;
+					default:
+						return LEGACY_STEP_ILLEGAL;
+				}
+				Wr(cpu, rd, value);
+				break;
+			}
 			return LEGACY_STEP_ILLEGAL;
 		}
 		default:
