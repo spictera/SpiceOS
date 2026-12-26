@@ -101,6 +101,8 @@ def main():
     app = output / 'app.o'
     main = 'apps/browser/webkit/renderer_main.c' if args.renderer else 'tools/test_newlib_application.c'
     defines = [] if args.renderer else ['-DSPICEOS_WEBCORE_TEST']
+    if args.profile:
+        defines.append('-DSPICEOS_WEBCORE_PROFILE')
     checked([sdk / 'clang', *FLAGS, '-mno-relax', '-fPIC', '-nostdinc',
              '-I', sysroot / 'include', '-I', ROOT, '-isystem', Path(resources) / 'include',
              *defines, '-c', ROOT / main, '-o', app],
@@ -124,7 +126,7 @@ def main():
             checked([sdk / 'llvm-ar', 'rcsT', archive, *objects], f'archive-{target}')
             object_archives.append(archive)
         checked([sdk / 'clang++', *FLAGS, '-mno-relax', '-nostdlib', '-static', '-fPIC',
-                 *(['-Wl,--wrap=spiceOSFetchURL', font_wrapper()] if args.renderer else []),
+                 *(['-Wl,--wrap=spiceOSFetchURL,--wrap=SpiceOSNewlibAllocVec,--wrap=SpiceOSNewlibFreeVec', font_wrapper()] if args.renderer else []),
                  *(['-Wl,--wrap=_realloc_r,--wrap=BrowserGzipDecode'] if args.profile else []),
                  *(completion_wrappers() if args.profile else []),
                  '-fuse-ld=lld', '-T', ROOT / 'apps/common/program.ld',

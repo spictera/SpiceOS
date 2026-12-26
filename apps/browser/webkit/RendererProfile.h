@@ -70,7 +70,11 @@ extern "C" int __wrap_spiceOSFetchURL(const char* url, char** body, HttpResult* 
 #include "CompletionProfile.h"
 #endif
 
+extern "C" unsigned rendererCacheHits, rendererCacheMisses;
+
 class RendererProfile {
+	unsigned hits = __atomic_load_n(&rendererCacheHits, __ATOMIC_RELAXED);
+	unsigned misses = __atomic_load_n(&rendererCacheMisses, __ATOMIC_RELAXED);
 #ifdef SPICEOS_COMPLETION_PROFILE
 	CompletionProfile::Snapshot stages;
 #endif
@@ -90,6 +94,7 @@ public:
 		unsigned count = __atomic_load_n(&reallocCalls, __ATOMIC_RELAXED) - calls;
 		unsigned moved = __atomic_load_n(&reallocMoves, __ATOMIC_RELAXED) - moves;
 		RendererProfile next;
+		printf("WebCore allocations %s reused=%u exec=%u\n", label, next.hits - hits, next.misses - misses);
 		printf("WebCore profile %s ms=%lu realloc=%u moved=%u realloc_us=%lu requests=%u fetch_ms=%lu gzip_calls=%u gzip_ms=%lu shared_bytes=%zu\n",
 			label, elapsed, count, moved, next.reallocating - reallocating, fetchCount - requests, fetchTime - fetching, next.decodes - decodes, next.decoding - decoding, next.shared - shared);
 #ifdef SPICEOS_COMPLETION_PROFILE

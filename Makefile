@@ -598,6 +598,8 @@ test-browser-runtime:
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -Wall -Wextra -pthread -fsanitize=address,undefined -g -O1 tools/test_browser_runtime.c -o build/tests/test-browser-runtime
 	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-browser-runtime
+	$(HOST_CC) -std=c11 -Wall -Wextra -pthread -fsanitize=address,undefined -g -O1 tools/test_renderer_cache.c -o build/tests/test-renderer-cache
+	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-renderer-cache
 
 test-lvgl-memory:
 	mkdir -p build/tests

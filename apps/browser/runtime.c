@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdarg.h>
 #include "allocator_stats.h"
+#include "allocation_cache.h"
 
 #ifdef BROWSER_ALLOCATOR_HOST_TEST
 	extern void *BrowserTestAllocVec(size_t);
@@ -27,43 +28,13 @@ typedef struct __attribute__((aligned(16))) Allocation {
 enum { 
 	CACHE_QUANTUM = 16, 
 	CACHE_MAX     = 2048, 
-	CACHE_BINS    = CACHE_MAX / CACHE_QUANTUM, 
-	CACHE_LIMIT   = 8 
+	CACHE_BINS    = CACHE_MAX / CACHE_QUANTUM
 };
 
-/* Each occupied bit reserves one pointer slot until its consumer has
- * copied the capability. Only published slots have a ready bit. */
-typedef struct {
-	unsigned occupied,ready;
-	Allocation *slots[CACHE_LIMIT];
-} CacheBin;
 static CacheBin cached[CACHE_BINS];
-_Static_assert(CACHE_LIMIT < sizeof(unsigned)*8, "Cache mask overflow");
-_Static_assert(__atomic_always_lock_free(sizeof(unsigned),0), "Cache needs lock-free masks");
 typedef uint64_t RuntimeWord __attribute__((may_alias));
 extern void uart_puts(const char *);
 int errno;
-
-/* Try each candidate at most once. A preempted task holds only its
- * own slot and cannot prevent other allocations or releases. */
-static Allocation *TakeCached(CacheBin *bin)
-{
-	unsigned candidates = __atomic_load_n(&bin->ready,__ATOMIC_RELAXED);
-	while(candidates)
-	{
-		unsigned slot = __builtin_ctz(candidates);
-		unsigned bit = 1u << slot;
-		if(__atomic_fetch_and(&bin->ready,~bit,__ATOMIC_ACQUIRE) & bit)
-		{
-			Allocation *a = bin->slots[slot];
-			bin->slots[slot] = NULL;
-			__atomic_fetch_and(&bin->occupied,~bit,__ATOMIC_RELEASE);
-			return a;
-		}
-		candidates &= ~bit;
-	}
-	return NULL;
-}
 
 static void Clear(void *p,size_t n)
 {
@@ -143,19 +114,12 @@ void free(void *p)
 	if(a->capacity && a->capacity <= CACHE_MAX && a->capacity % CACHE_QUANTUM == 0)
 	{
 		CacheBin *bin = &cached[a->capacity/CACHE_QUANTUM-1];
-		unsigned candidates = ((1u << CACHE_LIMIT)-1) & ~__atomic_load_n(&bin->occupied,__ATOMIC_RELAXED);
-		while(candidates)
+		unsigned slot = ReserveCached(bin);
+		if(slot != CACHE_LIMIT)
 		{
-			unsigned slot = __builtin_ctz(candidates);
-			unsigned bit = 1u << slot;
-			if(!(__atomic_fetch_or(&bin->occupied,bit,__ATOMIC_ACQUIRE) & bit))
-			{
-				Clear(p,a->capacity);
-				bin->slots[slot] = a;
-				__atomic_fetch_or(&bin->ready,bit,__ATOMIC_RELEASE);
-				return;
-			}
-			candidates &= ~bit;
+			Clear(p,a->capacity);
+			PublishCached(bin,slot,a);
+			return;
 		}
 	}
 	Release(a);

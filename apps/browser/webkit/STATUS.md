@@ -2734,3 +2734,27 @@ reused once, and the final pixel check passed. Worker wait rounded to 0 ms.
 The renderer-driven refill had delayed the fourth request by eight seconds
 and failed the barrier. Cold paint took 18.481 s versus 18.659 s in those
 single runs. These measurements establish overlap. Overall speedup remains unmeasured.
+
+### WebCore small allocation reuse
+
+The resident renderer now reuses exact-size newlib backend allocations
+using the browser's lock-free cache slots. Each bin stores up to eight
+original Exec capabilities. Sizes 64 through 127 and 135 through 511
+in steps of eight for the latter range cover small and word-sized payloads
+after newlib's 63-byte allowance. The table occupies 16,128 bytes on
+purecap and retains at most 172,928 bytes of blocks. Allocation failure
+drains available slots before retrying. Profiling builds log reuse and
+backend misses by phase. Run `make test-browser-runtime` for host checks.
+
+With no concurrent build, sequential four-hart QEMU runs of the 223-byte
+parallel fixture measured 18.243 s to paint for the control and 16.895 s
+with reuse. Frame setup went from 10.383 s to 9.801 s. Parsing and scripts
+went from 7.186 s to 6.558 s. The updated build reused 10,551 allocations
+during parser insertion and 2,265 during frame setup. All four responses
+were reused and the pixel check passed. The first style pass still took
+4.675 s. Renderer startup before navigation varied from 30.514 s to
+33.105 s in this pair. Another cache run painted in 13.576 s after
+26.613 s startup. These are local fixture observations and timing varies.
+
+The tested profiling image is `build/spicenet/cache/desktop.img` with
+the kernel in `build/spicenet/lazy/harts-4`.

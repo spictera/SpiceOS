@@ -2,6 +2,7 @@
 #include <exec/execbase.h>
 #include <proto/exec.h>
 #include "session.h"
+#include "RendererCache.h"
 
 extern int RunWebCoreRenderer(WebCoreSession *);
 
@@ -19,7 +20,9 @@ static int RendererMain(int argc, char **argv)
 	(void)argc;
 	(void)argv;
 	AddLibrary(&renderer.library);
-	return RunWebCoreRenderer(&session);
+	int result = RunWebCoreRenderer(&session);
+	TrimRendererCache();
+	return result;
 }
 
 int app_main(int argc, char **argv)
