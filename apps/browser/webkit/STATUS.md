@@ -2758,3 +2758,31 @@ were reused and the pixel check passed. The first style pass still took
 
 The tested profiling image is `build/spicenet/cache/desktop.img` with
 the kernel in `build/spicenet/lazy/harts-4`.
+
+### Synchronous response cancellation
+
+The Aftonbladet homepage reproduced a load fault at address 0x2c8 in
+CachedResource::response, called by SubresourceLoader::didReceiveBuffer.
+The same fault occurred with a small page requesting a cross-origin
+script whose response omitted Access-Control-Allow-Origin.
+
+On SpiceOS, ResourceHandle::create starts delivery before returning.
+The loader now attaches the handle on entry to didReceiveResponseAsync,
+before response policy checks. Cancellation can then clear the client
+before the completion handler tries to deliver bytes. The loader keeps
+itself alive across creation and leaves the handle detached if the load
+ended during the call. The change is applied in the isolated WebCore
+source tree by tools/configure_webkit_spiceos.py.
+
+Use tools/test_spicenet_webkit.py with --rejected-script to serve the
+document and script on different loopback ports. The screenshot must
+contain a green box from the following script and a rotated blue box.
+The separate --live-host aftonbladet.se mode exercises redirects and
+HTTPS against live content. Both modes save the guest log and screenshot.
+
+The first live run after the loader fix reached layout and then trapped
+on a misaligned capability store in _cairo_tor_scan_converter_create.
+The installed libcairo.a predated cairo-1.18.4-pool-alignment.patch.
+When reusing an older sysroot, rebuild Cairo with tools/build_webcore_cairo.py
+before linking the renderer. The corrected store uses offset 1184 in
+place of 1176 on this purecap build.

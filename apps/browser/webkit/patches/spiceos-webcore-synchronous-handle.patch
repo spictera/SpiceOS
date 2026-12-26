@@ -1,0 +1,27 @@
+--- a/Source/WebCore/loader/ResourceLoader.cpp
++++ b/Source/WebCore/loader/ResourceLoader.cpp
+@@ -283,5 +283,10 @@
+     bool isMainFrameNavigation = frame() && frame()->isMainFrame() && options().mode == FetchOptions::Mode::Navigate;
+ 
+-    m_handle = ResourceHandle::create(protect(frameLoader->networkingContext()), m_request, this, m_defersLoading, m_options.sniffContent == ContentSniffingPolicy::SniffContent, m_options.contentEncodingSniffingPolicy, WTF::move(sourceOrigin), isMainFrameNavigation);
++    // SpiceOS delivers callbacks inside create(). A rejected response can
++    // finish the loader before create returns. Never reattach that handle.
++    Ref protectedLoader { *this };
++    auto handle = ResourceHandle::create(protect(frameLoader->networkingContext()), m_request, this, m_defersLoading, m_options.sniffContent == ContentSniffingPolicy::SniffContent, m_options.contentEncodingSniffingPolicy, WTF::move(sourceOrigin), isMainFrameNavigation);
++    if (!reachedTerminalState())
++        m_handle = WTF::move(handle);
+ }
+ 
+@@ -808,6 +813,10 @@
+ }
+ 
+-void ResourceLoader::didReceiveResponseAsync(ResourceHandle*, ResourceResponse&& response, CompletionHandler<void()>&& completionHandler)
+-{
++void ResourceLoader::didReceiveResponseAsync(ResourceHandle* handle, ResourceResponse&& response, CompletionHandler<void()>&& completionHandler)
++{
++    // Attach before policy checks. Cancellation must clear the client
++    // before the synchronous transport tries to deliver the body.
++    if (!m_handle && handle)
++        m_handle = handle;
+     didReceiveResponse(WTF::move(response), WTF::move(completionHandler));
+ }

@@ -237,7 +237,10 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
                 strategy_copy = webcore/'platform/spiceos/test'/strategy.name
                 strategy_copy.parent.mkdir(parents=True, exist_ok=True)
                 (staging/strategy).rename(strategy_copy)
-                webcore_inputs.extend((loader_patch, strategy_copy))
+                handle_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-synchronous-handle.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', handle_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((loader_patch, strategy_copy, handle_patch, webcore/'loader/ResourceLoader.cpp'))
                 port_dir = ROOT/'apps/browser/webkit/port'
                 platform = webcore/'PlatformJSCOnly.cmake'
                 shutil.copyfile(port_dir/'cmake/SpiceOSWebCorePlatform.cmake', platform)

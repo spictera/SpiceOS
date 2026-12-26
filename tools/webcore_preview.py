@@ -4,7 +4,7 @@ import time
 import threading
 
 
-def verify_preview(process, work, serial, deadline, *, standalone=False, builtin=False, installed=False, frontend=None, parallel_only=False):
+def verify_preview(process, work, serial, deadline, *, standalone=False, builtin=False, installed=False, frontend=None, parallel_only=False, live_host=None, rejected_script=False):
     cursor = [320, 240]
 
     def command(text, delay=.2):
@@ -43,7 +43,7 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
         for _ in previous:
             command('sendkey backspace 20', .12)
         for char in url:
-            key = {':': 'shift-semicolon', '/': 'slash', '.': 'dot'}.get(char, char)
+            key = {':': 'shift-semicolon', '/': 'slash', '.': 'dot', '-': 'minus'}.get(char, char)
             command(f'sendkey {key} 20', .15)
         command('sendkey ret', 2)
 
@@ -114,6 +114,36 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
     if standalone:
         wait_for('Program: loaded /System/WebCore')
         wait_for('WebCore live session ready')
+
+    def check_navigation(address, expected):
+        wait_for('networking.service: DHCP address acquired')
+        navigate('about:welcome', address)
+        while time.monotonic() < deadline and process.poll() is None:
+            log = serial.read_text(errors='replace')
+            if 'TRAP ' in log or 'WebCore page failed' in log or 'FAILED' in log:
+                break
+            if 'Browser: WebCore painted ' + expected in log:
+                command(f'screendump "{work}/painted.ppm"', 1)
+                return
+            time.sleep(.5)
+        if process.poll() is None:
+            command(f'screendump "{work}/failed.ppm"', 1)
+        raise AssertionError(f'No WebCore paint for {address}. See {serial}')
+
+    if live_host:
+        return check_navigation(live_host, 'https://')
+    if rejected_script:
+        requests = []
+        with serve(requests) as other, serve(script_port=int(other.split()[0])) as main:
+            url = f'http://10.0.2.2:{int(main.split()[0])}/reject'
+            check_navigation(url, url)
+            pixels = (work / 'painted.ppm').read_bytes().split(b'\n', 3)[-1]
+            if requests.count('/denied.js') != 1 or bytes.fromhex('318c67') * 240 not in pixels:
+                raise AssertionError(f'Expected one rejected script and continued parsing: {requests}')
+            if bytes.fromhex('0000ff') * 30 not in pixels:
+                raise AssertionError('The rotated blue box was not painted')
+            print('PASS: rejected script did not run, next script painted green and Cairo painted the blue box')
+            return
 
     def check_parallel(previous):
         # The first response stays blocked until a freed slot starts the

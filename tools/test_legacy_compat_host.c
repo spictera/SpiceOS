@@ -193,12 +193,47 @@ static void TestElf(void)
 	printf("PASS: ELF32 identification, parsing, CHERI exclusion and malformed rejection\n");
 }
 
+static void TestZicntrCsrs(void)
+{
+	uint8_t memory[256];
+	memset(memory, 0, sizeof(memory));
+	Flat bus = { memory, sizeof(memory) };
+	LegacyBus_t lbus = { FlatMap, &bus };
+	/* csrrs a0, cycle (0xC00), x0  -> 0xC0002573
+	 * csrrs a1, time  (0xC01), x0  -> 0xC01025F3
+	 * csrrs a2, instreth (0xC82), x0 -> 0xC8202673
+	 * ecall -> 0x00000073 */
+	uint32_t program[] = {
+		0xC0002573u,
+		0xC01025F3u,
+		0xC8202673u,
+		0x00000073u,
+	};
+	memcpy(memory, program, sizeof(program));
+	LegacyCpu_t cpu = { 0 };
+	cpu.pc = LEGACY_BASE_ADDRESS;
+	cpu.instructions = UINT64_C(0x0000000200000010);
+	assert(LegacyCpuRun(&cpu, &lbus, 16) == LEGACY_STEP_YIELD);
+	assert(cpu.x[10] == 0x00000010u); /* cycle */
+	assert(cpu.x[11] == 0x00000011u); /* time after 1 retired instruction */
+	assert(cpu.x[12] == 0x00000002u); /* instreth */
+
+	/* Attempt to write a read-only counter via csrrs with nonzero rs1 -> illegal. */
+	uint32_t bad = 0xC0052573u; /* csrrs a0, cycle, a0 */
+	memcpy(memory, &bad, sizeof(bad));
+	cpu.pc = LEGACY_BASE_ADDRESS;
+	cpu.x[10] = 1;
+	assert(LegacyCpuRun(&cpu, &lbus, 4) == LEGACY_STEP_ILLEGAL);
+	puts("PASS: Zicntr read-only CSR reads and write rejection");
+}
+
 int main(void)
 {
 	TestArithmetic();
 	TestMemoryAndStack();
 	TestIllegalAndJump();
 	TestElf();
+	TestZicntrCsrs();
 	puts("PASS: hybrid legacy RISC-V compartment host tests");
 	return 0;
 }

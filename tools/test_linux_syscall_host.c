@@ -64,6 +64,61 @@ static int CloseStub(void *owner, int handle) { (void)owner; return handle == 5 
 static int DeleteStub(void *owner, const char *path) { (void)owner; return strcmp(path, "/gone") == 0 ? 0 : -2; }
 static int DirStub(void *owner, const char *path) { (void)owner; return strlen(path) ? 0 : -1; }
 static int ExitStub(void *owner, int code) { ((Arena *)owner)->exit_code = code; return 0; }
+static int OpenDirStub(void *owner, const char *path) { (void)owner; return strcmp(path, "/long") == 0 ? 42 : -2; }
+static int ReadDirStub(void *owner, int handle, char *name, size_t capacity)
+{
+	static int emitted;
+	(void)owner;
+	if (handle != 42) return -7;
+	if (emitted) { emitted = 0; return 0; }
+	const char *long_name = "this-filename-is-intentionally-longer-than-64-bytes-to-test-getdents64-bounds";
+	size_t len = strlen(long_name);
+	if (len + 1 > capacity) return -1;
+	memcpy(name, long_name, len + 1);
+	emitted = 1;
+	return 1;
+}
+static int StatStub(void *owner, const char *path, uint32_t *mode, uint64_t *size)
+{
+	(void)owner;
+	if (strcmp(path, "/hello") != 0) return -2;
+	if (mode) *mode = 0100644;
+	if (size) *size = 123;
+	return 0;
+}
+static int CwdStub(void *owner, char *buffer, size_t capacity)
+{
+	(void)owner;
+	const char *cwd = "/work";
+	size_t len = strlen(cwd) + 1;
+	if (len > capacity) return -1;
+	memcpy(buffer, cwd, len);
+	return 0;
+}
+static int ChdirStub(void *owner, const char *path) { (void)owner; return strcmp(path, "/work") == 0 ? 0 : -2; }
+static uint8_t last_access_perms;
+static int AccessStub(void *owner, const char *path, uint8_t permissions)
+{
+	(void)owner;
+	last_access_perms = permissions;
+	return strcmp(path, "/hello") == 0 ? 0 : -2;
+}
+static char renamed_from[64], renamed_to[64];
+static int RenameStub(void *owner, const char *old_path, const char *new_path)
+{
+	(void)owner;
+	strncpy(renamed_from, old_path, sizeof(renamed_from) - 1);
+	strncpy(renamed_to, new_path, sizeof(renamed_to) - 1);
+	return 0;
+}
+static int Dup2Stub(void *owner, int old_fd, int new_fd) { (void)owner; (void)new_fd; return old_fd == 5 ? 9 : -9; }
+static int64_t RandomStub(void *owner, void *buffer, uint64_t length)
+{
+	(void)owner;
+	memset(buffer, 0xA5, (size_t)length);
+	return (int64_t)length;
+}
+static int GetPidStub(void *owner) { (void)owner; return 7; }
 
 /* Recording mmap stubs: prove the dispatcher passes addr/length/prot/flags
  * through (the kernel implements the SASOS capability region itself). */
@@ -110,6 +165,16 @@ static LegacyHostServices_t MakeServices(Arena *arena)
 	s.mmap = MmapStubFn;
 	s.munmap = MunmapStub;
 	s.mprotect = MprotectStub;
+	s.open_dir = OpenDirStub;
+	s.read_dir = ReadDirStub;
+	s.stat_path = StatStub;
+	s.change_dir = ChdirStub;
+	s.get_current_dir = CwdStub;
+	s.check_access = AccessStub;
+	s.rename_path = RenameStub;
+	s.dup2 = Dup2Stub;
+	s.get_random = RandomStub;
+	s.get_pid = GetPidStub;
 	s.exit = ExitStub;
 	s.owner = arena;
 	return s;
@@ -198,15 +263,20 @@ int main(void)
 	/* getpid/getuid return positive ids; gettimeofday zeroes the guest buffer. */
 	memset(regs, 0, sizeof(regs));
 	regs[17] = LINUX_NR_GETPID;
-	assert(LinuxDispatchSyscall(regs, &guest, &services) == 0 && regs[10] == 1);
+	assert(LinuxDispatchSyscall(regs, &guest, &services) == 0 && regs[10] == 7);
 	memset(regs, 0, sizeof(regs));
 	regs[17] = LINUX_NR_GETUID;
 	assert(LinuxDispatchSyscall(regs, &guest, &services) == 0 && regs[10] == 1000);
-	memset(arena.memory + 0x500, 0xFF, 8);
+	memset(arena.memory + 0x500, 0xFF, 16);
 	memset(regs, 0, sizeof(regs));
 	regs[17] = LINUX_NR_GETTIMEOFDAY; regs[11] = LEGACY_BASE_ADDRESS + 0x500;
 	assert(LinuxDispatchSyscall(regs, &guest, &services) == 0 && regs[10] == 0);
 	assert(arena.memory[0x500] == 0 && arena.memory[0x507] == 0);
+	memset(arena.memory + 0x500, 0xEE, 16);
+	memset(regs, 0, sizeof(regs));
+	regs[17] = LINUX_NR_CLOCK_GETTIME64; regs[11] = LEGACY_BASE_ADDRESS + 0x500;
+	assert(LinuxDispatchSyscall(regs, &guest, &services) == 0 && regs[10] == 0);
+	for (unsigned i = 0; i < 16; i++) assert(arena.memory[0x500 + i] == 0);
 
 	/* mmap(0, 8192, READ|WRITE, PRIVATE|ANON) passes the request to the
 	 * platform and returns its chosen address. */
@@ -247,5 +317,58 @@ int main(void)
 		mmap_log.mprotect_protection == LINUX_PROT_READ);
 
 	puts("PASS: RV32 Linux syscall dispatch, a7 number intact, -errno, mmap/munmap/mprotect and bounds refusal");
+
+	/* getcwd / chdir */
+	memset(regs, 0, sizeof(regs));
+	regs[17] = LINUX_NR_GETCWD; regs[10] = LEGACY_BASE_ADDRESS + 0x600; regs[11] = 32;
+	assert(LinuxDispatchSyscall(regs, &guest, &services) == 0 && regs[10] == 6);
+	assert(strcmp((char *)(arena.memory + 0x600), "/work") == 0);
+	memset(regs, 0, sizeof(regs));
+	regs[17] = LINUX_NR_GETCWD; regs[10] = LEGACY_BASE_ADDRESS + 0x600; regs[11] = 2;
+	assert(LinuxDispatchSyscall(regs, &guest, &services) == 0 && regs[10] == (uint32_t)(-LINUX_ERANGE));
+	PutString(arena.memory, LEGACY_BASE_ADDRESS + 0x640, "/work");
+	memset(regs, 0, sizeof(regs));
+	regs[17] = LINUX_NR_CHDIR; regs[10] = LEGACY_BASE_ADDRESS + 0x640;
+	assert(LinuxDispatchSyscall(regs, &guest, &services) == 0 && regs[10] == 0);
+
+	/* faccessat / readlinkat / renameat / renameat2 */
+	PutString(arena.memory, LEGACY_BASE_ADDRESS + 0x680, "/hello");
+	PutString(arena.memory, LEGACY_BASE_ADDRESS + 0x6a0, "/hello2");
+	memset(regs, 0, sizeof(regs));
+	regs[17] = LINUX_NR_FACCESSAT; regs[10] = (uint32_t)LINUX_AT_FDCWD;
+	regs[11] = LEGACY_BASE_ADDRESS + 0x680; regs[12] = LINUX_R_OK | LINUX_W_OK | LINUX_X_OK;
+	assert(LinuxDispatchSyscall(regs, &guest, &services) == 0 && regs[10] == 0);
+	assert(last_access_perms == (0x01u | 0x04u | 0x10u));
+	memset(regs, 0, sizeof(regs));
+	regs[17] = LINUX_NR_READLINKAT; regs[10] = (uint32_t)LINUX_AT_FDCWD;
+	regs[11] = LEGACY_BASE_ADDRESS + 0x680;
+	assert(LinuxDispatchSyscall(regs, &guest, &services) == 0 && regs[10] == (uint32_t)(-LINUX_EINVAL));
+	memset(regs, 0, sizeof(regs));
+	regs[17] = LINUX_NR_RENAMEAT; regs[10] = (uint32_t)LINUX_AT_FDCWD;
+	regs[11] = LEGACY_BASE_ADDRESS + 0x680; regs[12] = (uint32_t)LINUX_AT_FDCWD;
+	regs[13] = LEGACY_BASE_ADDRESS + 0x6a0;
+	assert(LinuxDispatchSyscall(regs, &guest, &services) == 0 && regs[10] == 0);
+	assert(strcmp(renamed_from, "/hello") == 0 && strcmp(renamed_to, "/hello2") == 0);
+
+	/* fcntl64 / getrandom */
+	memset(regs, 0, sizeof(regs));
+	regs[17] = LINUX_NR_FCNTL64; regs[10] = 5; regs[11] = LINUX_F_GETFL;
+	assert(LinuxDispatchSyscall(regs, &guest, &services) == 0 && regs[10] == 0);
+	memset(regs, 0, sizeof(regs));
+	regs[17] = LINUX_NR_FCNTL64; regs[10] = 5; regs[11] = LINUX_F_DUPFD_CLOEXEC;
+	assert(LinuxDispatchSyscall(regs, &guest, &services) == 0 && regs[10] == 9);
+	memset(regs, 0, sizeof(regs));
+	regs[17] = LINUX_NR_GETRANDOM; regs[10] = LEGACY_BASE_ADDRESS + 0x700; regs[11] = 32;
+	assert(LinuxDispatchSyscall(regs, &guest, &services) == 0 && regs[10] == 32);
+	assert(arena.memory[0x700] == 0xA5 && arena.memory[0x71f] == 0xA5);
+
+	/* getdents64 handles filenames > 64 bytes without stack overflow and sets d_ino != 0. */
+	memset(regs, 0, sizeof(regs));
+	regs[17] = LINUX_NR_GETDENTS64; regs[10] = 42;
+	regs[11] = LEGACY_BASE_ADDRESS + 0x800; regs[12] = 512;
+	assert(LinuxDispatchSyscall(regs, &guest, &services) == 0 && (int32_t)regs[10] > 64);
+	assert(arena.memory[0x800] == 1); /* nonzero d_ino */
+	assert(strstr((char *)(arena.memory + 0x800 + 19), "longer-than-64-bytes") != NULL);
+	puts("PASS: getcwd/chdir/faccessat/renameat/readlinkat/fcntl64/getrandom/clock_gettime64 and long getdents64");
 	return 0;
 }

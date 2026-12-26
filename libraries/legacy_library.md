@@ -82,19 +82,28 @@ dispatcher (`libraries/linux_syscall.c`) maps them onto the same host services
 and the same arena bounds checks. Supported today:
 
 - file I/O — `openat`, `close`, `read`, `write`, `writev`, `lseek`, `unlinkat`,
-  `mkdirat`, `fstat`, `fstatat`;
+  `mkdirat`, `renameat`, `renameat2`, `getcwd`, `chdir`, `faccessat`,
+  `faccessat2`, `readlinkat` (returns `-EINVAL` on non-symlinks / `-ENOENT` when
+  missing), `fcntl64` (`F_GETFD`/`F_SETFD`/`F_GETFL`/`F_SETFL`/`F_DUPFD`/
+  `F_DUPFD_CLOEXEC`), `getdents64` (288-byte record buffer, nonzero `d_ino`),
+  `fstat`, `fstatat`, `statx`;
 - process — `exit`, `exit_group`, `getpid`, `gettid`, `getppid`, `getuid`,
   `geteuid`, `set_tid_address`, `set_robust_list`, `sched_yield`,
-  `rt_sigaction`, `rt_sigprocmask`, `uname`;
-- process management — `fork`/`clone`, `execve`, `wait4`, `pipe2`, `dup`,
-  `dup2`; each process is its own compartment (see below);
-- time — `clock_gettime`, `gettimeofday`, `nanosleep`;
-- memory — `brk` (reports no change; the arena is the guest heap), `mmap` /
-  `munmap` / `mprotect` return `-ENOSYS` for now;
+  `rt_sigaction`, `rt_sigprocmask`, `uname`, `getrandom` (backed by
+  `virtio.entropy`);
+- process management — `fork`/`clone` (no `CLONE_VM`/`CLONE_THREAD`), `execve`
+  (forwards `argv` and resets mappings/cursors), `wait4`, `waitid`, `pipe2`,
+  `dup`, `dup3`, `kill`; each process is its own compartment (see below);
+- time — `clock_gettime`, `clock_gettime64` (zeroes full 16-byte `timespec`),
+  `gettimeofday`, `nanosleep`;
+- memory — `brk` and anonymous `mmap` / `munmap` / `mprotect` backed by
+  per-region bounded CHERI capabilities in the guest arena;
 - `ioctl` returns `-ENOTTY` so `isatty()` is false.
 
+The RV32 interpreter (`legacy/legacy_isa.c`) supports RV32I + M + A (word) plus
+read-only Zicntr CSRs (`cycle`/`time`/`instret`, low and high).
 Unsupported syscall numbers return `-ENOSYS`. The numbers are the asm-generic
-RV32 (ILP32) table in [`libraries/linux_syscall.h`](linux_syscall.h).
+RV32 (ILP32) table in [`legacy/linux_syscall.h`](../legacy/linux_syscall.h).
 
 ### Processes each get their own arena
 
@@ -174,8 +183,6 @@ This cut implements the compartment, ELF32 loader, RV32IM interpreter, both
 personalities, and the exec/dos/utility and Linux syscall dispatchers.
 Deliberately not yet included:
 
-- materialising `argc`/`argv` into guest memory (the startup stub passes
-  `argc=0`, `argv=NULL`);
 - `intuition.library` display calls (the family is reserved but returns
   `LEGACY_E_NOTIMPL`);
 - native `Message`/`Port` payload bridging (port handles exist, but message
@@ -184,8 +191,8 @@ Deliberately not yet included:
   illegal instructions so a guest can implement them in software;
 - an AmigaOS-style vector table (`jsr -offset(a6)`) trampoline that forwards
   through `__legacy_vector` to the same service dispatch;
-- Linux `mmap`/`munmap`/`brk` mapping onto the arena heap, `getdents64`, and a
-  real wall-clock bridge for `clock_gettime`/`gettimeofday`/`nanosleep`.
+- real wall-clock bridge for `clock_gettime`/`clock_gettime64`/`gettimeofday`/
+  `nanosleep`, file-backed `mmap`, and threads (`CLONE_VM`/`CLONE_THREAD`).
 
 Tests run on the build host: `make test-legacy-compat`,
 `make test-legacy-e2e`, `make test-linux-syscall-host`.

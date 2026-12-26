@@ -21,7 +21,7 @@ def png_chunk(kind, data):
 
 
 @contextmanager
-def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_script=None, parallel=None):
+def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_script=None, parallel=None, script_port=None):
     # Force growth of both encoded and decoded buffers. The PNG also
     # exercises the uncompressed binary path with embedded zero bytes.
     rng = random.Random(42)
@@ -241,6 +241,17 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
                        b'<article><div><h2>Feed item</h2></div></article>' * 12)
     routes['/page/style.css'] = routes['/probe/style.css']
     routes['/page/image.png'] = routes['/probe/image.png']
+
+    # A separate port gives the script a different origin. Deliberately
+    # omit Access-Control-Allow-Origin so WebCore must reject its body.
+    routes['/denied.js'] = ('text/javascript', b'window.deniedRan=true;')
+    if script_port:
+        routes['/reject'] = ('text/html; charset=utf-8',
+            b'<!doctype html><body><div id="box" style="height:80px;background:red"></div>'
+            # Exercise Cairo's antialiased path converter during paint.
+            b'<div style="width:60px;height:40px;background:blue;transform:rotate(15deg)"></div>'
+            + f'<script crossorigin="anonymous" src="http://10.0.2.2:{script_port}/denied.js"></script>'.encode()
+            + b'<script>if(!window.deniedRan)document.getElementById("box").style.background="#318c67"</script>')
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
