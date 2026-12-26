@@ -39,8 +39,7 @@ public:
 
 		void join()
 		{
-			if (pending) 
-		{
+			if (pending) {
 				pthread_join(worker, nullptr);
 				pending = false;
 			}
@@ -57,29 +56,61 @@ public:
 	};
 	static constexpr unsigned maxFetches = 3;
 	Fetch jobs[maxFetches];
+	// Keep only URLs in the backlog. A response slot is recycled only
+	// after the renderer has joined its worker and taken its body.
+	struct Candidate {
+		char url[HTTP_URL_SIZE] { };
+		bool script = false;
+	};
+	static constexpr unsigned maxQueued = 8;
+	Candidate queue[maxQueued];
+	unsigned queued = 0, next = 0;
 	unsigned started = 0, reused = 0;
 	unsigned long joinMs = 0;
 
 	void speculate(const char* page, const char* href, bool script)
 	{
-		if (started == maxFetches || !href || !*href || *href == '#'
+		if (queued == maxQueued || !href || !*href || *href == '#'
 			|| __atomic_load_n(&session->skip_resources, __ATOMIC_ACQUIRE)
 			|| __atomic_load_n(&session->cancel_render, __ATOMIC_ACQUIRE))
 			return;
-		auto& job = jobs[started];
+		auto& candidate = queue[queued];
 		HttpURL origin, target;
-		if (HttpParseURL(page, &origin) || HttpResolveURL(page, href, job.url)
-			|| HttpParseURL(job.url, &target) || target.tls != origin.tls
+		if (HttpParseURL(page, &origin) || HttpResolveURL(page, href, candidate.url)
+			|| HttpParseURL(candidate.url, &target) || target.tls != origin.tls
 			|| target.port != origin.port || strcasecmp(target.host, origin.host))
 			return;
-		for (unsigned i = 0; i < started; ++i) {
-			if (!strcmp(jobs[i].url, job.url))
+		for (unsigned i = 0; i < queued; ++i) {
+			if (!strcmp(queue[i].url, candidate.url))
 				return;
 		}
+		candidate.script = script;
+		++queued;
+		if (started < maxFetches)
+			refill(jobs[started]);
+	}
+
+	void refill(Fetch& job)
+	{
+		while (next < queued && spent < resourceLimitMs
+			&& !__atomic_load_n(&session->skip_resources, __ATOMIC_ACQUIRE)
+			&& !__atomic_load_n(&session->cancel_render, __ATOMIC_ACQUIRE)) {
+			auto& candidate = queue[next++];
+			// A demand load may have overtaken this queued request.
+			if (!candidate.url[0])
+				continue;
+			strcpy(job.url, candidate.url);
+			job.script = candidate.script;
+			launch(job);
+			return;
+		}
+	}
+
+	void launch(Fetch& job)
+	{
 		pthread_attr_t attr;
 		if (pthread_attr_init(&attr))
 			return;
-		job.script = script;
 		if (!pthread_attr_setstacksize(&attr, 256 * 1024))
 			job.pending = !pthread_create(&job.worker, &attr, [](void* arg) -> void* 
 			{
@@ -92,7 +123,7 @@ public:
 		{
 			++started;
 			__atomic_fetch_add(&session->requests, 1, __ATOMIC_RELAXED);
-			puts(script ? "WebCore speculative script started" : "WebCore speculative stylesheet started");
+			puts(job.script ? "WebCore speculative script started" : "WebCore speculative stylesheet started");
 		}
 	}
 
@@ -134,7 +165,7 @@ public:
 			JSC::LLInt::pagePoll = nullptr;
 			active = nullptr;
 		}
-		for (unsigned i = 0; i < started; ++i) 
+		for (unsigned i = 0; i < maxFetches; ++i)
 		{
 			jobs[i].join();
 			spiceOSFetchFree(jobs[i].body);
@@ -189,7 +220,7 @@ static int fetchWithBudget(const char* url, char** body, HttpResult* result)
 
 	budget->phase(WC_RESOURCE);
 	auto start = NavigationBudget::now();
-	for (unsigned i = 0; i < budget->started; ++i) 
+	for (unsigned i = 0; i < budget->maxFetches; ++i)
 	{
 		auto& job = budget->jobs[i];
 		if (!job.pending || strcmp(url, job.url))
@@ -215,9 +246,14 @@ static int fetchWithBudget(const char* url, char** body, HttpResult* result)
 			budget->spent += NavigationBudget::now() - start;
 			budget->phase(stage);
 			puts(job.script ? "WebCore speculative script reused" : "WebCore speculative stylesheet reused");
+			budget->refill(job);
 			return HTTP_OK;
 		}
 		break;
+	}
+	for (unsigned i = budget->next; i < budget->queued; ++i) {
+		if (!strcmp(url, budget->queue[i].url))
+			budget->queue[i].url[0] = 0;
 	}
 	__atomic_fetch_add(&session.requests, 1, __ATOMIC_RELAXED);
 	int status = __real_spiceOSFetchURL(url, body, result);
