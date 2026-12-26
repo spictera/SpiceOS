@@ -769,12 +769,23 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 	char *received = gzip ? (char *)io->encoded : body;
 	size_t receive_limit=gzip?io->encoded_capacity:cap;
 
-	if(gzip && (!received || !receive_limit))
+	if(gzip && ((received != NULL) != (receive_limit != 0) || (!received && !io->reserve)))
 		return HTTP_ELIMIT;
 	BodyCursor cursor = {&r,length,chunked,has_length,0};
 	if(gzip && prefix)
 	{
-		e = BrowserGzipStream(io,ReadCompressed,&cursor,&body,&cap,&result->length);
+		/* Streaming uses a reusable input window. Buffered gzip instead
+		 * reserves its first range below, once its size is known. */
+		HttpTransport stream = *io;
+		if(!received)
+		{
+			e = Reserve(io,1,&received,&receive_limit,HTTP_ENCODED_LIMIT);
+			if(e)return e;
+			stream.encoded = (unsigned char *)received;
+			stream.encoded_capacity = receive_limit;
+		}
+		r.io = &stream;
+		e = BrowserGzipStream(&stream,ReadCompressed,&cursor,&body,&cap,&result->length);
 		if(e)return e;
 		return memchr(body,0,result->length) ? HTTP_ECONTENT : HTTP_OK;
 	}
@@ -791,6 +802,7 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 	if(e)return e;
 	if(gzip)
 	{
+		if(!received)return HTTP_EGZIP;
 		/* ISIZE describes only the last gzip member, modulo 2^32. Use
 		 * it as a bounded hint so common responses inflate just once.
 		 * Leave fixed buffers alone and retain growth and CRC checks. */
