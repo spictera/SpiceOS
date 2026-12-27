@@ -57,27 +57,71 @@ static int Verify(void *ctx,mbedtls_x509_crt *crt,int depth,uint32_t *flags)
 	return 0; /* Never clear the library's signature, trust or hostname flags. */
 }
 
+/* Only the networking service task drives TLS. Cache one parsed trust
+ * bundle, never a verification result. A connection pins the chain until
+ * its SSL configuration has been released. */
+static struct {
+	unsigned char *pem;
+	size_t length;
+	unsigned users;
+	mbedtls_x509_crt chain;
+} roots;
+
+static int LoadRoots(NetConnection *c,const void *pem,size_t length)
+{
+	/* Compare and parse the same private snapshot of the caller's bytes. */
+	unsigned char *copy = NetCalloc(1,length+1);
+	if(!copy) return -1;
+	memcpy(copy,pem,length);
+	if(roots.pem && roots.length == length && !memcmp(roots.pem,copy,length))
+	{
+		NetFree(copy);
+		++roots.users;
+		c->shared_ca = 1;
+		return 0;
+	}
+
+	/* A different caller must never inherit the active trust store. */
+	if(roots.users)
+	{
+		int result = mbedtls_x509_crt_parse(&c->ca,copy,length+1);
+		NetFree(copy);
+		return result;
+	}
+	if(roots.pem)
+	{
+		mbedtls_x509_crt_free(&roots.chain);
+		NetFree(roots.pem);
+		roots.pem = NULL;
+	}
+	mbedtls_x509_crt_init(&roots.chain);
+	int result = mbedtls_x509_crt_parse(&roots.chain,copy,length+1);
+	if(result)
+	{
+		mbedtls_x509_crt_free(&roots.chain);
+		NetFree(copy);
+		return result;
+	}
+	roots.pem = copy;
+	roots.length = length;
+	roots.users = 1;
+	c->shared_ca = 1;
+	return 0;
+}
+
 int NetTlsSetup(NetConnection *c,const char *host,const void *pem,size_t length)
 {
 	mbedtls_ssl_init(&c->ssl); mbedtls_ssl_config_init(&c->config); mbedtls_x509_crt_init(&c->ca);
 	c->tls = 1;
-	unsigned char *copy = NetCalloc(1,length+1);
-
-	if (!copy) return -1;
-
-	memcpy(copy,pem,length);
-	int result = mbedtls_x509_crt_parse(&c->ca,copy,length+1);
-
-	NetFree(copy);
-
-	if (result) return result;
+	int result = LoadRoots(c,pem,length);
+	if(result) return result;
 
 	result = mbedtls_ssl_config_defaults(&c->config,MBEDTLS_SSL_IS_CLIENT,MBEDTLS_SSL_TRANSPORT_STREAM,MBEDTLS_SSL_PRESET_DEFAULT);
 
 	if (result) return result;
 
 	mbedtls_ssl_conf_authmode(&c->config,MBEDTLS_SSL_VERIFY_REQUIRED);
-	mbedtls_ssl_conf_ca_chain(&c->config,&c->ca,NULL);
+	mbedtls_ssl_conf_ca_chain(&c->config,c->shared_ca ? &roots.chain : &c->ca,NULL);
 	mbedtls_ssl_conf_verify(&c->config,Verify,NULL);
 	mbedtls_ssl_conf_rng(&c->config,mbedtls_ctr_drbg_random,&random_state);
 	result = mbedtls_ssl_setup(&c->ssl,&c->config);
@@ -119,5 +163,10 @@ void NetTlsFree(NetConnection *c)
 	mbedtls_ssl_free(&c->ssl); 
 	mbedtls_ssl_config_free(&c->config); 
 	mbedtls_x509_crt_free(&c->ca); 
+	if(c->shared_ca)
+	{
+		--roots.users;
+		c->shared_ca = 0;
+	}
 	c->tls = 0;
 }

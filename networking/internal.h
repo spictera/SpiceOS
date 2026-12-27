@@ -15,7 +15,7 @@ typedef struct NetConnection {
 	NetPending *pending;
 	uint64_t handle, user, group, app;
 	uint32_t rx_start, rx_count;
-	uint8_t used, connected, eof, tls;
+	uint8_t used, connected, eof, tls, shared_ca;
 	int error;
 	unsigned char rx[NET_RX_SIZE];
 	mbedtls_ssl_context ssl;
