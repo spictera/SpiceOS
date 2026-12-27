@@ -150,7 +150,9 @@ through WebCore. This avoids late fallback-font changes after timeout.
 The renderer, Workbench and network service are separate tasks. The
 network service writes through a caller-supplied buffer capability. The
 caller waits for the matching reply before reusing the request. TCP still
-copies from its receive ring, and TLS and gzip process the bytes. Up to
+copies from its receive ring, and TLS and gzip process the bytes. The
+renderer's gzip decoder uses zlib's table-driven inflate; uzlib's
+bit-by-bit decoder dominated subresource CPU on the emulated guest. Up to
 six workers fetch speculative resources while WebCore initializes its
 frame. WebCore takes ownership of each response after its worker publishes completion. DOM,
 style, layout and Cairo painting stay on the renderer task.
