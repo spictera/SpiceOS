@@ -186,6 +186,8 @@ public:
 	ResourceQueue(const ResourceQueue&) = delete;
 	ResourceQueue& operator=(const ResourceQueue&) = delete;
 
+	bool hasPending() const { return pending != 0; }
+
 	void pump()
 	{
 		if (!pending)

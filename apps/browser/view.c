@@ -204,6 +204,7 @@ typedef struct {
 
 static WebCoreSession *session;
 static int renderer_preview,preview_shown,renderer_article;
+static int renderer_snapshot,snapshot_shown;
 static unsigned article_shown,article_checked;
 static int renderer_links,article_clicked;
 static int renderer_keyboard,renderer_progress,webcore_plain,renderer_text;
@@ -214,6 +215,7 @@ static char navigation_url[BROWSER_URL_SIZE];
 static uint32_t key_queue[32];
 static unsigned key_count;
 static WebCorePreview *pending_preview;
+static WebCorePreview *loading_frame;
 static WebCorePreview *live_preview;
 static lv_obj_t *live_image;
 static int updating_viewport;
@@ -255,6 +257,7 @@ static int LiveAvailable(void)
 		WebCoreLibrary *lib = OpenLibrary(WEBCORE_SESSION_NAME,1);
 		if(!lib)return 0;
 		// The renderer image remains resident even after it goes offline.
+		renderer_snapshot = lib->library.version >= WEBCORE_SNAPSHOT_VERSION;
 		renderer_links = lib->library.version >= WEBCORE_LINK_VERSION;
 		renderer_article = lib->library.version >= WEBCORE_ARTICLE_VERSION;
 		if(renderer_links)uart_puts("Browser: WebCore preview links supported\r\n");
@@ -445,6 +448,13 @@ static int MeasureWebCore(void)
 static void RequestWebCore(unsigned request)
 {
 	MeasureWebCore();
+	if(renderer_snapshot && request==WC_NAVIGATE)
+	{
+		size_t bytes = session->width * sizeof(uint32_t) * WEBCORE_PAGE_HEIGHT;
+		loading_frame = malloc(sizeof(*loading_frame) + bytes);
+		session->snapshot_pixels = loading_frame ? (uint32_t *)loading_frame->pixels : NULL;
+		__atomic_store_n(&session->snapshot_state,loading_frame ? WC_SNAPSHOT_REQUESTED : WC_SNAPSHOT_OFF,__ATOMIC_RELAXED);
+	}
 	__atomic_store_n(&session->state,request,__ATOMIC_RELEASE);
 }
 
@@ -765,7 +775,7 @@ static void Navigate(const char *url,int mode,unsigned index)
 				__atomic_store_n(&session->skip_resources,0,__ATOMIC_RELAXED);
 				if(webcore_plain)uart_puts("Browser: WebCore Plain navigation\r\n");
 			}
-			preview_shown = 0;
+			preview_shown = snapshot_shown = 0;
 			article_shown = article_checked = 0;
 			article_clicked = 0;
 			if(renderer_links)
@@ -1072,13 +1082,48 @@ static void ActivateArticleLinks(void)
 	}
 }
 
+/* Keep the provisional image independent of the final viewport and of
+ * future navigations. Existing article links remain below the snapshot. */
+static void ShowLoadingFrame(void)
+{
+	snapshot_shown = 1;
+	if(lv_obj_get_scroll_y(page) || session->width <= 0 || session->width > WEBCORE_MAX_WIDTH)return;
+	unsigned width = session->width;
+	unsigned stride = width * sizeof(uint32_t);
+	unsigned bytes = stride * WEBCORE_PAGE_HEIGHT;
+	WebCorePreview *preview = loading_frame;
+	if(!preview)return;
+	loading_frame = NULL;
+	uint8_t *pixels = (uint8_t *)preview->pixels;
+	preview->descriptor = (lv_image_dsc_t){
+		.header = {
+			.magic = LV_IMAGE_HEADER_MAGIC,
+			.cf = LV_COLOR_FORMAT_ARGB8888,
+			.w = width,
+			.h = WEBCORE_PAGE_HEIGHT,
+			.stride = stride
+		},
+		.data_size = bytes,
+		.data = pixels
+	};
+	if(preview_shown && reader_panel)
+		lv_obj_set_y(reader_panel,WEBCORE_PAGE_HEIGHT);
+	else BrowserPageClear(page);
+	lv_obj_t *image = lv_image_create(page);
+	lv_obj_add_event_cb(image,FreeWebCorePreview,LV_EVENT_DELETE,preview);
+	lv_image_set_src(image,&preview->descriptor);
+	char line[80];
+	lv_snprintf(line,sizeof(line),"Browser: WebCore snapshot_ms=%u\r\n",NavigationTime()-navigation_start);
+	uart_puts(line);
+}
+
 static void PollWebCore(void)
 {
 	unsigned state = __atomic_load_n(&session->state,__ATOMIC_ACQUIRE);
 	if((state==WC_NAVIGATE || state==WC_READ_TEXT) && renderer_progress && webcore_navigation)
 	{
 		unsigned elapsed = (NavigationTime()-navigation_start)/1000;
-		if(renderer_preview && state==WC_NAVIGATE && !preview_shown && !queued_url[0] && elapsed && __atomic_load_n(&session->preview_ready,__ATOMIC_ACQUIRE))
+		if(!snapshot_shown && renderer_preview && state==WC_NAVIGATE && !preview_shown && !queued_url[0] && elapsed && __atomic_load_n(&session->preview_ready,__ATOMIC_ACQUIRE))
 		{
 			preview_shown = 1;
 			DisplayReaderBatch(1,0,1,session->text.count);
@@ -1086,7 +1131,7 @@ static void PollWebCore(void)
 			lv_snprintf(line,sizeof(line),"Browser: WebCore preview_ms=%u\r\n",NavigationTime()-navigation_start);
 			uart_puts(line);
 		}
-		if(renderer_article && state==WC_NAVIGATE && elapsed && !queued_url[0])
+		if(!snapshot_shown && renderer_article && state==WC_NAVIGATE && elapsed && !queued_url[0])
 		{
 			unsigned rows = __atomic_load_n(&session->article_rows,__ATOMIC_ACQUIRE);
 			if(rows > article_shown && rows <= WEBCORE_TEXT_ROWS)
@@ -1101,6 +1146,9 @@ static void PollWebCore(void)
 			ActivateArticleLinks();
 		}
 		if(article_clicked)return;
+		if(renderer_snapshot && !snapshot_shown && state==WC_NAVIGATE && !queued_url[0] &&
+		   __atomic_load_n(&session->snapshot_state,__ATOMIC_ACQUIRE)==WC_SNAPSHOT_READY)
+			ShowLoadingFrame();
 		if(elapsed != progress_second)
 		{
 			static const char *phases[] = {"Downloading HTML","Parsing HTML and scripts","Fetching resources","Layout","Painting"};
@@ -1119,6 +1167,13 @@ static void PollWebCore(void)
 	}
 	if(state==WC_MORE_TEXT || state==WC_LOAD || state==WC_NAVIGATE || state==WC_HIT || state==WC_KEY || state==WC_RESIZE || state==WC_SCROLL)return;
 	webcore_busy = 0;
+	// A terminal state returns any unpublished frame to Workbench.
+	if(renderer_snapshot && webcore_navigation)
+	{
+		session->snapshot_pixels = NULL;
+		free(loading_frame);
+		loading_frame = NULL;
+	}
 	int network_page = webcore_navigation;
 	int text_result = renderer_text && (state==WC_TEXT || state==WC_TEXT_END);
 	int appended = reader_appending;
@@ -1196,7 +1251,7 @@ static void PollWebCore(void)
 	{
 		free(pending_preview);
 		pending_preview = NULL;
-		if(preview_shown && reader_panel)BrowserPageClear(page);
+		if(snapshot_shown || (preview_shown && reader_panel))BrowserPageClear(page);
 		Status("WebCore could not render this page.");
 		uart_puts("Browser: WebCore page failed\r\n");
 	}

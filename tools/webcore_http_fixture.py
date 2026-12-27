@@ -203,6 +203,10 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
             b'<p><a href="javascript:void(0)">No script</a></p>'
             b'<p>Mixed <a href="three">text</a></p></article>'
             b'<script src="/hold.js"></script><!--' + b'z' * 48000 + b'-->'),
+        '/early': ('text/html; charset=utf-8',
+            b'<!doctype html><body><div id="early" style="height:100px;background:#a84336"></div>'
+            b'<script src="/early.js"></script></body>'),
+        '/early.js': ('text/javascript', b'document.getElementById("early").style.background="#318c67";'),
         '/hold.js': ('text/javascript', b'document.title="done";'),
         '/news/editions/one?x=1&y=2': ('text/html', b'<!doctype html><h1>First story</h1>'),
         '/busy': ('text/html; charset=utf-8',
@@ -271,7 +275,7 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
                 request_log.append(self.path)
             if parallel and self.path in ('/demand1.css', '/demand2.css', '/first.css', '/second.css', '/extra0.css', '/extra1.css', '/extra2.css', '/ready.js', '/finish.js'):
                 parallel(self.path, self.client_address)
-            if self.path == '/hold.js' and hold_script:
+            if self.path in ('/hold.js', '/early.js') and hold_script:
                 hold_script()
             if self.path in ('/start', '/newsstart'):
                 self.send_response(302)

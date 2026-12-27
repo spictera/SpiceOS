@@ -85,7 +85,13 @@ typedef struct WebCoreSession {
 	unsigned article_links_ready, cancel_render;
 	char article_source[256];
 	char article_links[WEBCORE_TEXT_ROWS][256];
+	/* Revision 8. Workbench arms one snapshot per navigation. WebCore
+	 * publishes it once and paints the final frame into pixels as usual. */
+	unsigned snapshot_state;
+	uint32_t *snapshot_pixels; /* width * WEBCORE_PAGE_HEIGHT, owned by Workbench */
 } WebCoreSession;
+
+enum WebCoreSnapshotState { WC_SNAPSHOT_OFF, WC_SNAPSHOT_REQUESTED, WC_SNAPSHOT_READY };
 
 #define WEBCORE_KEYBOARD_VERSION 2
 #define WEBCORE_PROGRESS_VERSION 3
@@ -93,6 +99,7 @@ typedef struct WebCoreSession {
 #define WEBCORE_PREVIEW_VERSION 5
 #define WEBCORE_ARTICLE_VERSION 6
 #define WEBCORE_LINK_VERSION 7
+#define WEBCORE_SNAPSHOT_VERSION 8
 typedef char WebCoreV3LayoutCheck[
 	__builtin_offsetof(WebCoreSession, html) == 28 &&
 	__builtin_offsetof(WebCoreSession, pixels) == 33184 &&

@@ -229,7 +229,8 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	auto started = NavigationBudget::now();
 	plain = fetchDocument && session.plain;
 	std::unique_ptr<StreamingPreview> previewStream;
-	if (fetchDocument && !plain) {
+	if (fetchDocument && !plain) 
+	{
 		previewStream = std::make_unique<StreamingPreview>();
 		budget.preview = previewStream.get();
 		budget.prefix = StreamingPreview::receive;
@@ -266,7 +267,8 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		if (session.text.count)
 			__atomic_store_n(&session.preview_ready, 1, __ATOMIC_RELEASE);
 	}
-	if (previewStream) {
+	if (previewStream) 
+	{
 		previewStream->publishLinks(session, documentURL);
 		previewStream->speculate(budget, documentURL);
 		budget.startWorkers();
@@ -340,6 +342,8 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		// Never tear down the page while WebCore is inside a writer call.
 		ParserSlices slices;
 		ResourceQueue resources(budget, documentURL.protocolIs("https"_s));
+		bool snapshot = __atomic_load_n(&session.snapshot_state, __ATOMIC_ACQUIRE) == WC_SNAPSHOT_REQUESTED && session.snapshot_pixels;
+		unsigned bodyStart = 0;
 		for (unsigned pos = 0; pos < html.length();) 
 		{
 			if (cancelled()) 
@@ -357,6 +361,31 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 			budget.reportWorkers();
 			slices.record(pos, NavigationBudget::now() - start, budget.spent - waiting);
 			pos += count;
+
+			// Give the body enough content for a viewport. Avoid forcing
+			// layout for small pages that have no outstanding downloads.
+			if (!snapshot || cancelled() || __atomic_load_n(&session.skip_resources, __ATOMIC_ACQUIRE))
+				continue;
+			RefPtr current = frame->document();
+			if (!current || !current->body() || !frame->view())
+				continue;
+			if (!bodyStart)
+				bodyStart = pos;
+			if (!current->haveStylesheetsLoaded() || (pos - bodyStart < 32768
+				&& (pos < html.length() || !resources.hasPending())))
+				continue;
+			snapshot = false;
+			auto before = NavigationBudget::now();
+			current->updateLayoutIgnorePendingStylesheets();
+			if (cancelled() || frame->document() != current.get() || !frame->view())
+				continue;
+			if (paint(*frame, session.snapshot_pixels, WEBCORE_PAGE_HEIGHT, session.width, session.width)) 
+			{
+				__atomic_store_n(&session.snapshot_state, WC_SNAPSHOT_READY, __ATOMIC_RELEASE);
+				printf("WebCore snapshot offset=%u work_ms=%lu pending=%u\n",
+					pos, NavigationBudget::now() - before, unsigned(resources.hasPending()));
+			}
+			resources.pump();
 		}
 		resources.drain();
 		auto inserted = NavigationBudget::now();

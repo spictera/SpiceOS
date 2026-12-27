@@ -4,7 +4,7 @@ import time
 import threading
 
 
-def verify_preview(process, work, serial, deadline, *, standalone=False, builtin=False, installed=False, frontend=None, parallel_only=False, live_host=None, rejected_script=False):
+def verify_preview(process, work, serial, deadline, *, standalone=False, builtin=False, installed=False, frontend=None, parallel_only=False, early_frame=False, live_host=None, rejected_script=False):
     cursor = [320, 240]
 
     def command(text, delay=.2):
@@ -122,6 +122,9 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             log = serial.read_text(errors='replace')
             if 'TRAP ' in log or 'WebCore page failed' in log or 'FAILED' in log:
                 break
+            if live_host and 'Browser: WebCore snapshot_ms=' in log and not (work / 'loading.ppm').exists():
+                time.sleep(1)
+                command(f'screendump "{work}/loading.ppm"', 1)
             if 'Browser: WebCore painted ' + expected in log:
                 command(f'screendump "{work}/painted.ppm"', 1)
                 return
@@ -130,6 +133,42 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             command(f'screendump "{work}/failed.ppm"', 1)
         raise AssertionError(f'No WebCore paint for {address}. See {serial}')
 
+    if early_frame:
+        wait_for('networking.service: DHCP address acquired')
+        entered = threading.Event()
+        release = threading.Event()
+        expired = threading.Event()
+
+        def hold_response():
+            entered.set()
+            if not release.wait(38):
+                expired.set()
+
+        def check_color(name, rgb):
+            path = work / (name + '.ppm')
+            until = min(deadline, time.monotonic() + 8)
+            while time.monotonic() < until:
+                command(f'screendump "{path}"', 1)
+                if bytes.fromhex(rgb) * 240 in path.read_bytes().split(b'\n', 3)[-1]:
+                    return
+            raise AssertionError(f'Expected {rgb} in {path}')
+
+        with serve(hold_script=hold_response) as metadata:
+            url = f'http://10.0.2.2:{int(metadata.split()[0])}/early'
+            try:
+                navigate('about:welcome', url)
+                if not entered.wait(90):
+                    raise AssertionError('The script was never requested')
+                check_color('loading', 'a84336')
+                log = serial.read_text(errors='replace')
+                if expired.is_set() or 'Browser: WebCore snapshot_ms=' not in log or 'Browser: WebCore painted ' + url in log:
+                    raise AssertionError('No provisional frame during the outstanding request')
+            finally:
+                release.set()
+            wait_for('Browser: WebCore painted ' + url)
+            check_color('painted', '318c67')
+            print('PASS: provisional frame visible during download and updated by the script')
+        return
     if live_host:
         return check_navigation(live_host, 'https://')
     if rejected_script:
