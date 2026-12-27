@@ -1,7 +1,9 @@
-/* RFC 1952 framing around uzlib. Buffered and streamed inputs share the
- * same member, header, CRC and size checks. Only previews are provisional. */
+/* RFC 1952 framing around zlib. Buffered and streamed inputs share the
+ * same member, header, CRC and size checks. Only previews are provisional.
+ * zlib's table-driven inflate replaces uzlib's bit-by-bit decoder, which
+ * dominated subresource CPU on the emulated guest. */
 #include "SpiceOSGzip.h"
-#include "uzlib.h"
+#include <zlib.h>
 #include <string.h>
 
 typedef struct {
@@ -11,128 +13,139 @@ typedef struct {
 	int error;
 } Source;
 
-static int Refill(struct uzlib_uncomp *d)
+/* Returns 1 when input was supplied, 0 at the end of the body, -1 on a
+ * read error (stored in source.error). */
+static int Refill(z_streamp strm, Source *source)
 {
-	Source *s = d->source_context;
-	int n = s->read(s->context);
-	if(n <= 0)
+	if (!source)
+		return 0;
+	int n = source->read(source->context);
+	if (n <= 0)
 	{
-		s->error = n;
+		source->error = n;
 		return -1;
 	}
-	d->source = s->io->encoded;
-	d->source_limit = d->source + n;
-	return *d->source++;
+	strm->next_in = (Bytef *)source->io->encoded;
+	strm->avail_in = (uInt)n;
+	return 1;
 }
 
-static uint32_t Little(struct uzlib_uncomp *d,unsigned count)
+static int Decode(z_streamp strm, Source *source, char **out, size_t *limit, size_t *written)
 {
-	uint32_t value = 0;
-	for(unsigned i = 0;i < count;i++)
-		value |= (uint32_t)uzlib_get_byte(d) << (8*i);
-	return value;
-}
-
-static unsigned char HeaderByte(struct uzlib_uncomp *d,uint32_t *crc)
-{
-	unsigned char b = uzlib_get_byte(d);
-	*crc = uzlib_crc32(&b,1,*crc);
-	return b;
-}
-
-static int Header(struct uzlib_uncomp *d)
-{
-	uint32_t crc = 0xffffffffu;
-	if(HeaderByte(d,&crc) != 0x1f || HeaderByte(d,&crc) != 0x8b || HeaderByte(d,&crc) != 8)
-		return HTTP_EGZIP;
-	unsigned flags = HeaderByte(d,&crc);
-	if(flags & 0xe0)return HTTP_EGZIP;
-	for(int i=0;i<6;i++)HeaderByte(d,&crc);
-	if(flags & 4)
-	{
-		unsigned n = HeaderByte(d,&crc);
-		n |= (unsigned)HeaderByte(d,&crc) << 8;
-		while(n-- && !d->eof)HeaderByte(d,&crc);
-	}
-	for(unsigned bit=8;bit<=16;bit*=2)
-		if(flags & bit)
-			while(HeaderByte(d,&crc)) {}
-	if((flags & 2) && Little(d,2) != ((crc ^ 0xffffffffu) & 0xffff))return HTTP_EGZIP;
-	return d->eof ? HTTP_EGZIP : HTTP_OK;
-}
-
-static int Decode(struct uzlib_uncomp *d,char **out,size_t *limit,size_t *written)
-{
-	Source *s = d->source_context;
-	HttpPrefix prefix = s ? s->io->prefix : NULL;
-	size_t total = 0,observed = 0;
+	HttpPrefix prefix = source ? source->io->prefix : NULL;
+	size_t total = 0, observed = 0;
 	*written = 0;
-	if(!*out || *limit == SIZE_MAX)return HTTP_EGZIP;
-	for(;;)
+	if (!*out || *limit == SIZE_MAX)
+		return HTTP_EGZIP;
+	for (;;)
 	{
-		uzlib_uncompress_init(d,NULL,0);
-		if(Header(d))return HTTP_EGZIP;
-		size_t start = total;
-		for(;;)
+		/* One member ends with Z_STREAM_END; another may follow. */
+		int ended = 0;
+		while (!ended)
 		{
-			/* Keep the member dictionary across output windows. Rebuild
-			 * pointers after growth because reserve can move the buffer. */
-			unsigned char *base = (unsigned char *)*out;
-			d->dest_start = base + start;
-			d->dest = base + total;
 			size_t room = *limit - total + 1;
-			if(prefix && room > 16384)room = 16384;
-			d->dest_limit = d->dest + room;
-			int status = uzlib_uncompress(d);
-			total = (size_t)(d->dest - base);
-			if(total > *limit)
+			if (prefix && room > 16384)
+				room = 16384;
+			strm->next_out = (Bytef *)*out + total;
+			strm->avail_out = (uInt)room;
+			int status = inflate(strm, Z_NO_FLUSH);
+			total = (size_t)((char *)strm->next_out - *out);
+			if (total > *limit)
 			{
-				if(!s || !s->io->reserve || total == SIZE_MAX)return HTTP_ELIMIT;
+				if (!source || !source->io->reserve)
+					return HTTP_ELIMIT;
 				/* The extra detection byte lies beyond reserve's copy range. */
-				char last = (*out)[total-1];
-				int e = s->io->reserve(s->io->context,0,out,limit,total);
-				if(e)return e;
-				(*out)[total-1] = last;
+				char last = (*out)[total - 1];
+				int e = source->io->reserve(source->io->context, 0, out, limit, total);
+				if (e)
+					return e;
+				(*out)[total - 1] = last;
+				strm->next_out = (Bytef *)*out + total;
 			}
-			if(d->eof || (status != TINF_OK && status != TINF_DONE))return HTTP_EGZIP;
-			if(prefix && total > observed)
+			if (prefix && total > observed)
 			{
 				observed = total;
-				if(!prefix(*out,total))prefix = NULL;
+				if (!prefix(*out, total))
+					prefix = NULL;
 			}
-			if(status == TINF_DONE)break;
+			if (status == Z_STREAM_END)
+			{
+				ended = 1;
+				break;
+			}
+			if (status == Z_BUF_ERROR)
+			{
+				/* No progress: grow the output or refill the input. */
+				if (strm->avail_in == 0)
+				{
+					int filled = source ? Refill(strm, source) : 0;
+					if (filled > 0)
+						continue;
+					if (filled < 0 && source->error)
+						return source->error;
+					return HTTP_EGZIP;
+				}
+				/* Output was full and has been grown above. */
+				continue;
+			}
+			if (status != Z_OK)
+				return HTTP_EGZIP;
+			if (strm->avail_in == 0)
+			{
+				int filled = source ? Refill(strm, source) : 0;
+				if (filled > 0)
+					continue;
+				if (filled < 0 && source->error)
+					return source->error;
+				/* Input ended before a complete member. */
+				return HTTP_EGZIP;
+			}
 		}
-		size_t bytes = total - start;
-		uint32_t crc = uzlib_crc32((unsigned char *)*out + start,(unsigned)bytes,0xffffffffu)^0xffffffffu;
-		if(Little(d,4) != crc || Little(d,4) != (uint32_t)bytes || d->eof)return HTTP_EGZIP;
-		if(d->source == d->source_limit)
+		/* A new member needs more input when the body range is exhausted. */
+		if (strm->avail_in == 0 && source)
 		{
-			if(!s || Refill(d) < 0)break;
-			--d->source;
+			int filled = Refill(strm, source);
+			if (filled < 0 && source->error)
+				return source->error;
+			if (filled <= 0)
+				break;
 		}
+		if (strm->avail_in == 0)
+			break;
+		if (inflateReset2(strm, 16 + MAX_WBITS) != Z_OK)
+			return HTTP_EGZIP;
 	}
 	*written = total;
 	return HTTP_OK;
 }
 
-int BrowserGzipDecode(const void *input,size_t length,void *output,size_t limit,size_t *written)
+int BrowserGzipDecode(const void *input, size_t length, void *output, size_t limit, size_t *written)
 {
 	*written = 0;
-	if(!input || length < 18)return HTTP_EGZIP;
-	struct uzlib_uncomp decoder = {0};
-	decoder.source = input;
-	decoder.source_limit = decoder.source + length;
+	if (!input || length < 18)
+		return HTTP_EGZIP;
+	z_stream strm;
+	memset(&strm, 0, sizeof(strm));
+	if (inflateInit2(&strm, 16 + MAX_WBITS) != Z_OK)
+		return HTTP_EGZIP;
+	strm.next_in = (Bytef *)input;
+	strm.avail_in = (uInt)length;
 	char *body = output;
-	return Decode(&decoder,&body,&limit,written);
+	int e = Decode(&strm, NULL, &body, &limit, written);
+	inflateEnd(&strm);
+	return e;
 }
 
-int BrowserGzipStream(const HttpTransport *io,GzipRead read,void *context,char **body,size_t *limit,size_t *written)
+int BrowserGzipStream(const HttpTransport *io, GzipRead read, void *context, char **body, size_t *limit, size_t *written)
 {
-	Source source = {io,read,context,0};
-	struct uzlib_uncomp decoder = {0};
-	decoder.source = decoder.source_limit = io->encoded;
-	decoder.source_read_cb = Refill;
-	decoder.source_context = &source;
-	int e = Decode(&decoder,body,limit,written);
+	Source source = {io, read, context, 0};
+	z_stream strm;
+	memset(&strm, 0, sizeof(strm));
+	if (inflateInit2(&strm, 16 + MAX_WBITS) != Z_OK)
+		return HTTP_EGZIP;
+	strm.next_in = (Bytef *)io->encoded;
+	strm.avail_in = 0;
+	int e = Decode(&strm, &source, body, limit, written);
+	inflateEnd(&strm);
 	return source.error ? source.error : e;
 }
