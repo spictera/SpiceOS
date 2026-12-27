@@ -13,7 +13,7 @@ static int Request(NetworkingRequest_t *r)
 	return s ? NetworkingCall(s->port,r) : NET_ENOTREADY;
 }
 
-static int RequestWithReply(NetworkingRequest_t *r, MessagePort_t *reply)
+static int DispatchRequest(NetworkingRequest_t *r, MessagePort_t *reply, int async)
 {
 	if (!IsMessagePort(reply) || __builtin_cheri_sealed_get(reply))
 		return NET_EINVAL;
@@ -23,10 +23,22 @@ static int RequestWithReply(NetworkingRequest_t *r, MessagePort_t *reply)
 		| __CHERI_CAP_PERMISSION_PERMIT_LOAD_CAPABILITY__ | __CHERI_CAP_PERMISSION_PERMIT_STORE_CAPABILITY__;
 	if (offset > length || length - offset < sizeof(*reply)
 		|| (__builtin_cheri_perms_get(reply) & perms) != perms
-		|| !reply->active || reply->message_head || reply->waiter_head || reply->capture_sender_credentials)
+		|| !reply->active || reply->capture_sender_credentials
+		|| (!async && (reply->message_head || reply->waiter_head)))
 		return NET_EINVAL;
 	Service_t *s = FindService(NETWORKING_SERVICE_NAME);
-	return s ? NetworkingCallWithReply(s->port, r, reply) : NET_ENOTREADY;
+	if (!s) return NET_ENOTREADY;
+	return async ? NetworkingSubmit(s->port, r, reply) : NetworkingCallWithReply(s->port, r, reply);
+}
+
+static int RequestWithReply(NetworkingRequest_t *r, MessagePort_t *reply)
+{
+	return DispatchRequest(r, reply, 0);
+}
+
+static int Submit(NetworkingRequest_t *r, MessagePort_t *reply)
+{
+	return DispatchRequest(r, reply, 1);
 }
 
 static int Initialize(void)
@@ -67,5 +79,6 @@ NetworkLibrary_t NetworkLibrary = {
 	.IsReady       = IsReady,
 	.GetIPv4Config = Config,
 	.Request       = Request,
-	.RequestWithReply = RequestWithReply
+	.RequestWithReply = RequestWithReply,
+	.Submit = Submit
 };
