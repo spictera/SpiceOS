@@ -12,6 +12,7 @@
 
 extern "C" {
 #include "SpiceOSFetch.h"
+SpiceFetchEnqueue spiceOSFetchEnqueue = nullptr;
 }
 
 namespace WebCore {
@@ -25,6 +26,14 @@ void ResourceHandle::receivedCancellation(const AuthenticationChallenge&) {}
 void ResourceHandle::receivedRequestToPerformDefaultHandling(const AuthenticationChallenge&) {}
 void ResourceHandle::receivedChallengeRejection(const AuthenticationChallenge&) {}
 
+static void setResponse(ResourceResponse& response, const HttpResult& result)
+{
+	response.setURL(URL { String::fromUTF8(result.url) });
+	response.setMimeType(String::fromUTF8(result.content_type));
+	response.setHTTPStatusCode(result.status);
+	response.setExpectedContentLength(result.length);
+}
+
 static bool fetchResource(const URL& url, ResourceResponse& response, char*& body, size_t& length)
 {
 	auto utf8 = url.string().utf8();
@@ -37,10 +46,7 @@ static bool fetchResource(const URL& url, ResourceResponse& response, char*& bod
 	if (spiceOSFetchURL(address, &body, &result))
 		return false;
 	length = result.length;
-	response.setURL(URL { String::fromUTF8(result.url) });
-	response.setMimeType(String::fromUTF8(result.content_type));
-	response.setHTTPStatusCode(result.status);
-	response.setExpectedContentLength(length);
+	setResponse(response, result);
 	return true;
 }
 
@@ -68,6 +74,19 @@ static Ref<SharedBuffer> responseBuffer(char* body, size_t length)
 	});
 }
 
+static void deliver(ResourceHandle& handle, ResourceResponse&& response, Ref<SharedBuffer>&& buffer)
+{
+	handle.client()->didReceiveResponseAsync(&handle, WTF::move(response), [&handle, protectedThis = Ref { handle }, buffer = WTF::move(buffer)]
+	{
+		if (!handle.client())
+			return;
+		if (buffer->size())
+			handle.client()->didReceiveData(&handle, buffer.get(), (int)buffer->size());
+		if (handle.client())
+			handle.client()->didFinishLoading(&handle, NetworkLoadMetrics::emptyMetrics());
+	});
+}
+
 bool ResourceHandle::start()
 {
 	if (!client())
@@ -75,6 +94,36 @@ bool ResourceHandle::start()
 	URL requestURL = firstRequest().url();
 	if (requestURL.isEmpty())
 		return false;
+
+	auto address = requestURL.string().utf8();
+	if (spiceOSFetchEnqueue && requestURL.protocolIsInHTTPFamily() && address.length() && address.length() < HTTP_URL_SIZE) 
+	{
+		auto complete = [](void* context, char* bytes, const HttpResult* result, int abandon) 
+		{
+			auto& handle = *static_cast<ResourceHandle*>(context);
+			// Balance the reference retained by start(), even on cancellation.
+			auto owner = adoptRef(handle);
+			if (abandon || !handle.client()) 
+			{
+				spiceOSFetchFree(bytes);
+				return;
+			}
+			if (!result) 
+			{
+				ResourceError error("SpiceOS"_s, -1, handle.firstRequest().url(), "Native subresource loading failed"_s);
+				handle.client()->didFail(&handle, error);
+				return;
+			}
+			ResourceResponse response;
+			setResponse(response, *result);
+			deliver(handle, WTF::move(response), responseBuffer(bytes, result->length));
+		};
+		if (spiceOSFetchEnqueue(reinterpret_cast<const char*>(address.data()), this, complete)) 
+		{
+			ref();
+			return true;
+		}
+	}
 
 	char *body = nullptr;
 	size_t length = 0;
@@ -86,16 +135,7 @@ bool ResourceHandle::start()
 		return true;
 	}
 
-	RefPtr<SharedBuffer> buffer = responseBuffer(body, length);
-	client()->didReceiveResponseAsync(this, WTF::move(response), [this, protectedThis = Ref { *this }, buffer = WTF::move(buffer)] 
-	{
-		if (!client())
-			return;
-		if (buffer->size())
-			client()->didReceiveData(this, *buffer, (int)buffer->size());
-		if (client())
-			client()->didFinishLoading(this, NetworkLoadMetrics::emptyMetrics());
-	});
+	deliver(*this, WTF::move(response), responseBuffer(body, length));
 	return true;
 }
 

@@ -150,11 +150,18 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
         # seventh request. Waiting for the first stylesheet would deadlock.
         arrivals = set()
         barrier = threading.Barrier(6, timeout=4)
+        demand = threading.Barrier(2, timeout=5)
         seventh = threading.Event()
         refilled = threading.Event()
         request_log = []
 
         def hold_parallel(path):
+            if path in ('/demand1.css', '/demand2.css'):
+                try:
+                    demand.wait()
+                except threading.BrokenBarrierError:
+                    pass
+                return
             if path == '/finish.js':
                 seventh.set()
                 return
@@ -174,6 +181,10 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             trace = serial.read_text(errors='replace').rsplit('WebCore ordinary HTML route passed', 1)[-1]
             if not refilled.is_set() or any(request_log.count(path) != 1 for path in arrivals | {'/finish.js'}):
                 raise AssertionError(f'Expected six simultaneous requests and refill before first.css finished, without retries: {request_log}')
+            if demand.broken or any(request_log.count(f'/demand{i}.css') != 1 for i in (1, 2)):
+                raise AssertionError(f'Demand stylesheets did not overlap exactly once: {request_log}')
+            if 'WebCore async submitted=2 completed=2 ' not in trace:
+                raise AssertionError(f'Expected two renderer completions: {trace[-900:]}')
             if 'WebCore speculative started=7 reused=7 ' not in trace:
                 raise AssertionError(f'Parallel resources were not all reused: {trace[-800:]}')
             time.sleep(1)

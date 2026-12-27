@@ -4,7 +4,7 @@
 #include <cstdlib>
 #include <unistd.h>
 #include "../apps/browser/webkit/session.h"
-#include "../apps/browser/webkit/NavigationBudget.h"
+#include "../apps/browser/webkit/ResourceQueue.h"
 
 static WebCoreSession session;
 static std::atomic<unsigned> entered, freed;
@@ -31,9 +31,37 @@ extern "C" void spiceOSFetchFree(void* body)
 	}
 }
 
-static unsigned demand;
+SpiceFetchEnqueue spiceOSFetchEnqueue;
+static std::atomic<bool> slowStarted, releaseSlow;
+static pthread_t renderer;
+static unsigned demand, callbacks, discarded;
+static void received(void* handle, char* body, const HttpResult* result, int abandon)
+{
+	assert(pthread_equal(renderer, pthread_self()));
+	assert(handle == &session);
+	if (abandon) {
+		assert(!body && !result);
+		++discarded;
+		return;
+	}
+	assert(body && result && !strcmp(body, "fast"));
+	spiceOSFetchFree(body);
+	if (!callbacks++)
+		assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received));
+}
+
 extern "C" int __real_spiceOSFetchURL(const char* url, char** body, HttpResult*)
 {
+	if (strstr(url, "/async-slow") || strstr(url, "/fast")) {
+		assert(!pthread_equal(renderer, pthread_self()));
+		if (strstr(url, "/async-slow")) {
+			slowStarted = true;
+			while (!releaseSlow)
+				usleep(1000);
+		}
+		*body = strdup("fast");
+		return HTTP_OK;
+	}
 	assert(!strcmp(url, "http://example.test/demand"));
 	++demand;
 	*body = nullptr;
@@ -119,4 +147,24 @@ int main()
 	}
 	while (freed != 11)
 		usleep(1000);
+
+	renderer = pthread_self();
+	{
+		NavigationBudget budget(&session);
+		ResourceQueue queue(budget, false);
+		assert(spiceOSFetchEnqueue("http://example.test/async-slow", &session, received));
+		assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received));
+		while (!slowStarted || callbacks < 2) {
+			queue.pump();
+			usleep(1000);
+		}
+		assert(!budget.spent);
+		session.cancel_render = 1;
+		queue.drain();
+		assert(discarded == 1 && !spiceOSFetchEnqueue);
+	}
+	releaseSlow = true;
+	while (freed != 14)
+		usleep(1000);
+	assert(callbacks == 2);
 }

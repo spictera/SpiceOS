@@ -2,6 +2,7 @@
 #include "session.h"
 #ifdef SPICEOS_LIVE_BROWSER
 #include "NavigationBudget.h"
+#include "ResourceQueue.h"
 #include "ParserSlices.h"
 #include "PlainDocument.h"
 #if defined(SPICEOS_EXPERIMENTAL_FEED)
@@ -338,6 +339,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		// Keep a single parser and preserve token and UTF-16 boundaries.
 		// Never tear down the page while WebCore is inside a writer call.
 		ParserSlices slices;
+		ResourceQueue resources(budget, documentURL.protocolIs("https"_s));
 		for (unsigned pos = 0; pos < html.length();) 
 		{
 			if (cancelled()) 
@@ -351,10 +353,12 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 			auto start = NavigationBudget::now();
 			auto waiting = budget.spent;
 			writer.insertDataSynchronously(html.substringSharingImpl(pos, count));
+			resources.pump();
 			budget.reportWorkers();
 			slices.record(pos, NavigationBudget::now() - start, budget.spent - waiting);
 			pos += count;
 		}
+		resources.drain();
 		auto inserted = NavigationBudget::now();
 		if (cancelled()) 
 		{

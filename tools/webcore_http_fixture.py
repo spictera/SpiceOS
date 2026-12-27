@@ -224,6 +224,9 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
                            b'<link rel="stylesheet" href="/extra0.css">'
                            b'<link rel="stylesheet" href="/extra1.css">'
                            b'<link rel="stylesheet" href="/extra2.css">'
+                           # Media qualifiers exclude these sheets from the head prefetcher.
+                           b'<link rel="stylesheet" media="all" href="/demand1.css">'
+                           b'<link rel="stylesheet" media="all" href="/demand2.css">'
                            b'<script defer src="/ready.js"></script>'
                            b'<script defer src="/finish.js"></script></head>'
                            b'<body><div id="box"></div></body>')
@@ -231,6 +234,8 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
     routes['/second.css'] = ('text/css', gzip.compress(b'#box.ready{background:#318c67}', mtime=0))
     for i in range(3):
         routes[f'/extra{i}.css'] = ('text/css', gzip.compress(b'#box{border:0}', mtime=0))
+    routes['/demand1.css'] = ('text/css', gzip.compress(b'#box{width:260px}', mtime=0))
+    routes['/demand2.css'] = ('text/css', gzip.compress(b'#box{margin:0}', mtime=0))
     routes['/ready.js'] = ('text/javascript', b'window.readyClass="ready";')
     routes['/finish.js'] = ('text/javascript', b'document.getElementById("box").className=window.readyClass;')
     routes['/containers'] = ('text/html; charset=utf-8',
@@ -262,7 +267,7 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
         def do_GET(self):
             if request_log is not None:
                 request_log.append(self.path)
-            if parallel and self.path in ('/first.css', '/second.css', '/extra0.css', '/extra1.css', '/extra2.css', '/ready.js', '/finish.js'):
+            if parallel and self.path in ('/demand1.css', '/demand2.css', '/first.css', '/second.css', '/extra0.css', '/extra1.css', '/extra2.css', '/ready.js', '/finish.js'):
                 parallel(self.path)
             if self.path == '/hold.js' and hold_script:
                 hold_script()

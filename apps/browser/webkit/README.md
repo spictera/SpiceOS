@@ -155,6 +155,26 @@ six workers fetch speculative resources while WebCore initializes its
 frame. WebCore takes ownership of each response after its worker publishes completion. DOM,
 style, layout and Cairo painting stay on the renderer task.
 
+During HTML insertion, ResourceHandle submits ordinary HTTP(S) loads to
+a 64-slot queue. Workers claim slots atomically and perform the native
+fetch and decompression. The renderer retains each WebCore handle, checks
+completed slots after each writer call, and delivers callbacks there.
+The queue shares the prefetch worker count. Cancellation releases the
+renderer references without joining workers. Late responses are freed
+when the last pool reference goes away.
+
+Before writer.end(), the renderer drains outstanding callbacks within
+the remaining resource wait budget. The `WebCore async` line reports
+accepted loads, callbacks delivered (including failures) and time spent
+sleeping during that drain. The existing fetch path still handles
+prefetch matches, queue overflow, explicit synchronous loads and loads
+outside HTML insertion. TLS processing still runs in networking.service.
+
+Run `make test-navigation-budget` for the worker lifetime test. The
+`--parallel-only` QEMU test requires two media-qualified stylesheets
+to overlap without prefetch, in addition to the seven prefetched URLs.
+Rebuild both the WebCore port and renderer when changing these hooks.
+
 For asynchronous subresource delivery, bodies of at least 16 KiB are
 owned by a WebCore data segment until its last reference is released.
 Smaller bodies are copied so a tiny cached resource does not retain a

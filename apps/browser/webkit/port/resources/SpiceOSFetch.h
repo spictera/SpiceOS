@@ -8,3 +8,10 @@ int spiceOSFetchURL(const char* url, char** body, HttpResult* result);
 int spiceOSFetchWithPrefix(const char*, char**, HttpResult*, HttpPrefix);
 int spiceOSFetchSpeculative(const char*, char**, HttpResult*);
 void spiceOSFetchFree(void* body);
+
+/* Only the renderer invokes these hooks. A successful enqueue takes one
+ * handle reference until completion. A null result denotes failure, and
+ * abandon releases the reference without entering a discarded page. */
+typedef void (*SpiceFetchComplete)(void*, char*, const HttpResult*, int abandon);
+typedef int (*SpiceFetchEnqueue)(const char*, void*, SpiceFetchComplete);
+extern SpiceFetchEnqueue spiceOSFetchEnqueue;
