@@ -100,9 +100,20 @@ int main()
 		while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE))
 			usleep(1000);
 		assert(entered == 8);
+		budget.spent = NavigationBudget::resourceLimitMs;
+		budget.reportWorkers();
+		unsigned requests = session.requests;
+		assert(fetchWithBudget("https://example.test/unavailable", &body, &result) == HTTP_ETIMEOUT);
+		assert(!body && session.requests == requests);
+		session.skip_resources = 1;
+		assert(fetchWithBudget("https://example.test/last", &body, &result) == HTTP_ETIMEOUT);
+		assert(!body);
+		session.skip_resources = 0;
 		assert(fetchWithBudget("https://example.test/last", &body, &result) == HTTP_OK);
 		assert(!strcmp(body, "https://example.test/last"));
 		spiceOSFetchFree(body);
+		assert(fetchWithBudget("https://example.test/last", &body, &result) == HTTP_ETIMEOUT);
+		assert(!body && budget.spent == NavigationBudget::resourceLimitMs && session.requests == requests);
 	}
 	while (freed != 8)
 		usleep(1000);

@@ -77,7 +77,8 @@ public:
 		static void* run(void* argument)
 		{
 			auto& batch = *static_cast<Batch*>(argument);
-			for (unsigned i = 0; i < batch.count; ++i) {
+			for (unsigned i = 0; i < batch.count; ++i) 
+			{
 				if (__atomic_load_n(&batch.stopped, __ATOMIC_ACQUIRE))
 					break;
 				auto& job = batch.jobs[i];
@@ -134,13 +135,15 @@ public:
 			&& !pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED)) {
 			// Only the renderer increments. Older navigations can still
 			// have workers draining, so the count spans navigations.
-			for (unsigned i = 0; i < maxFetches && i < queued; ++i) {
+			for (unsigned i = 0; i < maxFetches && i < queued; ++i) 
+			{
 				if (__atomic_load_n(&running, __ATOMIC_ACQUIRE) >= maxFetches)
 					break;
 				pthread_t worker;
 				__atomic_fetch_add(&running, 1, __ATOMIC_RELAXED);
 				__atomic_fetch_add(&batch->refs, 1, __ATOMIC_RELAXED);
-				if (pthread_create(&worker, &attr, Batch::run, batch)) {
+				if (pthread_create(&worker, &attr, Batch::run, batch)) 
+				{
 					__atomic_fetch_sub(&running, 1, __ATOMIC_RELEASE);
 					batch->release();
 					break;
@@ -204,10 +207,26 @@ public:
 			active = nullptr;
 		}
 		reportWorkers(true);
+		if (started) 
+		{
+			unsigned timedOut = 0, rejected = 0, unused = 0;
+			for (unsigned i = 0; i < queued; ++i) 
+			{
+				auto& job = batch->jobs[i];
+				if (__atomic_load_n(&job.state, __ATOMIC_ACQUIRE) != Ready || (job.consumed && !job.status && !job.body))
+					continue;
+				if (job.status == HTTP_ETIMEOUT)
+					++timedOut;
+				else if (!job.valid())
+					++rejected;
+				else
+					++unused;
+			}
+			printf("WebCore speculative started=%u reused=%u wait_ms=%lu timeout=%u rejected=%u unused=%u\n",
+				started, reused, waitMs, timedOut, rejected, unused);
+		}
 		if (batch)
 			batch->release();
-		if (started)
-			printf("WebCore speculative started=%u reused=%u wait_ms=%lu\n", started, reused, waitMs);
 	}
 	void phase(unsigned value)
 	{
@@ -244,64 +263,67 @@ static int fetchWithBudget(const char* url, char** body, HttpResult* result)
 	if (!budget || budget->stage == WC_DOCUMENT)
 		return __real_spiceOSFetchURL(url, body, result);
 	auto& session = *budget->session;
-	// Never abort a network library call in flight. Stop issuing new
-	// requests once the page has spent 45 seconds fetching dependencies.
-	if (session.plain || __atomic_load_n(&session.cancel_render, __ATOMIC_ACQUIRE) || __atomic_load_n(&session.skip_resources, __ATOMIC_ACQUIRE) || budget->spent >= NavigationBudget::resourceLimitMs)
-	{
+	auto stopped = [&] {
+		return session.plain || __atomic_load_n(&session.cancel_render, __ATOMIC_ACQUIRE)
+			|| __atomic_load_n(&session.skip_resources, __ATOMIC_ACQUIRE);
+	};
+	auto timeout = [&] {
 		budget->reportWorkers(true);
 		session.limited |= !session.plain;
 		*body = nullptr;
 		return HTTP_ETIMEOUT;
-	}
-	auto stage = budget->stage;
+	};
+	if (stopped())
+		return timeout();
 
-	budget->phase(WC_RESOURCE);
-	auto start = NavigationBudget::now();
-	for (unsigned i = 0; i < budget->queued; ++i) {
+	// The budget limits network waits. A validated, completed response
+	// can still be transferred without starting I/O or changing phase.
+	auto stage = budget->stage;
+	for (unsigned i = 0; i < budget->queued; ++i) 
+	{
 		auto& job = budget->batch->jobs[i];
-		if (strcmp(url, job.url))
+		if (job.consumed || strcmp(url, job.url))
 			continue;
-		if (job.consumed)
-			break;
-		job.consumed = true;
-		if (job.claim(NavigationBudget::Demand))
-			break;
-		// WebCore needs this specific response. Stop remains interruptible.
-		for (;;) {
-			auto elapsed = NavigationBudget::now() - start;
-			if (__atomic_load_n(&session.skip_resources, __ATOMIC_ACQUIRE)
-				|| __atomic_load_n(&session.cancel_render, __ATOMIC_ACQUIRE)
-				|| budget->spent + elapsed >= NavigationBudget::resourceLimitMs) {
-				budget->reportWorkers(true);
-				session.limited |= 1;
-				*body = nullptr;
-				budget->waitMs += elapsed;
-				budget->spent += elapsed;
-				budget->phase(stage);
-				return HTTP_ETIMEOUT;
-			}
-			if (__atomic_load_n(&job.state, __ATOMIC_ACQUIRE) == NavigationBudget::Ready) {
-				budget->waitMs += elapsed;
+		if (__atomic_load_n(&job.state, __ATOMIC_ACQUIRE) != NavigationBudget::Ready) 
+		{
+			if (budget->spent >= NavigationBudget::resourceLimitMs)
+				return timeout();
+			if (job.claim(NavigationBudget::Demand)) 
+			{
+				job.consumed = true;
 				break;
 			}
-			timespec delay { 0, 1000000 };
-			nanosleep(&delay, nullptr);
-		}
-		bool valid = job.valid();
-		if (valid) {
-			*result = job.response;
-			*body = job.body;
-			job.body = nullptr;
-			++budget->reused;
-			budget->spent += NavigationBudget::now() - start;
+			budget->phase(WC_RESOURCE);
+			auto start = NavigationBudget::now();
+			while (__atomic_load_n(&job.state, __ATOMIC_ACQUIRE) != NavigationBudget::Ready) 
+			{
+				if (stopped() || budget->spent + (NavigationBudget::now() - start) >= NavigationBudget::resourceLimitMs)
+					break;
+				timespec delay { 0, 1000000 };
+				nanosleep(&delay, nullptr);
+			}
+			auto elapsed = NavigationBudget::now() - start;
+			budget->waitMs += elapsed;
+			budget->spent += elapsed;
 			budget->phase(stage);
-			puts(job.script ? "WebCore speculative script reused" : "WebCore speculative stylesheet reused");
+			if (stopped() || __atomic_load_n(&job.state, __ATOMIC_ACQUIRE) != NavigationBudget::Ready)
+				return timeout();
 		}
+		job.consumed = true;
 		budget->reportWorkers();
-		if (valid)
-			return HTTP_OK;
-		break;
+		if (!job.valid())
+			break;
+		*result = job.response;
+		*body = job.body;
+		job.body = nullptr;
+		++budget->reused;
+		puts(job.script ? "WebCore speculative script reused" : "WebCore speculative stylesheet reused");
+		return HTTP_OK;
 	}
+	if (budget->spent >= NavigationBudget::resourceLimitMs || stopped())
+		return timeout();
+	budget->phase(WC_RESOURCE);
+	auto start = NavigationBudget::now();
 	__atomic_fetch_add(&session.requests, 1, __ATOMIC_RELAXED);
 	int status = __real_spiceOSFetchURL(url, body, result);
 	budget->spent += NavigationBudget::now() - start;

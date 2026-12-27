@@ -196,7 +196,13 @@ static int Fetch(const char* url, char** body, HttpResult* result, HttpPrefix pr
 	if (transport.network->library.version >= 3)
 		transport.reply = CreateMsgPort();
 	transport.speculative = speculative;
-	transport.deadline = Now() + (speculative ? 6000 : 45000);
+	/* Three simultaneous TLS handshakes can take longer than the HTTP
+	 * speculation window on the guest. Allow one full connect timeout
+	 * plus time for the response. The renderer still caps total waits. */
+	uint32_t timeout = 45000;
+	if (speculative)
+		timeout = !strncmp(url, "https://", 8) ? 24000 : 6000;
+	transport.deadline = Now() + timeout;
 
 	size_t capacity = 0;
 	int e = ReserveBuffer(&transport, 0, &transport.body, &capacity, HTTP_BODY_LIMIT);

@@ -121,7 +121,15 @@ static int Run(void)
     uart_puts("NETWORK TEST: TCP, invalid buffers, stale handles and timeout passed\r\n");
     CHECK(Echo(TEST_TLS_PORT,test_ca));
     uart_puts("NETWORK TEST: verified TLS echo passed\r\n");
-    uint64_t handle;
+    uint64_t handle,held;
+    CHECK(Connect(TEST_TLS_PORT,test_ca,&held)==NET_OK && held);
+    CHECK(Echo(TEST_TLS_PORT,test_ca));
+    CHECK(Connect(TEST_TLS_PORT,test_wrong_ca,&handle)==NET_ETLS && !handle);
+    CHECK(Connect(TEST_TLS_PORT,"not a certificate",&handle)==NET_ETLS && !handle);
+    CHECK(Echo(TEST_TLS_PORT,test_ca));
+    r=(NetworkingRequest_t){.operation=NET_OP_CLOSE,.connection=held};
+    CHECK(network->Request(&r)==NET_OK);
+    uart_puts("NETWORK TEST: concurrent trust bundle isolation passed\r\n");
     CHECK(Connect(TEST_TLS_PORT,test_wrong_ca,&handle)==NET_ETLS && !handle);
     CHECK(Connect(TEST_WRONG_NAME_PORT,test_ca,&handle)==NET_ETLS && !handle);
     CHECK(Connect(TEST_EXPIRED_PORT,test_ca,&handle)==NET_ETLS && !handle);
