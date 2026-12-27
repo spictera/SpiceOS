@@ -147,7 +147,8 @@ public:
 		stream.parser.append(text);
 		auto& session = *budget.session;
 		stream.parser.next(stream.published ? nullptr : &session.text, &stream.scan, &session);
-		if (!stream.published && session.text.count) {
+		if (!stream.published && session.text.count) 
+		{
 			stream.published = true;
 			__atomic_store_n(&session.preview_ready, 1, __ATOMIC_RELEASE);
 			puts("WebCore streaming preview published");
@@ -334,6 +335,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 #ifdef SPICEOS_LIVE_BROWSER
 	auto frameReady = NavigationBudget::now();
 	budget.reportWorkers();
+	std::unique_ptr<ResourceQueue> resources;
 	if (fetchDocument && !plain) 
 	{
 		printf("WebCore frame ms configure=%lu create=%lu init=%lu begin=%lu\n",
@@ -341,7 +343,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		// Keep a single parser and preserve token and UTF-16 boundaries.
 		// Never tear down the page while WebCore is inside a writer call.
 		ParserSlices slices;
-		ResourceQueue resources(budget, documentURL.protocolIs("https"_s));
+		resources = std::make_unique<ResourceQueue>(budget, documentURL.protocolIs("https"_s));
 		bool snapshot = __atomic_load_n(&session.snapshot_state, __ATOMIC_ACQUIRE) == WC_SNAPSHOT_REQUESTED && session.snapshot_pixels;
 		unsigned bodyStart = 0;
 		for (unsigned pos = 0; pos < html.length();) 
@@ -357,7 +359,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 			auto start = NavigationBudget::now();
 			auto waiting = budget.spent;
 			writer.insertDataSynchronously(html.substringSharingImpl(pos, count));
-			resources.pump();
+			resources->pump();
 			budget.reportWorkers();
 			slices.record(pos, NavigationBudget::now() - start, budget.spent - waiting);
 			pos += count;
@@ -372,7 +374,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 			if (!bodyStart)
 				bodyStart = pos;
 			if (!current->haveStylesheetsLoaded() || (pos - bodyStart < 32768
-				&& (pos < html.length() || !resources.hasPending())))
+				&& (pos < html.length() || !resources->hasPending())))
 				continue;
 			snapshot = false;
 			auto before = NavigationBudget::now();
@@ -383,11 +385,11 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 			{
 				__atomic_store_n(&session.snapshot_state, WC_SNAPSHOT_READY, __ATOMIC_RELEASE);
 				printf("WebCore snapshot offset=%u work_ms=%lu pending=%u\n",
-					pos, NavigationBudget::now() - before, unsigned(resources.hasPending()));
+					pos, NavigationBudget::now() - before, unsigned(resources->hasPending()));
 			}
-			resources.pump();
+			resources->pump();
 		}
-		resources.drain();
+		resources->drain();
 		auto inserted = NavigationBudget::now();
 		if (cancelled()) 
 		{
@@ -399,6 +401,10 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		auto endStart = NavigationBudget::now();
 		auto endWait = budget.spent;
 		writer.end();
+		// The parser-end style resolve can request fonts and stylesheets that
+		// were not seen during parse. Keep the queue alive so those finish
+		// before layout instead of being abandoned and re-requested later.
+		resources->drain();
 		auto endTime = NavigationBudget::now() - endStart;
 		profile.phase("parser-end");
 		printf("WebCore parser ms insert=%lu end=%lu slowest_without_fetch=%lu offset=%u\n",
@@ -434,6 +440,21 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		unsigned(document->hasNodesWithMissingStyle()), unsigned(document->haveStylesheetsLoaded()));
 #endif
 	document->updateLayoutIgnorePendingStylesheets();
+#ifdef SPICEOS_LIVE_BROWSER
+	// Layout can create work for the queue (for example late font loads).
+	// Run it through to completion and lay out once more so a font load does
+	// not schedule a full style rebuild after this navigation returns.
+	for (unsigned round = 0; resources && resources->hasPending() && round < 4; ++round) 
+	{
+		resources->drain();
+		document->updateLayoutIgnorePendingStylesheets();
+		if (cancelled() || frame->document() != document.get() || !frame->view())
+			break;
+		document = frame->document();
+		if (!document)
+			break;
+	}
+#endif
 #if defined(SPICEOS_LIVE_BROWSER) && defined(SPICEOS_EXPERIMENTAL_FEED)
 	if (feed && !cancelled()) 
 	{
@@ -775,7 +796,8 @@ static void serve(WebCoreSession& session)
 			{
 #ifdef SPICEOS_LIVE_BROWSER
 				auto now = NavigationBudget::now();
-				if (now - lastSweep >= 1000) {
+				if (now - lastSweep >= 1000) 
+				{
 					lastSweep = now;
 					spiceOSPoolSweep(0);
 				}
