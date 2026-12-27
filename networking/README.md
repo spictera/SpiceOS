@@ -67,8 +67,12 @@ untouched. The configuration enables TLS 1.2 clients with ECDHE-RSA/ECDHE-ECDSA,
 AES-GCM and SHA-2. TLS 1.0/1.1 and unauthenticated fallback are absent. TLS 1.3,
 TLS server sockets, mutual TLS and session persistence are not implemented.
 
-Each TLS connect must provide `ca_pem` and `ca_length`. The service parses its own
-copy, requires peer verification, sets SNI/hostname verification, and rejects
+Each TLS connect must provide `ca_pem` and `ca_length`. The service takes a
+private snapshot and reuses a parsed CA chain only for a byte-for-byte match.
+One bundle stays cached. Connections pin it through SSL configuration cleanup.
+A different bundle uses a private chain while the cache is pinned, or replaces
+the idle entry after successful parsing. The service task owns these references.
+Every connection still requires peer verification, sets SNI/hostname verification, and rejects
 signature/chain/hostname errors. A verification callback additionally checks the
 validity dates of the chain against UTC from the platform RTC; invalid RTC values
 fail closed. Host libc `time()` and POSIX socket functions are not used. The RTC
