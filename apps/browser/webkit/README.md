@@ -179,7 +179,11 @@ submit closes to a shared reply port. Connect, read and write still
 wait for replies on their own workers.
 
 Before writer.end(), the renderer drains outstanding callbacks within
-the remaining resource wait budget. The `WebCore async` line reports
+the remaining resource wait budget. The queue stays alive through parser
+end and layout: a style resolve can request fonts or stylesheets that the
+parser never saw, and draining those before layout avoids a late font load
+scheduling a full style rebuild after navigation. Layout repeats while the
+queue has pending work, bounded to four rounds. The `WebCore async` line reports
 accepted loads, callbacks delivered (including failures) and time spent
 sleeping during that drain. The existing fetch path still handles
 prefetch matches, queue overflow, explicit synchronous loads and loads
