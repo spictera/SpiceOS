@@ -83,18 +83,18 @@ as they arrive, appending up to 24 rows. The preview ignores CSS and
 script changes. In revision 6 links only work on the full page.
 The serial log reports each update with `article_ms` and the row count.
 
-After verifying the HTML, the renderer can start up to three concurrent
+After verifying the HTML, the renderer can start up to six concurrent
 same-origin requests while setting up the WebCore frame. The preview
-scanner considers the first six stylesheet candidates and six deferred
-or async classic scripts in the head. Stylesheets take priority. A base
+scanner considers the first sixteen stylesheet candidates and sixteen deferred
+or async classic scripts in the head. The queue holds sixteen URLs, with stylesheets first. A base
 URL or a detected CSP meta tag disables speculation. Workers only fetch
 bytes. WebCore still controls script execution and CSS application.
-Each speculative request has a six-second deadline and a 1 MiB limit per
+HTTPS prefetch has a 24-second deadline and HTTP has six seconds. Each request has a 1 MiB limit per
 buffer and does not follow redirects. Reuse requires an exact URL match,
 a 200 response and an expected MIME type. Failed speculation falls back
 to normal loading within the remaining resource budget. The serial line
 `WebCore speculative` reports starts, reused responses and renderer time
-waiting for requested workers. Cleanup joins any remaining workers.
+waiting for requested workers. Detached workers release their own batch references on exit.
 
 During full navigation the purecap JavaScript interpreter checks elapsed
 time at entry and every 256 bytecode instructions. The limits are 1.5 s
@@ -151,8 +151,8 @@ The renderer, Workbench and network service are separate tasks. The
 network service writes through a caller-supplied buffer capability. The
 caller waits for the matching reply before reusing the request. TCP still
 copies from its receive ring, and TLS and gzip process the bytes. Up to
-three workers fetch speculative resources while WebCore initializes its
-frame. WebCore takes ownership of each response after joining its worker. DOM,
+six workers fetch speculative resources while WebCore initializes its
+frame. WebCore takes ownership of each response after its worker publishes completion. DOM,
 style, layout and Cairo painting stay on the renderer task.
 
 For asynchronous subresource delivery, bodies of at least 16 KiB are

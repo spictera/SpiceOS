@@ -2704,8 +2704,8 @@ Run the paired kernel and image with
 
 ### Detached speculative fetches
 
-The renderer publishes a batch of up to eight same-origin URLs before
-frame setup. Up to three workers across navigations claim requests using
+The renderer publishes a batch of up to sixteen same-origin URLs before
+frame setup. Up to six workers across navigations claim requests using
 atomic compare-and-exchange. When a fetch finishes, its worker immediately
 checks for another URL, even while the renderer is initializing styles.
 A demand load can claim an unstarted URL first. Each response is subject
@@ -2724,8 +2724,8 @@ Run `make test-navigation-budget` for the host regression covering a stalled
 first response, backlog progress, reuse, cancellation, late cleanup and
 demand loads overtaking the queue. The `--parallel-only` mode of
 `tools/test_spicenet_webkit.py` checks a cold navigation. The server holds
-three requests until all arrive, then keeps the first stylesheet blocked
-until the fourth request arrives. The test checks reuse counts, request
+six requests until all arrive, then keeps the first stylesheet blocked
+until the seventh request arrives. The test checks reuse counts, request
 counts and the final color produced by the two deferred scripts.
 
 The four-hart cold test passed with the worker-driven queue. All four
@@ -2786,3 +2786,20 @@ The installed libcairo.a predated cairo-1.18.4-pool-alignment.patch.
 When reusing an older sysroot, rebuild Cairo with tools/build_webcore_cairo.py
 before linking the renderer. The corrected store uses offset 1184 in
 place of 1176 on this purecap build.
+
+With both fixes installed, a four-hart live navigation to aftonbladet.se
+reached paint without either trap.
+
+### Parallel loading on GP
+
+Use tools/test_spicenet_webkit.py with --live-host www.gp.se and --harts 4.
+On a cold run the six-second prefetch deadline expired for all seven
+requests. HTTPS prefetch now allows 24 seconds overall. Plain HTTP keeps
+the six-second limit. A completed response can be consumed after the
+network wait budget expires, subject to cancellation and validation.
+
+The follow-up run reused two stylesheets and five scripts with zero
+wait for those jobs. Other requests still cost 48.5 seconds and 12 font
+sources were skipped. The 145.2 seconds reported for parsing includes
+that network time and 57.1 seconds of parser finalization. Compare the
+speculative counters separately from total time on changing live pages.

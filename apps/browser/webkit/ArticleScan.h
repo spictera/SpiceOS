@@ -16,7 +16,7 @@ class ArticleScan {
 	bool heading = false;
 	bool inHead = true;
 	bool blocked = false;
-	static constexpr unsigned maxCandidates = 6;
+	static constexpr unsigned maxCandidates = NavigationBudget::maxQueued;
 	String sheets[maxCandidates], scripts[maxCandidates];
 	unsigned sheetCount = 0, scriptCount = 0;
 	String anchor, blockTarget, baseHref;

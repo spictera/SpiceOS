@@ -147,21 +147,21 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
 
     def check_parallel(previous):
         # The first response stays blocked until a freed slot starts the
-        # fourth request. Waiting for the first stylesheet would deadlock.
+        # seventh request. Waiting for the first stylesheet would deadlock.
         arrivals = set()
-        barrier = threading.Barrier(3, timeout=4)
-        fourth = threading.Event()
+        barrier = threading.Barrier(6, timeout=4)
+        seventh = threading.Event()
         refilled = threading.Event()
         request_log = []
 
         def hold_parallel(path):
             if path == '/finish.js':
-                fourth.set()
+                seventh.set()
                 return
             arrivals.add(path)
             try:
                 barrier.wait()
-                if path == '/first.css' and len(arrivals) == 3 and fourth.wait(4):
+                if path == '/first.css' and len(arrivals) == 6 and seventh.wait(4):
                     refilled.set()
             except threading.BrokenBarrierError:
                 pass
@@ -173,15 +173,15 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             wait_for('Browser: WebCore painted ' + parallel_url)
             trace = serial.read_text(errors='replace').rsplit('WebCore ordinary HTML route passed', 1)[-1]
             if not refilled.is_set() or any(request_log.count(path) != 1 for path in arrivals | {'/finish.js'}):
-                raise AssertionError(f'Expected three simultaneous requests and refill before first.css finished, without retries: {request_log}')
-            if 'WebCore speculative started=4 reused=4 ' not in trace:
+                raise AssertionError(f'Expected six simultaneous requests and refill before first.css finished, without retries: {request_log}')
+            if 'WebCore speculative started=7 reused=7 ' not in trace:
                 raise AssertionError(f'Parallel resources were not all reused: {trace[-800:]}')
             time.sleep(1)
             command(f'screendump "{work}/parallel.ppm"', 1)
             pixels = (work / 'parallel.ppm').read_bytes().split(b'\n', 3)[-1]
             if bytes.fromhex('318c67') * 240 not in pixels:
                 raise AssertionError('Stylesheets and deferred script did not render together')
-            print('PASS: three concurrent requests and a queued script were each reused once')
+            print('PASS: six concurrent requests and a queued script were each reused once')
             return parallel_url
 
     if parallel_only:

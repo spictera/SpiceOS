@@ -85,12 +85,12 @@ int main()
 	{
 		NavigationBudget budget(&session);
 		budget.phase(WC_RESOURCE);
-		for (auto url : { "/slow1", "/slow2", "/slow3", "/demand", "/last" })
+		for (auto url : { "/slow1", "/slow2", "/slow3", "/slow4", "/slow5", "/slow6", "/demand", "/last" })
 			budget.speculate("https://example.test/", url, false);
 		budget.startWorkers();
-		while (entered < 7)
+		while (entered < 10)
 			usleep(1000);
-		assert(entered == 7);
+		assert(entered == 10);
 		HttpResult result {};
 		char* body = nullptr;
 		for (unsigned i = 0; i < 2; ++i)
@@ -99,7 +99,7 @@ int main()
 		unblock = true;
 		while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE))
 			usleep(1000);
-		assert(entered == 8);
+		assert(entered == 11);
 		budget.spent = NavigationBudget::resourceLimitMs;
 		budget.reportWorkers();
 		unsigned requests = session.requests;
@@ -115,6 +115,6 @@ int main()
 		assert(fetchWithBudget("https://example.test/last", &body, &result) == HTTP_ETIMEOUT);
 		assert(!body && budget.spent == NavigationBudget::resourceLimitMs && session.requests == requests);
 	}
-	while (freed != 8)
+	while (freed != 11)
 		usleep(1000);
 }

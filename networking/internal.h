@@ -5,8 +5,8 @@
 #include "lwip/tcp.h"
 #include "mbedtls/ssl.h"
 #include "mbedtls/x509_crt.h"
-#define NET_CONNECTIONS 4
-#define NET_PENDING 8
+#define NET_CONNECTIONS 8
+#define NET_PENDING 12
 #define NET_RX_SIZE 32768u
 
 typedef struct NetPending NetPending;

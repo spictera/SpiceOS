@@ -14,6 +14,8 @@
 #define LWIP_TCP 1
 #define LWIP_DHCP 1
 #define LWIP_DNS 1
+#define DNS_TABLE_SIZE 8
+#define DNS_MAX_REQUESTS 8
 #define IP_FRAG 0
 #define IP_REASSEMBLY 0
 #define LWIP_IGMP 0

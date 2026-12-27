@@ -45,7 +45,7 @@ user, group and application IDs from `GetMessageCredentials`. Another applicatio
 cannot use or close the connection by guessing its ID; reused slots get new IDs.
 One operation may be pending per connection (`NET_EBUSY` otherwise).
 
-There are four connection slots and eight pending requests. I/O is limited to
+There are eight connection slots and twelve pending requests. I/O is limited to
 16 KiB per request; CA PEM input is limited to 256 KiB minus one byte. Default timeout is 10 seconds; explicit nonzero
 `timeout_ms` may be at most 120 seconds. Timeouts are executed by the service, not
 by abandoning an in-flight client stack request. A timed-out DNS lookup retains

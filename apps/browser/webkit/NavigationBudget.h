@@ -28,11 +28,11 @@ public:
 	unsigned scriptDepth = 0;
 	bool finalPrefix = false;
 
-	// Leave one of the network service's four connections for demand loads.
+	// Reserve two of eight network slots for demand loads and other clients.
 	// The renderer publishes the complete list before starting workers.
 	// Each URL has one claimant, either a worker or a demand load.
 	static inline unsigned running = 0;
-	static constexpr unsigned maxFetches = 3, maxQueued = 8;
+	static constexpr unsigned maxFetches = 6, maxQueued = 16;
 	enum : unsigned { Queued, Fetching, Ready, Demand };
 	struct Fetch {
 		unsigned state = Queued;
