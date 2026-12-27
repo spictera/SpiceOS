@@ -46,6 +46,10 @@ typedef struct HttpTransport {
 	int (*reserve)(void *,int encoded,char **buffer,size_t *capacity,size_t minimum);
 	HttpPrefix prefix;
 	int no_redirect;
+	/* Optional ownership transfer after a fully framed HTTP/1.1 GET.
+	 * close still runs and must tolerate a transferred connection. */
+	void (*recycle)(void *, const HttpURL *);
+	int (*retry_stale)(void *);
 } HttpTransport;
 
 typedef struct HttpResult { 

@@ -2803,3 +2803,23 @@ wait for those jobs. Other requests still cost 48.5 seconds and 12 font
 sources were skipped. The 145.2 seconds reported for parsing includes
 that network time and 57.1 seconds of parser finalization. Compare the
 speculative counters separately from total time on changing live pages.
+
+### Connection reuse and queued replies
+
+On four-hart QEMU, the HTTP/1.1 fixture closed the document socket
+without warning. The browser retried once and fetched nine subresources
+over six sockets. All seven head requests were reused and two demand
+stylesheets overlapped. The network.library v4 test queued four distinct
+status requests on one port before consuming replies. The browser host
+test canceled 64 outstanding replies and delivered 64 on the next page.
+
+One live www.gp.se run with pooling reached preview at 3.155 seconds
+and paint at 193.196 seconds. All 16 head requests were reused. The
+renderer delivered 74 of 74 queued completions and reported 71 connection
+checkouts with no stale retries. The earlier queue-only run delivered
+28 of 75 completions and painted at 264.033 seconds. Live content and
+host load varied. A completion may also report an HTTP failure.
+
+The pooled run still spent 23.143 seconds draining the queue before
+writer.end(). Layout took 40.499 seconds including two style passes.
+The resource wait total of 36.503 seconds overlaps other phase timings.

@@ -5,9 +5,9 @@
 // native response buffers. A worker can finish after the page is discarded.
 class ResourceQueue {
 	static constexpr unsigned capacity = 64;
-	enum : unsigned { Empty, Pending, Loading, Complete };
+	enum : unsigned { Empty, Pending, Loading };
 	struct Slot {
-		unsigned state = Empty;
+		unsigned state = Empty, next = 0;
 		char url[HTTP_URL_SIZE];
 		HttpResult result;
 		char* body = nullptr;
@@ -15,6 +15,30 @@ class ResourceQueue {
 	};
 	struct Pool {
 		Slot slots[capacity];
+		// Workers push one-based indices. Only the renderer detaches lists
+		// and recycles slots, so a late reply cannot reach another page.
+		unsigned replies = 0;
+		void publish(Slot& slot)
+		{
+			unsigned index = static_cast<unsigned>(&slot - slots) + 1;
+			slot.next = __atomic_load_n(&replies, __ATOMIC_RELAXED);
+			while (!__atomic_compare_exchange_n(&replies, &slot.next, index, true,
+				__ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) { }
+		}
+
+		unsigned takeReplies()
+		{
+			unsigned head = __atomic_exchange_n(&replies, 0, __ATOMIC_ACQUIRE);
+			unsigned first = 0;
+			while (head) {
+				auto& slot = slots[head - 1];
+				unsigned next = slot.next;
+				slot.next = first;
+				first = head;
+				head = next;
+			}
+			return first;
+		}
 		unsigned refs = 1, stopped = 0, started = 0;
 		void release()
 		{
@@ -41,7 +65,7 @@ class ResourceQueue {
 					claimed = true;
 					__atomic_fetch_add(&pool.started, 1, __ATOMIC_RELAXED);
 					slot.status = __real_spiceOSFetchURL(slot.url, &slot.body, &slot.result);
-					__atomic_store_n(&slot.state, Complete, __ATOMIC_RELEASE);
+					pool.publish(slot);
 				}
 				if (!claimed)
 					break;
@@ -169,11 +193,11 @@ public:
 		unsigned started = __atomic_load_n(&pool->started, __ATOMIC_RELAXED);
 		__atomic_fetch_add(&budget.session->requests, started - reported, __ATOMIC_RELAXED);
 		reported = started;
-		for (unsigned i = 0; i < capacity && !stopped(); ++i) 
-		{
+		unsigned head = pool->takeReplies();
+		while (head && !stopped()) {
+			unsigned i = head - 1;
 			auto& slot = pool->slots[i];
-			if (__atomic_load_n(&slot.state, __ATOMIC_ACQUIRE) != Complete)
-				continue;
+			head = slot.next;
 			// A callback may enqueue more loads. Keep this slot occupied
 			// until the callback has consumed the response metadata.
 			auto* body = slot.body;

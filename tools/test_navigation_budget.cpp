@@ -166,5 +166,29 @@ int main()
 	releaseSlow = true;
 	while (freed != 14)
 		usleep(1000);
+	// Leave an entire batch published but undelivered. Cancellation
+	// discards it without running any callbacks on the next navigation.
+	session.cancel_render = 0;
+	{
+		NavigationBudget budget(&session);
+		ResourceQueue queue(budget, false);
+		for (unsigned i = 0; i < 64; ++i)
+			assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received));
+		assert(!spiceOSFetchEnqueue("http://example.test/fast", &session, received));
+		while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE))
+			usleep(1000);
+		session.cancel_render = 1;
+		queue.drain();
+		assert(discarded == 65);
+	}
 	assert(callbacks == 2);
+	session.cancel_render = 0;
+	{
+		NavigationBudget budget(&session);
+		ResourceQueue queue(budget, false);
+		for (unsigned i = 0; i < 64; ++i)
+			assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received));
+		queue.drain();
+		assert(callbacks == 66 && discarded == 65);
+	}
 }

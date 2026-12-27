@@ -163,6 +163,21 @@ The queue shares the prefetch worker count. Cancellation releases the
 renderer references without joining workers. Late responses are freed
 when the last pool reference goes away.
 
+Workers publish completed slot indices to a per-navigation reply queue.
+The renderer detaches each batch atomically and reverses it for delivery
+in publication order. Dropping a navigation releases its handles and stops
+new claims. Late replies stay with the discarded pool.
+
+WebCore keeps up to two idle HTTP/1.1 connections across navigations
+in a live renderer session with fixed trust roots. Reuse requires the
+same hostname, port and TLS mode and a fully consumed length-delimited
+or chunked GET response. Idle handles expire after 30 seconds. A stale
+pooled GET may retry once on a fresh socket before any response bytes
+arrive. `session_reused` counts checkouts, including stale ones.
+`stale_retries` counts those retries. On network.library v4 workers can
+submit closes to a shared reply port. Connect, read and write still
+wait for replies on their own workers.
+
 Before writer.end(), the renderer drains outstanding callbacks within
 the remaining resource wait budget. The `WebCore async` line reports
 accepted loads, callbacks delivered (including failures) and time spent

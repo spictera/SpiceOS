@@ -138,6 +138,12 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             url = f'http://10.0.2.2:{int(main.split()[0])}/reject'
             check_navigation(url, url)
             pixels = (work / 'painted.ppm').read_bytes().split(b'\n', 3)[-1]
+            # The serial paint notification can precede LVGL's display flush.
+            # Wait for the static box independently of the script result.
+            flush_deadline = min(deadline, time.monotonic() + 8)
+            while bytes.fromhex('0000ff') * 30 not in pixels and time.monotonic() < flush_deadline:
+                command(f'screendump "{work}/painted.ppm"', 1)
+                pixels = (work / 'painted.ppm').read_bytes().split(b'\n', 3)[-1]
             if requests.count('/denied.js') != 1 or bytes.fromhex('318c67') * 240 not in pixels:
                 raise AssertionError(f'Expected one rejected script and continued parsing: {requests}')
             if bytes.fromhex('0000ff') * 30 not in pixels:
@@ -155,7 +161,10 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
         refilled = threading.Event()
         request_log = []
 
-        def hold_parallel(path):
+        peers = []
+
+        def hold_parallel(path, peer):
+            peers.append(peer)
             if path in ('/demand1.css', '/demand2.css'):
                 try:
                     demand.wait()
@@ -183,6 +192,8 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
                 raise AssertionError(f'Expected six simultaneous requests and refill before first.css finished, without retries: {request_log}')
             if demand.broken or any(request_log.count(f'/demand{i}.css') != 1 for i in (1, 2)):
                 raise AssertionError(f'Demand stylesheets did not overlap exactly once: {request_log}')
+            if len(set(peers)) >= len(peers):
+                raise AssertionError(f'No persistent HTTP socket was reused: {peers}')
             if 'WebCore async submitted=2 completed=2 ' not in trace:
                 raise AssertionError(f'Expected two renderer completions: {trace[-900:]}')
             if 'WebCore speculative started=7 reused=7 ' not in trace:
@@ -192,12 +203,14 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             pixels = (work / 'parallel.ppm').read_bytes().split(b'\n', 3)[-1]
             if bytes.fromhex('318c67') * 240 not in pixels:
                 raise AssertionError('Stylesheets and deferred script did not render together')
-            print('PASS: six concurrent requests and a queued script were each reused once')
+            print(f'PASS: six concurrent fetches, queue refill and two demand loads over {len(set(peers))} sockets')
             return parallel_url
 
     if parallel_only:
         wait_for('networking.service: DHCP address acquired')
-        check_parallel('about:welcome')
+        final = check_parallel('about:welcome')
+        navigate(final, 'about:webkit/stop')
+        wait_for('Browser: closed WebCore session')
         return
     if not frontend:
         navigate('about:welcome', 'about:webkit')

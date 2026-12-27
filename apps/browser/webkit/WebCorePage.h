@@ -432,6 +432,9 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	{
 		if (budget.declinedFonts)
 			printf("WebCore skipped remote font sources=%u after resource timeout\n", budget.declinedFonts);
+		unsigned reused, retries;
+		spiceOSPoolStats(&reused, &retries);
+		printf("WebCore connections session_reused=%u stale_retries=%u\n", reused, retries);
 		printf("WebCore JavaScript execution_ms=%lu\n", budget.scriptSpent);
 		printf("WebCore full ms fetch=%lu preview=%lu frame=%lu parse_and_scripts=%lu resources=%lu layout=%lu paint=%lu chars=%u\n",
 			received - started, extracted - received, frameReady - extracted,
@@ -620,6 +623,8 @@ static void serve(WebCoreSession& session)
 	RefPtr<Page> page;
 #ifdef SPICEOS_LIVE_BROWSER
 	std::unique_ptr<PlainDocument> remainingPlain;
+	spiceOSPoolEnable();
+	unsigned long lastSweep = 0;
 #endif
 	__atomic_store_n(&session.state, WC_IDLE, __ATOMIC_RELEASE);
 #if defined(SPICEOS_LIVE_BROWSER) && defined(SPICEOS_EXPERIMENTAL_FEED)
@@ -638,6 +643,9 @@ static void serve(WebCoreSession& session)
 		switch (state) 
 		{
 			case WC_STOP:
+#ifdef SPICEOS_LIVE_BROWSER
+				spiceOSPoolSweep(1);
+#endif
 				__atomic_store_n(&session.state, WC_OFFLINE, __ATOMIC_RELEASE);
 				return;
 #ifdef SPICEOS_LIVE_BROWSER
@@ -736,6 +744,13 @@ static void serve(WebCoreSession& session)
 				break;
 			default: 
 			{
+#ifdef SPICEOS_LIVE_BROWSER
+				auto now = NavigationBudget::now();
+				if (now - lastSweep >= 1000) {
+					lastSweep = now;
+					spiceOSPoolSweep(0);
+				}
+#endif
 				struct timespec delay = { 0, 16000000 };
 				nanosleep(&delay, nullptr);
 				continue;

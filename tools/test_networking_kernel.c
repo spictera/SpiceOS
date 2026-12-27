@@ -115,6 +115,24 @@ static int Run(void)
         CHECK(network->RequestWithReply(&r,reply)==NET_OK);
         CHECK(r.config.address[0]==10 && !r.message.queued && !GetMsg(reply));
     }
+    NetworkingRequest_t pending[4] = {0};
+    CHECK(network->Submit(&pending[0],NULL)==NET_EINVAL);
+    for (unsigned i=0;i<4;i++) {
+        pending[i].operation=NET_OP_STATUS;
+        CHECK(network->Submit(&pending[i],reply)==NET_OK);
+    }
+    unsigned seen=0;
+    while (seen!=15) {
+        WaitPort(reply);
+        Message_t *message=GetMsg(reply);
+        unsigned i=0;
+        while (i<4 && message!=&pending[i].message) ++i;
+        CHECK(i<4 && !(seen & (1u<<i)));
+        seen|=1u<<i;
+        CHECK(pending[i].result==NET_OK && pending[i].config.address[0]==10);
+    }
+    CHECK(!GetMsg(reply));
+    uart_puts("NETWORK TEST: asynchronous reply queue passed\r\n");
     CHECK(DeleteMsgPort(reply));
     uart_puts("NETWORK TEST: private reply port reuse after timeout passed\r\n");
     CHECK(Echo(TEST_PLAIN_PORT,NULL));

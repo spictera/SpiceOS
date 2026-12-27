@@ -479,7 +479,7 @@ typedef struct {
 typedef struct {
 	Reader *reader;
 	size_t left;
-	int chunked,has_length,delimiter;
+	int chunked,has_length,delimiter,finished;
 } BodyCursor;
 
 static int NextRange(BodyCursor *cursor)
@@ -513,6 +513,7 @@ static int ReadCompressed(void *context)
 {
 	BodyCursor *cursor = context;
 	int e = NextRange(cursor);
+	if(!e)cursor->finished = 1;
 	if(e <= 0)return e;
 	Reader *r = cursor->reader;
 	size_t n = cursor->left;
@@ -583,7 +584,10 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 			}
 	}
 
-	if(!Append(request,sizeof(request),"\r\nAccept-Encoding: gzip, identity\r\nConnection: close\r\n\r\n"))
+	int persistent = !script && io->recycle;
+	if(!Append(request,sizeof(request),persistent
+		? "\r\nAccept-Encoding: gzip, identity\r\nConnection: keep-alive\r\n\r\n"
+		: "\r\nAccept-Encoding: gzip, identity\r\nConnection: close\r\n\r\n"))
 		return HTTP_EURL;
 
 	int e = io->connect(io->context,url);
@@ -624,6 +628,7 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 			|| (line[12] && line[12] != ' '))
 			return HTTP_EPROTOCOL;
 
+		if(line[7] != '1') persistent = 0;
 		result->status = (line[9] - '0') * 100 + (line[10] - '0') * 10 + line[11] - '0';
 		chunked = 0;
 		has_length = 0;
@@ -651,7 +656,9 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 			size_t n = strlen(colon);
 			while(n && (colon[n - 1] == ' ' || colon[n - 1] == '\t')) colon[--n] = 0;
 
-			if(script && script->origin && !strcasecmp(line,"Access-Control-Allow-Origin"))
+			if(!strcasecmp(line,"Connection") && HeaderToken(colon,"close"))
+				persistent = 0;
+			else if(script && script->origin && !strcasecmp(line,"Access-Control-Allow-Origin"))
 			{
 				origins++;
 				origin_allowed = !strcmp(colon,"*") || !strcmp(colon,script->origin);
@@ -771,7 +778,8 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 
 	if(gzip && ((received != NULL) != (receive_limit != 0) || (!received && !io->reserve)))
 		return HTTP_ELIMIT;
-	BodyCursor cursor = {&r,length,chunked,has_length,0};
+	persistent = persistent && (chunked || has_length);
+	BodyCursor cursor = {&r,length,chunked,has_length,0,0};
 	if(gzip && prefix)
 	{
 		/* Streaming uses a reusable input window. Buffered gzip instead
@@ -787,7 +795,10 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 		r.io = &stream;
 		e = BrowserGzipStream(&stream,ReadCompressed,&cursor,&body,&cap,&result->length);
 		if(e)return e;
-		return memchr(body,0,result->length) ? HTTP_ECONTENT : HTTP_OK;
+		if(memchr(body,0,result->length))return HTTP_ECONTENT;
+		if(persistent && cursor.finished && r.pos == r.end)
+			io->recycle(io->context,url);
+		return HTTP_OK;
 	}
 	while((e = NextRange(&cursor)) > 0)
 	{
@@ -836,6 +847,8 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 
 	if(!script && !binary && !io->image && !io->font && memchr(body,0,result->length))
 		return HTTP_ECONTENT;
+	if(persistent && r.pos == r.end)
+		io->recycle(io->context,url);
 	return 0;
 }
 
@@ -861,6 +874,13 @@ int HttpFetch(const HttpTransport *io,const char *url,char *body,size_t cap,Http
 		if(e)return result->error = e;
 
 		e = FetchOne(io,&parsed,body,cap,result,location,NULL);
+		// Only retry a stale pooled GET before receiving any bytes.
+		// No decoder, prefix observer or reallocations have run yet.
+		if((e == HTTP_EIO || e == HTTP_EPROTOCOL) && io->retry_stale && io->retry_stale(io->context)) 
+		{
+			io->close(io->context);
+			e = FetchOne(io,&parsed,body,cap,result,location,NULL);
+		}
 		io->close(io->context);
 
 		if(e != HTTP_EREDIRECT || io->no_redirect) return result->error = e;

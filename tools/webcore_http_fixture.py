@@ -264,11 +264,13 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
             + b'<script>if(!window.deniedRan)document.getElementById("box").style.background="#318c67"</script>')
 
     class Handler(BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1' if parallel else 'HTTP/1.0'
+
         def do_GET(self):
             if request_log is not None:
                 request_log.append(self.path)
             if parallel and self.path in ('/demand1.css', '/demand2.css', '/first.css', '/second.css', '/extra0.css', '/extra1.css', '/extra2.css', '/ready.js', '/finish.js'):
-                parallel(self.path)
+                parallel(self.path, self.client_address)
             if self.path == '/hold.js' and hold_script:
                 hold_script()
             if self.path in ('/start', '/newsstart'):
@@ -300,6 +302,9 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
                 before_tail()
                 payload = payload[split:]
             self.wfile.write(payload)
+            if parallel and self.path == '/parallel':
+                # Simulate the peer expiring an idle connection without warning.
+                self.close_connection = True
 
     with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)

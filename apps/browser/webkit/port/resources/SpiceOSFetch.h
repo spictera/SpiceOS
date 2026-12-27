@@ -15,3 +15,7 @@ void spiceOSFetchFree(void* body);
 typedef void (*SpiceFetchComplete)(void*, char*, const HttpResult*, int abandon);
 typedef int (*SpiceFetchEnqueue)(const char*, void*, SpiceFetchComplete);
 extern SpiceFetchEnqueue spiceOSFetchEnqueue;
+
+void spiceOSPoolEnable(void);
+void spiceOSPoolSweep(int shutdown);
+void spiceOSPoolStats(unsigned* reused, unsigned* retries);

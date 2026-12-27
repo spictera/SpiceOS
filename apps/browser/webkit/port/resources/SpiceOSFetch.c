@@ -13,13 +13,14 @@
 #include <proto/exec.h>
 #include <stdint.h>
 #include <string.h>
+#include <strings.h>
 
 typedef struct FetchTransport {
 	NetworkLibrary_t* network;
 	MessagePort_t* reply;
 	uint64_t connection;
 	uint32_t deadline;
-	int speculative;
+	int speculative, borrowed, received, fresh;
 	char* body;
 	char* encoded;
 } FetchTransport;
@@ -66,9 +67,230 @@ static int Trust(const char** pem, size_t* length, void** allocation)
 	return 0;
 }
 
+/* Each renderer uses a fixed CA bundle and one application identity.
+ * Two idle slots leave room for six active HTTP workers in the service.
+ * A failed claim skips this slot. Never wait for another owner. */
+enum { 
+	PoolSlots = 2, 
+	IdleMs = 30000 
+};
+typedef struct {
+	unsigned busy;
+	uint64_t handle;
+	uint32_t since;
+	uint16_t port;
+	int tls;
+	char host[sizeof(((HttpURL*)0)->host)];
+} IdleConnection;
+static IdleConnection idle[PoolSlots];
+static unsigned enabled, hits, retries;
+
+static int Claim(IdleConnection* slot)
+{
+	unsigned expected = 0;
+	return __atomic_compare_exchange_n(&slot->busy, &expected, 1, 0,
+		__ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+}
+
+static void Release(IdleConnection* slot)
+{
+	__atomic_store_n(&slot->busy, 0, __ATOMIC_RELEASE);
+}
+
+/* Close requests outlive the worker's stack and its private read/write
+ * port. Any producer may collect replies. Only the last owner on shutdown
+ * waits for the remaining messages before deleting the shared port. */
+enum { CloseSlots = 8 };
+static struct {
+	NetworkingRequest_t request;
+	unsigned used;
+} closing[CloseSlots];
+static MessagePort_t* closePort;
+static unsigned closeOwners;
+
+static void CollectCloses(void)
+{
+	Message_t* reply;
+	while ((reply = GetMsg(closePort))) 
+	{
+		for (unsigned i = 0; i < CloseSlots; ++i) 
+		{
+			if (reply == &closing[i].request.message) 
+			{
+				__atomic_store_n(&closing[i].used, 0, __ATOMIC_RELEASE);
+				break;
+			}
+		}
+	}
+}
+
+static void ReleaseClosePort(void)
+{
+	if (__atomic_sub_fetch(&closeOwners, 1, __ATOMIC_ACQ_REL))
+		return;
+	for (unsigned i = 0; i < CloseSlots; ++i) 
+	{
+		while (__atomic_load_n(&closing[i].used, __ATOMIC_ACQUIRE)) 
+		{
+			WaitPort(closePort);
+			CollectCloses();
+		}
+	}
+	DeleteMsgPort(closePort);
+	closePort = NULL;
+}
+
+static int SubmitClose(FetchTransport* t)
+{
+	if (t->network->library.version < 4)
+		return 0;
+	unsigned owners = __atomic_load_n(&closeOwners, __ATOMIC_ACQUIRE);
+	do 
+	{
+		if (!owners)
+			return 0;
+	} while (!__atomic_compare_exchange_n(&closeOwners, &owners, owners + 1, 1,
+		__ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
+
+	CollectCloses();
+	int sent = 0;
+	for (unsigned i = 0; i < CloseSlots; ++i) {
+		unsigned expected = 0;
+		if (!__atomic_compare_exchange_n(&closing[i].used, &expected, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+			continue;
+		closing[i].request = (NetworkingRequest_t) 
+		{
+			.operation  = NET_OP_CLOSE,
+			.connection = t->connection,
+			.timeout_ms = 1000,
+		};
+		sent = t->network->Submit(&closing[i].request, closePort) == NET_OK;
+		if (!sent)
+			__atomic_store_n(&closing[i].used, 0, __ATOMIC_RELEASE);
+		break;
+	}
+	ReleaseClosePort();
+	return sent;
+}
+
+void spiceOSPoolEnable(void)
+{
+	closePort = CreateMsgPort();
+	if (closePort)
+		__atomic_store_n(&closeOwners, 1, __ATOMIC_RELEASE);
+	__atomic_store_n(&enabled, 1, __ATOMIC_SEQ_CST);
+}
+
+void spiceOSPoolStats(unsigned* reused, unsigned* stale)
+{
+	*reused = __atomic_load_n(&hits, __ATOMIC_RELAXED);
+	*stale = __atomic_load_n(&retries, __ATOMIC_RELAXED);
+}
+
+static void Close(void*);
+
+void spiceOSPoolSweep(int shutdown)
+{
+	int owner = shutdown && __atomic_exchange_n(&enabled, 0, __ATOMIC_SEQ_CST);
+	if (!shutdown && closePort)
+		CollectCloses();
+	FetchTransport cleanup = { 0 };
+	for (unsigned i = 0; i < PoolSlots; ++i) 
+	{
+		IdleConnection* slot = &idle[i];
+		if (!Claim(slot))
+			continue;
+		if (slot->handle && (shutdown || Now() - slot->since >= IdleMs)) 
+		{
+			if (!cleanup.network)
+				cleanup.network = (NetworkLibrary_t*)OpenLibrary(NETWORK_LIBRARY_NAME, 2);
+			if (cleanup.network) 
+			{
+				cleanup.connection = slot->handle;
+				slot->handle = 0;
+			}
+		}
+		Release(slot);
+		Close(&cleanup);
+	}
+	if (cleanup.network)
+		CloseLibrary(&cleanup.network->library);
+	if (owner && closePort)
+		ReleaseClosePort();
+}
+
+static int Borrow(FetchTransport* t, const HttpURL* url)
+{
+	for (unsigned i = 0; i < PoolSlots; ++i) 
+	{
+		IdleConnection* slot = &idle[i];
+		if (!Claim(slot))
+			continue;
+		int expired = slot->handle && Now() - slot->since >= IdleMs;
+		if (slot->handle && (expired || (slot->tls == url->tls && slot->port == url->port && !strcasecmp(slot->host, url->host)))) 
+		{
+			t->connection = slot->handle;
+			slot->handle = 0;
+		}
+		Release(slot);
+		// A mismatched idle handle may have been skipped during shutdown.
+		if (!__atomic_load_n(&enabled, __ATOMIC_SEQ_CST))
+			spiceOSPoolSweep(1);
+		if (expired)
+			Close(t);
+		if (t->connection) 
+		{
+			__atomic_fetch_add(&hits, 1, __ATOMIC_RELAXED);
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static void Recycle(void* context, const HttpURL* url)
+{
+	FetchTransport* t = context;
+	for (unsigned i = 0; i < PoolSlots; ++i) 
+	{
+		IdleConnection* slot = &idle[i];
+		if (!Claim(slot))
+			continue;
+		if (!slot->handle && __atomic_load_n(&enabled, __ATOMIC_SEQ_CST)) 
+		{
+			slot->handle = t->connection;
+			slot->port   = url->port;
+			slot->tls    = url->tls;
+			strcpy(slot->host, url->host);
+			slot->since  = Now();
+			t->connection = 0;
+		}
+		Release(slot);
+		if (!t->connection)
+			break;
+	}
+	// A shutdown sweep may have skipped a slot owned by this worker.
+	if (!__atomic_load_n(&enabled, __ATOMIC_SEQ_CST))
+		spiceOSPoolSweep(1);
+}
+
+static int RetryStale(void* context)
+{
+	FetchTransport* t = context;
+	if (!t->borrowed || t->received || !Remaining(t))
+		return 0;
+	t->fresh = 1;
+	__atomic_fetch_add(&retries, 1, __ATOMIC_RELAXED);
+	return 1;
+}
+
 static int Connect(void* context, const HttpURL* url)
 {
 	FetchTransport* transport = context;
+	transport->received = 0;
+	transport->borrowed = !transport->fresh && __atomic_load_n(&enabled, __ATOMIC_SEQ_CST) && Borrow(transport, url);
+	transport->fresh = 0;
+	if (transport->borrowed)
+		return 0;
 	NetworkingRequest_t request = {
 		.operation = NET_OP_CONNECT,
 		.port      = url->port
@@ -109,6 +331,8 @@ static int Read(void* context, void* data, size_t length)
 		.length     = length,
 	};
 	int e = Request(transport, &request);
+	if (!e && request.transferred)
+		transport->received = 1;
 	return e ? e : (int)request.transferred;
 }
 
@@ -135,7 +359,8 @@ static void Close(void* context)
 		.connection = transport->connection,
 		.timeout_ms = 1000,
 	};
-	SendRequest(transport, &request);
+	if (!SubmitClose(transport))
+		SendRequest(transport, &request);
 	transport->connection = 0;
 }
 
@@ -218,6 +443,8 @@ static int Fetch(const char* url, char** body, HttpResult* result, HttpPrefix pr
 			.reserve          = ReserveBuffer,
 			.prefix           = prefix,
 			.no_redirect      = speculative,
+			.recycle          = __atomic_load_n(&enabled, __ATOMIC_SEQ_CST) ? Recycle : NULL,
+			.retry_stale      = RetryStale,
 		};
 		e = HttpFetch(&io, url, transport.body, capacity, result);
 		if (!e)

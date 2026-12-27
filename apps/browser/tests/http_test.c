@@ -65,6 +65,15 @@ static void Close(void *p)
 }
 
 #ifdef TEST_WEBCORE_HTTP
+static int pool_enabled;
+static unsigned recycled;
+static void Recycle(void *context,const HttpURL *url)
+{
+	(void)context;
+	assert(!strcmp(url->host,"example.com"));
+	++recycled;
+}
+
 static HttpPrefix observe;
 static size_t observed;
 static int DecodedPrefix(const char *data,size_t length)
@@ -92,6 +101,7 @@ static int FetchBytes(const void *reply,size_t length)
 	HttpTransport io = {
 #ifdef TEST_WEBCORE_HTTP
 		.prefix           = observe,
+		.recycle          = pool_enabled ? Recycle : NULL,
 #endif
 		.connect          = Connect,
 		.read             = Read,
@@ -406,6 +416,19 @@ int main(void)
 	responses[0] = "HTTP/1.1 302 Found\r\nLocation: https://other.test/x.css\r\n\r\n";
 	assert(HttpFetch(&speculative,"http://example.com/a.css",body,HTTP_BODY_LIMIT,&result) == HTTP_EREDIRECT);
 	assert(calls == 1 && closes == 1);
+	pool_enabled = 1;
+	assert(!Fetch("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"));
+	assert(recycled == 1 && strstr(sent,"Connection: keep-alive\r\n"));
+	assert(!Fetch("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\nX-T: x\r\n\r\n"));
+	assert(recycled == 2);
+	assert(!Fetch("HTTP/1.1 200 OK\r\nConnection: keep-alive, CLOSE\r\nContent-Length: 2\r\n\r\nok"));
+	assert(!Fetch("HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok"));
+	assert(!Fetch("HTTP/1.1 200 OK\r\n\r\nok"));
+	assert(Fetch("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nok") == HTTP_EPROTOCOL);
+	assert(Fetch("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n") == HTTP_EPROTOCOL);
+	assert(recycled == 2);
+	pool_enabled = 0;
+	puts("PASS: reusable HTTP/1.1 framing, close, EOF and truncation");
 	observe = Prefix;
 	const char *framed[] = {
 		"Content-Length: 9\r\n\r\nabcdefghi",
