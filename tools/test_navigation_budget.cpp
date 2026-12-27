@@ -8,12 +8,12 @@
 
 static WebCoreSession session;
 static std::atomic<unsigned> entered, freed;
-static std::atomic<bool> unblock, fourth;
+static std::atomic<bool> unblock, fourth, releaseTLS;
 
 extern "C" int spiceOSFetchSpeculative(const char* url, char** body, HttpResult* result)
 {
 	++entered;
-	while (entered < 3 || (strstr(url, "slow") && !unblock))
+	while (!releaseTLS || (strstr(url, "slow") && !unblock))
 		usleep(1000);
 	if (strstr(url, "fourth"))
 		fourth = true;
@@ -34,7 +34,7 @@ extern "C" void spiceOSFetchFree(void* body)
 static unsigned demand;
 extern "C" int __real_spiceOSFetchURL(const char* url, char** body, HttpResult*)
 {
-	assert(!strcmp(url, "https://example.test/demand"));
+	assert(!strcmp(url, "http://example.test/demand"));
 	++demand;
 	*body = nullptr;
 	return HTTP_EIO;
@@ -61,6 +61,8 @@ int main()
 		budget.startWorkers();
 		while (entered < 3)
 			usleep(1000);
+		assert(__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE) == 3);
+		releaseTLS = true;
 		pthread_t thread;
 		assert(!pthread_create(&thread, nullptr, cancel, nullptr));
 		HttpResult result {};
@@ -86,7 +88,7 @@ int main()
 		NavigationBudget budget(&session);
 		budget.phase(WC_RESOURCE);
 		for (auto url : { "/slow1", "/slow2", "/slow3", "/slow4", "/slow5", "/slow6", "/demand", "/last" })
-			budget.speculate("https://example.test/", url, false);
+			budget.speculate("http://example.test/", url, false);
 		budget.startWorkers();
 		while (entered < 10)
 			usleep(1000);
@@ -94,7 +96,7 @@ int main()
 		HttpResult result {};
 		char* body = nullptr;
 		for (unsigned i = 0; i < 2; ++i)
-			assert(fetchWithBudget("https://example.test/demand", &body, &result) == HTTP_EIO);
+			assert(fetchWithBudget("http://example.test/demand", &body, &result) == HTTP_EIO);
 		assert(demand == 2);
 		unblock = true;
 		while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE))
@@ -103,16 +105,16 @@ int main()
 		budget.spent = NavigationBudget::resourceLimitMs;
 		budget.reportWorkers();
 		unsigned requests = session.requests;
-		assert(fetchWithBudget("https://example.test/unavailable", &body, &result) == HTTP_ETIMEOUT);
+		assert(fetchWithBudget("http://example.test/unavailable", &body, &result) == HTTP_ETIMEOUT);
 		assert(!body && session.requests == requests);
 		session.skip_resources = 1;
-		assert(fetchWithBudget("https://example.test/last", &body, &result) == HTTP_ETIMEOUT);
+		assert(fetchWithBudget("http://example.test/last", &body, &result) == HTTP_ETIMEOUT);
 		assert(!body);
 		session.skip_resources = 0;
-		assert(fetchWithBudget("https://example.test/last", &body, &result) == HTTP_OK);
-		assert(!strcmp(body, "https://example.test/last"));
+		assert(fetchWithBudget("http://example.test/last", &body, &result) == HTTP_OK);
+		assert(!strcmp(body, "http://example.test/last"));
 		spiceOSFetchFree(body);
-		assert(fetchWithBudget("https://example.test/last", &body, &result) == HTTP_ETIMEOUT);
+		assert(fetchWithBudget("http://example.test/last", &body, &result) == HTTP_ETIMEOUT);
 		assert(!body && budget.spent == NavigationBudget::resourceLimitMs && session.requests == requests);
 	}
 	while (freed != 11)

@@ -32,7 +32,7 @@ public:
 	// The renderer publishes the complete list before starting workers.
 	// Each URL has one claimant, either a worker or a demand load.
 	static inline unsigned running = 0;
-	static constexpr unsigned maxFetches = 6, maxQueued = 16;
+	static constexpr unsigned maxFetches = 6, maxTLSFetches = 3, maxQueued = 16;
 	enum : unsigned { Queued, Fetching, Ready, Demand };
 	struct Fetch {
 		unsigned state = Queued;
@@ -127,6 +127,9 @@ public:
 			|| __atomic_load_n(&session->skip_resources, __ATOMIC_ACQUIRE)
 			|| __atomic_load_n(&session->cancel_render, __ATOMIC_ACQUIRE))
 			return;
+		// A batch is same-origin. TLS handshakes share one service task,
+		// where six simultaneous handshakes can exhaust the connect deadline.
+		unsigned limit = !strncasecmp(batch->jobs[0].url, "https://", 8) ? maxTLSFetches : maxFetches;
 		batch->count = queued;
 		pthread_attr_t attr;
 		if (pthread_attr_init(&attr))
@@ -135,9 +138,9 @@ public:
 			&& !pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED)) {
 			// Only the renderer increments. Older navigations can still
 			// have workers draining, so the count spans navigations.
-			for (unsigned i = 0; i < maxFetches && i < queued; ++i) 
+			for (unsigned i = 0; i < limit && i < queued; ++i)
 			{
-				if (__atomic_load_n(&running, __ATOMIC_ACQUIRE) >= maxFetches)
+				if (__atomic_load_n(&running, __ATOMIC_ACQUIRE) >= limit)
 					break;
 				pthread_t worker;
 				__atomic_fetch_add(&running, 1, __ATOMIC_RELAXED);

@@ -84,13 +84,13 @@ script changes. In revision 6 links only work on the full page.
 The serial log reports each update with `article_ms` and the row count.
 
 After verifying the HTML, the renderer can start up to six concurrent
-same-origin requests while setting up the WebCore frame. The preview
-scanner considers the first sixteen stylesheet candidates and sixteen deferred
-or async classic scripts in the head. The queue holds sixteen URLs, with stylesheets first. A base
-URL or a detected CSP meta tag disables speculation. Workers only fetch
+HTTP or three HTTPS requests while setting up the WebCore frame. The
+preview scanner considers the first sixteen stylesheet candidates and
+sixteen deferred or async classic scripts in the head. The queue holds
+sixteen same-origin URLs, with stylesheets first. A base URL or a detected CSP meta tag disables speculation. Workers only fetch
 bytes. WebCore still controls script execution and CSS application.
-HTTPS prefetch has a 24-second deadline and HTTP has six seconds. Each request has a 1 MiB limit per
-buffer and does not follow redirects. Reuse requires an exact URL match,
+HTTPS prefetch has a 24-second deadline and HTTP has six seconds. Each request
+has a 1 MiB limit per buffer and does not follow redirects. Reuse requires an exact URL match,
 a 200 response and an expected MIME type. Failed speculation falls back
 to normal loading within the remaining resource budget. The serial line
 `WebCore speculative` reports starts, reused responses and renderer time
