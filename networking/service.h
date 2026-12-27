@@ -64,6 +64,10 @@ typedef struct NetworkingRequest {
 	uint8_t resolved[4];
 } NetworkingRequest_t;
 
+/* NET_OK transfers ownership until this request's message is dequeued.
+ * Keep the port, request and referenced buffers alive through that reply. */
+int NetworkingSubmit(MessagePort_t *port, NetworkingRequest_t *request, MessagePort_t *reply);
+
 /* Synchronous helper. Caller retains request/buffers until the reply arrives.
  * Obtain a service port through network.library; no lwIP pointers cross IPC. */
 int NetworkingCall(MessagePort_t *port, NetworkingRequest_t *request);

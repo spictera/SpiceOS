@@ -15,7 +15,20 @@ the OS's existing CHERI machine-mode trust model, not new MMU/process isolation.
 
 ## Message interface
 
-Applications open `network.library` version 2 and call `Request()`. It discovers
+Version 4 of `network.library` adds `Submit(request, replyPort)`. A caller
+may submit several distinct requests to one private reply port before
+collecting replies with `GetMsg`. Use the returned message address to match
+the original request. Replies may arrive out of order. `NET_OK` from
+`Submit` acknowledges submission. Read the operation result from
+`request->result` after dequeuing that request's reply.
+
+Keep each request, its buffers and the reply port alive until the reply
+arrives, even after the consumer cancels. Discard the result at that
+point and close any successfully opened handle that is no longer needed.
+Use a separate port for blocking calls. Each connection supports one
+pending operation at a time.
+
+The version 2 interface still supports `Request()`. It discovers
 `networking.service` and submits the request with `PutMsg`. The caller blocks on
 `WaitPort`, consumes its reply with `GetMsg`, and deletes the temporary reply
 port. The service receives with `GetMsg` and completes with `ReplyMsg`. Direct
