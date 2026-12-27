@@ -389,7 +389,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 			}
 			resources->pump();
 		}
-		resources->drain();
+		resources->settle();
 		auto inserted = NavigationBudget::now();
 		if (cancelled()) 
 		{
@@ -404,7 +404,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		// The parser-end style resolve can request fonts and stylesheets that
 		// were not seen during parse. Keep the queue alive so those finish
 		// before layout instead of being abandoned and re-requested later.
-		resources->drain();
+		resources->settle();
 		auto endTime = NavigationBudget::now() - endStart;
 		profile.phase("parser-end");
 		printf("WebCore parser ms insert=%lu end=%lu slowest_without_fetch=%lu offset=%u\n",
@@ -446,7 +446,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	// not schedule a full style rebuild after this navigation returns.
 	for (unsigned round = 0; resources && resources->hasPending() && round < 4; ++round) 
 	{
-		resources->drain();
+		resources->settle();
 		document->updateLayoutIgnorePendingStylesheets();
 		if (cancelled() || frame->document() != document.get() || !frame->view())
 			break;
@@ -454,6 +454,8 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		if (!document)
 			break;
 	}
+	if (resources)
+		resources->finish();
 #endif
 #if defined(SPICEOS_LIVE_BROWSER) && defined(SPICEOS_EXPERIMENTAL_FEED)
 	if (feed && !cancelled()) 

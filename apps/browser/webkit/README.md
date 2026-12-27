@@ -161,7 +161,9 @@ fetch and decompression. The renderer retains each WebCore handle, checks
 completed slots after each writer call, and delivers callbacks there.
 The queue shares the prefetch worker count. Cancellation releases the
 renderer references without joining workers. Late responses are freed
-when the last pool reference goes away.
+when the last pool reference goes away. When the resource wait budget
+expires, the queue stops new loads and waits but still delivers replies
+that already completed; only cancellation discards them.
 
 Workers publish completed slot indices to a per-navigation reply queue.
 The renderer detaches each batch atomically and reverses it for delivery
@@ -183,7 +185,9 @@ the remaining resource wait budget. The queue stays alive through parser
 end and layout: a style resolve can request fonts or stylesheets that the
 parser never saw, and draining those before layout avoids a late font load
 scheduling a full style rebuild after navigation. Layout repeats while the
-queue has pending work, bounded to four rounds. The `WebCore async` line reports
+queue has pending work, bounded to four rounds. Draining pending work
+(`settle()`) keeps the enqueue hook active; `drain()` and `finish()`
+close it. The `WebCore async` line reports
 accepted loads, callbacks delivered (including failures) and time spent
 sleeping during that drain. The existing fetch path still handles
 prefetch matches, queue overflow, explicit synchronous loads and loads

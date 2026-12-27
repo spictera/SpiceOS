@@ -83,6 +83,7 @@ class ResourceQueue {
 	Pool* pool = nullptr;
 	NavigationBudget& budget;
 	unsigned pending = 0, submitted = 0, completed = 0, reported = 0;
+	unsigned long waitedTotal = 0;
 	unsigned limit;
 	static inline ResourceQueue* active = nullptr;
 
@@ -91,6 +92,16 @@ class ResourceQueue {
 		auto& session = *budget.session;
 		return budget.spent >= NavigationBudget::resourceLimitMs
 			|| __atomic_load_n(&session.cancel_render, __ATOMIC_ACQUIRE)
+			|| __atomic_load_n(&session.skip_resources, __ATOMIC_ACQUIRE);
+	}
+
+	// A completed response already holds its bytes. Only cancellation
+	// discards those; exhausting the wait budget stops new work and waiting
+	// but must not throw away responses that are ready to deliver.
+	bool cancelled() const
+	{
+		auto& session = *budget.session;
+		return __atomic_load_n(&session.cancel_render, __ATOMIC_ACQUIRE)
 			|| __atomic_load_n(&session.skip_resources, __ATOMIC_ACQUIRE);
 	}
 
@@ -196,7 +207,8 @@ public:
 		__atomic_fetch_add(&budget.session->requests, started - reported, __ATOMIC_RELAXED);
 		reported = started;
 		unsigned head = pool->takeReplies();
-		while (head && !stopped()) {
+		while (head && !cancelled()) 
+		{
 			unsigned i = head - 1;
 			auto& slot = pool->slots[i];
 			head = slot.next;
@@ -214,7 +226,7 @@ public:
 			budget.spent = NavigationBudget::resourceLimitMs;
 	}
 
-	void drain()
+	unsigned long wait()
 	{
 		auto stage = budget.stage;
 		unsigned long waited = 0;
@@ -232,10 +244,34 @@ public:
 			waited += elapsed;
 			budget.phase(stage);
 		}
+		// Deliver anything that finished while the budget ran out.
+		if (pending)
+			pump();
+		waitedTotal += waited;
+		return waited;
+	}
+
+	// Wait for pending work within the budget without closing the queue.
+	// Callbacks may enqueue more loads (for example fonts requested by a
+	// style resolve) that later phases must still be able to submit.
+	void settle() { wait(); }
+
+	void drain()
+	{
+		wait();
 		if (pending)
 			budget.session->limited |= 1;
 		close(__atomic_load_n(&budget.session->cancel_render, __ATOMIC_ACQUIRE));
 		if (submitted)
-			printf("WebCore async submitted=%u completed=%u wait_ms=%lu\n", submitted, completed, waited);
+			printf("WebCore async submitted=%u completed=%u wait_ms=%lu\n", submitted, completed, waitedTotal);
+	}
+
+	void finish()
+	{
+		if (pending)
+			budget.session->limited |= 1;
+		close(__atomic_load_n(&budget.session->cancel_render, __ATOMIC_ACQUIRE));
+		if (submitted)
+			printf("WebCore async submitted=%u completed=%u wait_ms=%lu\n", submitted, completed, waitedTotal);
 	}
 };
