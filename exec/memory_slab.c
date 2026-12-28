@@ -40,14 +40,12 @@ static void Unlink(ExecMemList_t *r, MemorySlab *s)
 	else r->classes[s->class_index] = s->next;
 	if (s->next) s->next->previous = s->previous;
 }
-static void ReleaseSlab(ExecMemList_t *r, MemorySlab *s)
+static void DetachSlab(ExecMemList_t *r, MemorySlab *s)
 {
-	uint32_t page = s->page;
 	Unlink(r, s);
 	ExecMemoryZero(s, sizeof(*s));
 	s->next = free_slabs;
 	free_slabs = s;
-	ExecMemoryReleasePages(page);
 }
 
 static MemorySlab *NewSlab(ExecMemList_t *r, uint32_t class_index)
@@ -150,11 +148,13 @@ void *ExecSlabAllocate(ExecMemList_t *r, size_t requested, size_t bounded, uint8
 	}
 	if (!s->used)
 	{
-		ReleaseSlab(r, s);
+		uint32_t page = s->page;
+		DetachSlab(r, s);
+		ExecMemoryReleasePages(page);
 	}
 	return NULL;
 }
-int ExecSlabFree(ExecMemList_t *r, uint32_t page, void *p, size_t bytes, uint8_t kind)
+int ExecSlabFree(ExecMemList_t *r, uint32_t page, void *p, size_t bytes, uint8_t kind, void **reclaim)
 {
 	MemoryPage *meta = &ExecMemoryPages[page];
 
@@ -180,6 +180,18 @@ int ExecSlabFree(ExecMemList_t *r, uint32_t page, void *p, size_t bytes, uint8_t
 		!MemAllocationCap(p, MemRepresentable(requested))) 
 		return 0;
 
+	/* The last slot owns the entire remaining slab. Detach the descriptor
+	 * under the lock and let the caller scrub the full run outside it.
+	 * Map first so an unsuccessful free leaves all metadata intact. */
+	if (s->used == 1)
+	{
+		*reclaim = ExecMemoryMapPhysical(r, page, meta->count,
+			(size_t)meta->count * EXEC_MEMORY_PAGE_SIZE);
+		if (!*reclaim) return 0;
+		DetachSlab(r, s);
+		return 1;
+	}
+
 	void *root = ExecMemoryMapPhysical(r, page, meta->count, (size_t)meta->count * EXEC_MEMORY_PAGE_SIZE);
 	void *whole = root ? MemDerive(root, address, block) : NULL;
 
@@ -198,10 +210,7 @@ int ExecSlabFree(ExecMemList_t *r, uint32_t page, void *p, size_t bytes, uint8_t
 
 		r->classes[s->class_index] = s;
 	}
-	if (--s->used == 0) 
-	{
-		ReleaseSlab(r, s);
-	}
+	--s->used;
 	return 1;
 }
 size_t ExecSlabAvailable(const ExecMemList_t *r, int largest)

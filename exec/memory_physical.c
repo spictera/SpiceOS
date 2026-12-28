@@ -24,6 +24,15 @@ void ExecMemoryZero(void *p, size_t bytes)
 	{
 		*target++ = 0; bytes--;
 	}
+	/* Keep volatile stores for capability tag clearing, with one loop
+	 * branch per cache line on page-sized runs. */
+	while (bytes >= 8 * sizeof(MemoryWord))
+	{
+		volatile MemoryWord *words = (volatile MemoryWord *)target;
+		for (unsigned i = 0; i < 8; ++i) words[i] = 0;
+		target += 8 * sizeof(MemoryWord);
+		bytes -= 8 * sizeof(MemoryWord);
+	}
 	while (bytes >= sizeof(MemoryWord)) 
 	{
 		*(volatile MemoryWord *)target = 0;

@@ -272,7 +272,6 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	{
 		previewStream->publishLinks(session, documentURL);
 		previewStream->speculate(budget, documentURL);
-		budget.startWorkers();
 		JSC::LLInt::pagePoll = NavigationBudget::scriptPoll;
 	}
 #if defined(SPICEOS_EXPERIMENTAL_FEED)
@@ -318,9 +317,12 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	frame->init();
 #ifdef SPICEOS_LIVE_BROWSER
 	auto initialized = NavigationBudget::now();
-	budget.reportWorkers();
 	if (cancelled())
 		return nullptr;
+	// Frame initialization is allocation-heavy. Start speculative I/O
+	// alongside parsing once the frame is ready.
+	budget.startWorkers();
+	budget.reportWorkers();
 #endif
 	RefPtr loader = frame->loader().activeDocumentLoader();
 	if (!loader)
@@ -475,12 +477,12 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		auto settling = profileMilliseconds();
 		auto waited = budget.spent;
 #endif
-		resources->settle();
+		unsigned delivered = resources->settle();
 #ifdef SPICEOS_COMPLETION_PROFILE
-		printf("WebCore layout-replies index=%u ms=%lu wait_ms=%lu\n",
-			round + 1, profileMilliseconds() - settling, budget.spent - waited);
+		printf("WebCore layout-replies index=%u ms=%lu wait_ms=%lu callbacks=%u\n",
+			round + 1, profileMilliseconds() - settling, budget.spent - waited, delivered);
 #endif
-		if (cancelled() || frame->document() != document.get() || !frame->view())
+		if (!delivered || cancelled() || frame->document() != document.get() || !frame->view())
 			break;
 		flushLayout(round + 1);
 		if (cancelled() || frame->document() != document.get() || !frame->view())

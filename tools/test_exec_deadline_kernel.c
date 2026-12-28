@@ -6,6 +6,7 @@ extern void uart_puts(const char *);
 static Task_t tasks[2]={{.tc_Name="deadline.waiter"},{.tc_Name="deadline.observer"}};
 static _Alignas(16) unsigned char stacks[2][16384];
 static uint32_t word,started,finished;
+static uint64_t waiter_deadline;
 static uint32_t release_detached;
 static Task_t interrupt_task={.tc_Name="deadline.interrupt"};
 static _Alignas(16) unsigned char interrupt_stack[16384];
@@ -14,6 +15,7 @@ static uint64_t Ticks(void){uint64_t n;__asm__ volatile("rdtime %0":"=r"(n));ret
 static void Waiter(void)
 {
     uint64_t deadline=Ticks()+20000000; /* two seconds, with no device tasks */
+    waiter_deadline=deadline;
     __atomic_store_n(&started,1,__ATOMIC_RELEASE);
     CHECK(WaitWordUntil(&word,0,deadline)==EXEC_WAIT_TIMEOUT);
     CHECK(Ticks()>=deadline && !word);
@@ -55,6 +57,7 @@ static void CheckDetachedReclamation(void)
 
 static void InterruptWaiter(void)
 {
+    CHECK(WaitWordUntil(&word,0,Ticks()+20000000)==EXEC_WAIT_WOKEN);
     CHECK(WaitWordInterruptible(&word,0,&interrupt_word,UINT64_MAX)==EXEC_WAIT_INTERRUPTED);
     CHECK(!word);
     __atomic_store_n(&interrupt_finished,1,__ATOMIC_RELEASE);
@@ -68,16 +71,23 @@ static void CheckInterruptibleWait(void)
     CHECK(WaitWordInterruptible(&word,0,NULL,0)==EXEC_WAIT_INVALID);
     CHECK(AddTask(&interrupt_task,InterruptWaiter,interrupt_stack,sizeof(interrupt_stack),0));
     uint64_t watchdog=Ticks()+10000000;
-    for(;;){
+    for(unsigned phase=0;phase<2;phase++){
         unsigned hart=interrupt_task.tc_Hart;
-        uint64_t previous=DisableTimerInterrupts();
-        Lock(&queue_locks[hart]);
-        int parked=interrupt_task.tc_State==TASK_WAITING;
-        Unlock(&queue_locks[hart]);
-        RestoreTimerInterrupts(previous);
-        if(parked)break;
-        CHECK(Ticks()<watchdog);
-        CHECK(WaitWordUntil(&word,0,Ticks()+10000)==EXEC_WAIT_TIMEOUT);
+        for(;;){
+            uint64_t previous=DisableTimerInterrupts();
+            Lock(&queue_locks[hart]);
+            int parked=interrupt_task.tc_State==TASK_WAITING;
+            Unlock(&queue_locks[hart]);RestoreTimerInterrupts(previous);
+            if(parked)break;
+            CHECK(Ticks()<watchdog);
+            CHECK(WaitWordUntil(&word,0,Ticks()+10000)==EXEC_WAIT_TIMEOUT);
+        }
+        uint64_t next;
+        if(!phase){
+            CHECK(ExecNextWaitDeadline(hart,&next) && next>Ticks());
+            CHECK(WakeWord(&word,1)==1);
+        }
+        CHECK(!ExecNextWaitDeadline(hart,&next));
     }
     __atomic_store_n(&interrupt_word,1,__ATOMIC_RELEASE);
     CHECK(WakeWord(&interrupt_word,1)==1);
@@ -92,6 +102,8 @@ static void Observer(void)
     uint64_t watchdog=Ticks()+10000000;
     while(!__atomic_load_n(&started,__ATOMIC_ACQUIRE))CHECK(Ticks()<watchdog);
     while(!HartIdle(tasks[0].tc_Hart))CHECK(Ticks()<watchdog);
+    uint64_t next;
+    CHECK(ExecNextWaitDeadline(tasks[0].tc_Hart,&next) && next==waiter_deadline);
     CHECK(WaitWordUntil(&word,1,0)==EXEC_WAIT_CHANGED);
     CHECK(WaitWordUntil(&word,0,0)==EXEC_WAIT_TIMEOUT);
     CHECK(WaitWordUntil(NULL,0,UINT64_MAX)==EXEC_WAIT_INVALID);
@@ -101,6 +113,7 @@ static void Observer(void)
     /* Stop our hart's periodic timer too: only the other hart's retained
      * deadline can produce the wake that completes this untimed wait. */
     while(!__atomic_load_n(&finished,__ATOMIC_ACQUIRE))CHECK(WaitWord(&finished,0)>=0);
+    CHECK(!ExecNextWaitDeadline(tasks[0].tc_Hart,&next));
     CHECK(!WakeWord(&word,~0u)); /* all expired stack records were removed */
     uart_puts("Exec deadline: both-idle timeout and record cleanup passed\r\n");
     CheckDetachedReclamation();

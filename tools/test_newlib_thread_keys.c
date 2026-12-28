@@ -160,6 +160,19 @@ int NewlibThreadKeysSelfTest(void)
     CHECK(!pthread_key_delete(plain_key) && !pthread_key_delete(replacement));
     CHECK(pthread_setspecific(key,&parent_value)==EINVAL && !pthread_getspecific(key));
 
+    /* Exercise both the publication bitmap and the registry fallback.
+     * Deleting a key must hide its value even while the node is retained. */
+    pthread_key_t boundary[65];
+    for(unsigned i=0;i<65;i++){
+        CHECK(!pthread_key_create(&boundary[i],NULL));
+        CHECK(!pthread_setspecific(boundary[i],&boundary[i]));
+        CHECK(pthread_getspecific(boundary[i])==&boundary[i]);
+    }
+    for(unsigned i=0;i<65;i++){
+        CHECK(!pthread_key_delete(boundary[i]));
+        CHECK(!pthread_getspecific(boundary[i]));
+    }
+
     expected=args[0].payload;
     pthread_once_t invalid={0};
     CHECK(pthread_once(NULL,Initialize)==EINVAL && pthread_once(&invalid,Initialize)==EINVAL);

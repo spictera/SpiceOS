@@ -254,7 +254,18 @@ public:
 	// Wait for pending work within the budget without closing the queue.
 	// Callbacks may enqueue more loads (for example fonts requested by a
 	// style resolve) that later phases must still be able to submit.
-	void settle() { wait(); }
+	unsigned settle()
+	{
+		unsigned before = completed;
+		wait();
+		// At the deadline, callbacks can run long enough for more replies
+		// to arrive. Deliver those together before the next layout. The
+		// closed budget prevents new submissions, bounding this drain.
+		while (pending && !cancelled() && stopped()
+			&& __atomic_load_n(&pool->replies, __ATOMIC_ACQUIRE))
+			pump();
+		return completed - before;
+	}
 
 	void drain()
 	{

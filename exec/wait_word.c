@@ -25,9 +25,23 @@ struct WordWaiter {
 
 typedef struct __attribute__((aligned(64))){
 	volatile uint32_t lock;
+	uint64_t earliest;
 	struct WordWaiter *head;
 } WordWaitQueue;
 static WordWaitQueue wait_queues[MAX_HARTS];
+
+/* Only the local hart registers waits, with preemption disabled. A remote
+ * removal can only make an observed deadline early. Keep stack-resident
+ * waiter pointers private to the locked path. Zero cannot be a future
+ * deadline, while UINT64_MAX is a valid WaitWordUntil deadline. */
+static void RefreshDeadline(WordWaitQueue *queue)
+{
+	uint64_t next = 0;
+	for (struct WordWaiter *w = queue->head; w; w = w->next)
+		if (w->timed && (!next || w->deadline < next))
+			next = w->deadline;
+	__atomic_store_n(&queue->earliest, next, __ATOMIC_RELEASE);
+}
 
 static int Valid(const volatile uint32_t *word)
 {
@@ -77,6 +91,9 @@ static int Wait(volatile uint32_t *word,uint32_t expected,volatile uint32_t *int
 	};
 
 	queue->head = &waiter;
+	uint64_t next = __atomic_load_n(&queue->earliest, __ATOMIC_RELAXED);
+	if (timed && (!next || deadline < next))
+		__atomic_store_n(&queue->earliest, deadline, __ATOMIC_RELEASE);
 	BlockCurrentTask();
 	Unlock(&queue->lock);
 	RestoreTimerInterrupts(previous);
@@ -89,7 +106,12 @@ static int Wait(volatile uint32_t *word,uint32_t expected,volatile uint32_t *int
 	struct WordWaiter **link = &queue->head;
 	while (*link && *link != &waiter) link = &(*link)->next;
 
-	if (*link) *link = waiter.next;
+	if (*link) 
+	{
+		*link = waiter.next;
+		if (timed && deadline == __atomic_load_n(&queue->earliest, __ATOMIC_RELAXED))
+			RefreshDeadline(queue);
+	}
 
 	int result=waiter.result;
 
@@ -117,6 +139,8 @@ int ExecWaitWordInterruptible(volatile uint32_t *word,uint32_t expected, volatil
 }
 static void ExpireLocked(WordWaitQueue *queue,uint64_t now)
 {
+	uint64_t next = __atomic_load_n(&queue->earliest, __ATOMIC_RELAXED);
+	if (!next || now < next) return;
 	struct WordWaiter **link = &queue->head;
 	while(*link)
 	{
@@ -130,6 +154,7 @@ static void ExpireLocked(WordWaitQueue *queue,uint64_t now)
 		waiter->result = EXEC_WAIT_TIMEOUT;
 		ExecWakeTask(waiter->task);
 	}
+	RefreshDeadline(queue);
 }
 
 void ExecExpireWaitWords(void)
@@ -137,9 +162,12 @@ void ExecExpireWaitWords(void)
 	uint64_t previous = DisableTimerInterrupts(),now;
 	__asm__ volatile("rdtime %0":"=r"(now));
 	WordWaitQueue *queue = &wait_queues[ExecCurrentHart()];
-	Lock(&queue->lock);
-	ExpireLocked(queue,now);
-	Unlock(&queue->lock);
+	uint64_t next = __atomic_load_n(&queue->earliest, __ATOMIC_ACQUIRE);
+	if (next && now >= next) {
+		Lock(&queue->lock);
+		ExpireLocked(queue,now);
+		Unlock(&queue->lock);
+	}
 	RestoreTimerInterrupts(previous);
 }
 
@@ -147,23 +175,9 @@ int ExecNextWaitDeadline(unsigned hart,uint64_t *deadline)
 {
 	if(hart >= MAX_HARTS)return 0;
 
-	WordWaitQueue *queue = &wait_queues[hart];
-	uint64_t previous = DisableTimerInterrupts();
-	Lock(&queue->lock);
-	int found = 0;
-	uint64_t next = UINT64_MAX;
-
-	for(struct WordWaiter *waiter = queue->head;waiter;waiter=waiter->next)
-		if(waiter->timed && waiter->task->tc_Hart == hart)
-		{
-			found = 1;
-			if(waiter->deadline < next) next = waiter->deadline;
-		}
-	Unlock(&queue->lock);
-	RestoreTimerInterrupts(previous);
-	*deadline = next;
-
-	return found;
+	uint64_t next = __atomic_load_n(&wait_queues[hart].earliest, __ATOMIC_ACQUIRE);
+	*deadline = next ? next : UINT64_MAX;
+	return next != 0;
 }
 
 unsigned ExecWakeWord(volatile uint32_t *word,unsigned count)
@@ -184,6 +198,7 @@ unsigned ExecWakeWord(volatile uint32_t *word,unsigned count)
 		ExpireLocked(queue,now);
 		struct WordWaiter **link = &queue->head;
 
+		int refresh = 0;
 		while(*link && woke < count)
 		{
 			struct WordWaiter *waiter = *link;
@@ -193,9 +208,12 @@ unsigned ExecWakeWord(volatile uint32_t *word,unsigned count)
 				continue;
 			}
 			*link = waiter->next;
+			if (waiter->timed && waiter->deadline == __atomic_load_n(&queue->earliest, __ATOMIC_RELAXED))
+				refresh = 1;
 			ExecWakeTask(waiter->task);
 			woke++;
 		}
+		if (refresh) RefreshDeadline(queue);
 		Unlock(&queue->lock);
 		RestoreTimerInterrupts(previous);
 	}

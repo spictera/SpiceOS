@@ -2823,3 +2823,79 @@ host load varied. A completion may also report an HTTP failure.
 The pooled run still spent 23.143 seconds draining the queue before
 writer.end(). Layout took 40.499 seconds including two style passes.
 The resource wait total of 36.503 seconds overlaps other phase timings.
+
+### Whole-guest instruction counts
+
+For the CHERI QEMU 7.2 plugin API, compile the counter on the host.
+Use the exact kernel that will boot in the guest. The address and size of
+each function can change at every link.
+
+```sh
+sdk=/home/daleto/cheri/output/sdk
+desktop=build/spicenet
+cc -O2 -shared -fPIC -I"$sdk/include" tools/webcore_guest_counts.c -o "$desktop/count.so"
+symbols=$("$sdk/bin/llvm-nm" -S "$desktop/kernel.elf")
+lock=$(printf '%s\n' "$symbols" | awk '$4=="Lock"{print $1 ":" $2}')
+release=$(printf '%s\n' "$symbols" | awk '$4=="ExecMemoryFree"{print $1 ":" $2}')
+python3 tools/test_spicenet_webkit.py --qemu "$sdk/bin/qemu-system-riscv64cheri" \
+    --desktop "$desktop" --harts 2 --installed "$desktop/desktop-webkit.img" \
+    --live-host www.gp.se --output "$desktop/guest-counts" \
+    --qemu-option=-plugin \
+    --qemu-option="$desktop/count.so,out=$desktop/guest-counts/counts.txt,lock=$lock,free=$release"
+```
+
+Use single-threaded TCG. The plugin weights executed translation blocks
+by their instruction counts. The totals include boot, idle time and every
+guest task. They estimate instruction mix, not elapsed time. The FP counter
+covers 32-bit RISC-V OP-FP and fused operations. It excludes FP loads,
+stores and software arithmetic helpers. The Lock and ExecMemoryFree
+ranges exclude callees. Match these totals to phase timers and serial
+lock diagnostics before attributing cost to a particular subsystem.
+
+### Live GP layout measurements (two harts, instrumented TCG)
+
+Each row represents one navigation to www.gp.se. Times are seconds.
+The layout phase includes reply delivery between explicit updates.
+The layout count covers completed layouts inside those updates only.
+
+| Change | Async callbacks | Parse and scripts | Layout phase | Layout count | Navigation to paint | Guest instructions in Lock |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 63/74 | 187.2 | 114.6 | 3 | 324.3 | 80.2% |
+| Cached deadline | 74/74 | 182.2 | 119.7 | 6 | 327.6 | 68.9% |
+| Cached deadline and reply batching | 74/74 | 222.7 | 87.7 | 3 | 338.5 | 70.1% |
+
+The final run delivered 14 replies together in 1.056 seconds with zero
+additional wait. Initial layout took 61.673 seconds and the follow-up
+took 24.929 seconds. The preview appeared at 90.737 seconds. The browser
+progress counter includes other resource activity beyond the async queue.
+Callbacks include failures. Live responses, timing and instrumentation
+vary, so these runs establish no end-to-end speedup.
+
+ExecMemoryEnter accounted for 218 of 227 long-spin reports in the last
+run. A single wait can generate multiple reports. Floating-point arithmetic
+accounted for about 0.012% of guest instructions. Neither instruction
+shares nor spin reports measure elapsed time. Heap timings overlap layout
+and include preemption and time waiting for the allocator.
+
+### Fixed HTTP parallel navigation (two harts, profiled WebCore)
+
+Three samples from a stalled frame initialization showed hart 0 at
+pthread_getspecific's atomic exchange with a return address in
+WTF::AtomStringImpl::addLiteral. The gate address also matched the ELF
+symbol after relocation. Kernel Lock counters exclude this user-space spin.
+
+| Cumulative change | Navigation to paint | Speculative replies reused | Timeouts |
+| --- | ---: | ---: | ---: |
+| Cached deadlines and reply batching | 35.281 s | 5/7 | 2 |
+| Empty slab scrubbing outside the allocator lock | 18.315 s | 4/7 | 3 |
+| Fast pthread key reads and sleeping gate | 17.913 s | 5/7 | 2 |
+| Start workers after frame initialization | 16.858 s | 7/7 | 0 |
+| Same build repeated | 12.464 s | 7/7 | 0 |
+
+Only the last run passed every --parallel-only assertion including
+refilling a worker before first.css finished, overlapping the two demand
+loads, socket reuse and checking the painted pixels. A separate slab-only
+run was stopped after 95 seconds in the spin loop. Host load varied and
+some earlier tests ran concurrently. This fixture has a 459-byte document
+and deliberate server barriers. It measures worker scheduling and cannot
+predict a full news page load time.

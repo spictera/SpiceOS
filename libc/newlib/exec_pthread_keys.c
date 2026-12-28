@@ -29,15 +29,25 @@ struct OnceOwner
 static struct Key *keys;
 static struct OnceOwner *initializers;
 static uint32_t gate,next_key;
+/* IDs start at one and are never reused. Common TLS reads need only the
+ * publication bit and the calling task's own list, never a shared Key. */
+static uint64_t live_keys;
 
 static void Gate(void)
 {
-	while(__atomic_exchange_n(&gate,1,__ATOMIC_ACQUIRE)) {}
+	uint32_t expected = 0;
+	if (__atomic_compare_exchange_n(&gate,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED))
+		return;
+	/* A preempted owner may share our hart. Sleep until it releases
+	 * the gate, preserving the contended state for other sleepers. */
+	while (__atomic_exchange_n(&gate,2,__ATOMIC_ACQUIRE))
+		WaitWord(&gate,2);
 }
 
 static void Ungate(void)
 {
-	__atomic_store_n(&gate,0,__ATOMIC_RELEASE);
+	if (__atomic_exchange_n(&gate,0,__ATOMIC_RELEASE) == 2)
+		WakeWord(&gate,1);
 }
 
 static struct Key **FindKey(pthread_key_t id)
@@ -76,6 +86,8 @@ int pthread_key_create(pthread_key_t *id,void (*destructor)(void *))
 	key->id   =++next_key;
 	key->next = keys;
 	keys = key;
+	if (key->id <= 64)
+		__atomic_fetch_or(&live_keys,UINT64_C(1) << (key->id - 1),__ATOMIC_RELEASE);
 	*id = key->id;
 
 	Ungate();
@@ -95,6 +107,8 @@ int pthread_key_delete(pthread_key_t id)
 		return EINVAL;
 	}
 
+	if (id <= 64)
+		__atomic_fetch_and(&live_keys,~(UINT64_C(1) << (id - 1)),__ATOMIC_RELEASE);
 	*link = key->next;
 	key->deleted = 1;
 	unsigned release =!key->callbacks;
@@ -172,24 +186,21 @@ int pthread_setspecific(pthread_key_t id,const void *value)
 
 void *pthread_getspecific(pthread_key_t id)
 {
-	Gate();
-
-	int valid = *FindKey(id) != NULL;
-
-	Ungate();
-
-	if(!valid)return NULL;
-
-	void **slot = SpiceOSNewlibThreadValuesSlot();
-
-	Gate();
-
-	struct Value *entry = *FindKey(id) ? FindValue(*slot,id) : NULL;
-	void *value = entry ? entry->value : NULL;
-
-	Ungate();
-
-	return value;
+	if (!id) return NULL;
+	if (id <= 64)
+	{
+		if (!(__atomic_load_n(&live_keys,__ATOMIC_ACQUIRE) & (UINT64_C(1) << (id - 1))))
+			return NULL;
+	}
+	else
+	{
+		Gate();
+		int valid = *FindKey(id) != NULL;
+		Ungate();
+		if (!valid) return NULL;
+	}
+	struct Value *entry = FindValue(*SpiceOSNewlibThreadValuesSlot(),id);
+	return entry ? entry->value : NULL;
 }
 
 /* Values are cleared before callbacks. Callbacks can set values on existing or
@@ -253,6 +264,8 @@ int pthread_once(pthread_once_t *control,void (*initialize)(void))
 {
 	if(!control || !initialize || control->is_initialized!=1)return EINVAL;
 	if(GetSysBase()->library.version<EXEC_TASK_JOIN_LIBRARY_VERSION)return ENOSYS;
+
+	if (__atomic_load_n(&control->init_executed,__ATOMIC_ACQUIRE) == 2) return 0;
 
 	Task_t *task = GetCurrentTask();
 	struct OnceOwner *candidate = NULL;

@@ -50,6 +50,15 @@ static void received(void* handle, char* body, const HttpResult* result, int aba
 		assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received));
 }
 
+// Publish the second reply while the first callback still owns its slot.
+static void releaseDuringCallback(void* handle, char* body, const HttpResult* result, int abandon)
+{
+	received(handle, body, result, abandon);
+	releaseSlow = true;
+	while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE))
+		usleep(1000);
+}
+
 extern "C" int __real_spiceOSFetchURL(const char* url, char** body, HttpResult*)
 {
 	if (strstr(url, "/async-slow") || strstr(url, "/fast")) {
@@ -159,6 +168,8 @@ int main()
 			usleep(1000);
 		}
 		assert(!budget.spent);
+		budget.spent = NavigationBudget::resourceLimitMs;
+		assert(queue.hasPending() && !queue.settle());
 		session.cancel_render = 1;
 		queue.drain();
 		assert(discarded == 1 && !spiceOSFetchEnqueue);
@@ -188,7 +199,25 @@ int main()
 		ResourceQueue queue(budget, false);
 		for (unsigned i = 0; i < 64; ++i)
 			assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received));
+		while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE))
+			usleep(1000);
+		budget.spent = NavigationBudget::resourceLimitMs;
+		assert(queue.settle() == 64 && !queue.settle());
 		queue.drain();
 		assert(callbacks == 66 && discarded == 65);
+	}
+	{
+		NavigationBudget budget(&session);
+		ResourceQueue queue(budget, false);
+		slowStarted = releaseSlow = false;
+		assert(spiceOSFetchEnqueue("http://example.test/async-slow", &session, received));
+		while (!slowStarted)
+			usleep(1000);
+		assert(spiceOSFetchEnqueue("http://example.test/fast", &session, releaseDuringCallback));
+		while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE) != 1)
+			usleep(1000);
+		budget.spent = NavigationBudget::resourceLimitMs;
+		assert(queue.settle() == 2 && !queue.hasPending());
+		assert(callbacks == 68 && budget.spent == NavigationBudget::resourceLimitMs);
 	}
 }

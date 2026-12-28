@@ -5,7 +5,34 @@
 static pthread_mutex_t memory_mutex = PTHREAD_MUTEX_INITIALIZER;
 static _Alignas(65536) unsigned char arena[20u * 1024u * 1024u];
 uint64_t ExecMemoryEnter(void) { assert(!pthread_mutex_lock(&memory_mutex)); return 0; }
-void ExecMemoryLeave(uint64_t state) { (void)state; assert(!pthread_mutex_unlock(&memory_mutex)); }
+static _Thread_local unsigned char *probe;
+void ExecMemoryLeave(uint64_t state)
+{
+    (void)state;
+    assert(!pthread_mutex_unlock(&memory_mutex));
+    if (probe) {
+        /* Simulate a competing caller immediately after unlocking, before
+         * the last slot is scrubbed. The pages must remain reserved. */
+        unsigned char *p = probe;
+        probe = NULL;
+        assert(*p == 0xa5);
+        assert(!FreeVec(p));
+        assert(!AllocAbs(32, p));
+        assert(!AllocAbs(32, p + 3 * EXEC_MEMORY_PAGE_SIZE));
+    }
+}
+
+static void TestSlabReclaim(void)
+{
+    unsigned char *p = AllocVec(1024, MEMF_ANY);
+    assert(p && MemAddress(p) % EXEC_MEMORY_PAGE_SIZE == 0);
+    memset(p, 0xa5, 1024);
+    probe = p;
+    assert(FreeVec(p) && !probe);
+    for (size_t i = 0; i < 4 * EXEC_MEMORY_PAGE_SIZE; ++i) assert(!p[i]);
+    assert(AllocAbs(32, p) == p);
+    assert(FreeMem(p, 32));
+}
 static void *Worker(void *arg)
 { return (void *)(uintptr_t)!MemoryStressCases((uintptr_t)arg, 500); }
 
@@ -57,6 +84,7 @@ int main(void)
     assert(ExecMemoryInit(arena, sizeof(arena)));
     assert(MemoryApiCases());
     size_t before = AvailMem(MEMF_ANY);
+    TestSlabReclaim();
     TestSlabReuse(16);
     TestSlabReuse(48);
     TestDescriptorReuse();

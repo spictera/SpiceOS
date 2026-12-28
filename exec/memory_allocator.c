@@ -60,6 +60,7 @@ int ExecMemoryFree(void *p, size_t bytes, uint8_t kind)
 	uint64_t state = ExecMemoryEnter(), address = MemAddress(p);
 	ExecMemList_t *r = ExecMemoryFindRegion(address);
 	int result = 0;
+	void *whole = NULL;
 	if (!r) goto done;
 	uint32_t page = (address - ExecMemoryBase) / EXEC_MEMORY_PAGE_SIZE;
 	MemoryPage *meta = &ExecMemoryPages[page];
@@ -70,7 +71,7 @@ int ExecMemoryFree(void *p, size_t bytes, uint8_t kind)
 	}
 	if (meta->state == MEM_PAGE_SLAB) 
 	{
-		result = ExecSlabFree(r, page, p, bytes, kind);
+		result = ExecSlabFree(r, page, p, bytes, kind, &whole);
 	} 
 	else if (meta->state == MEM_PAGE_HEAD &&
 		(meta->kind == kind || (kind == MEM_KIND_MEM && meta->kind == MEM_KIND_ABS)) &&
@@ -78,14 +79,15 @@ int ExecMemoryFree(void *p, size_t bytes, uint8_t kind)
 		address == ExecMemoryBase + (uint64_t)page * EXEC_MEMORY_PAGE_SIZE &&
 		MemAllocationCap(p, meta->bounded)) 
 	{
-		uint32_t count=meta->count;
-		size_t span=(size_t)count*EXEC_MEMORY_PAGE_SIZE;
-		void *whole=ExecMemoryMapPhysical(r,page,count,span);
-		if(!whole)goto done;
-		meta->state=MEM_PAGE_RECLAIMING;
+		whole = ExecMemoryMapPhysical(r, page, meta->count, (size_t)meta->count * EXEC_MEMORY_PAGE_SIZE);
+	}
+	if (whole)
+	{
+		size_t span = (size_t)meta->count * EXEC_MEMORY_PAGE_SIZE;
+		meta->state = MEM_PAGE_RECLAIMING;
 		ExecMemoryLeave(state);
-		ExecMemoryZero(whole,span);
-		state=ExecMemoryEnter();
+		ExecMemoryZero(whole, span);
+		state = ExecMemoryEnter();
 		ExecMemoryReleaseClearedPages(page);
 		result = 1;
 	}

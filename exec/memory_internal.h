@@ -74,6 +74,6 @@ size_t ExecMemoryLargestPages(const ExecMemList_t *list);
 void *ExecMemoryAllocate(size_t bytes, uint32_t flags, uint8_t kind);
 int ExecMemoryFree(void *p, size_t bytes, uint8_t kind);
 void *ExecSlabAllocate(ExecMemList_t *list, size_t requested, size_t bounded, uint8_t kind);
-int ExecSlabFree(ExecMemList_t *list, uint32_t page, void *p, size_t bytes, uint8_t kind);
+int ExecSlabFree(ExecMemList_t *list, uint32_t page, void *p, size_t bytes, uint8_t kind, void **reclaim);
 size_t ExecSlabAvailable(const ExecMemList_t *list, int largest);
 #endif

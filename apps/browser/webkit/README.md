@@ -137,6 +137,25 @@ so far in the phase. These checks cover container and positioning
 dependencies, but other changes can also invalidate styles.
 `WebCore pre-layout` reports pending recalculation, a pending full rebuild,
 missing styles and stylesheet readiness before the explicit layout call.
+The profile also reports the following measurements.
+
+* `WebCore frame-layout` counts outer calls to
+  `LocalFrameViewLayoutContext::layout(bool)` by phase. This time is
+  inclusive and can overlap style work.
+* `WebCore layout-round` times each explicit document flush. The initial
+  call is round zero. `layouts` and `layers` are deltas of WebCore's own
+  completed layout and layer position counters for this view. A pending
+  timer on entry does not imply a timer fired. Check the completed counts
+  to distinguish cheap redundant calls from actual layout passes.
+* `WebCore layout-replies` measures servicing resources between rounds.
+  `wait_ms` is part of this interval. Callback execution can consume
+  additional time.
+* `WebCore heap` reports cumulative elapsed microseconds inside the
+  renderer's newlib backend allocation and free calls, including lock
+  contention and preemption. The guest timebase is 10 MHz. Concurrent
+  calls overlap. Cache hits and direct allocations outside those wrappers
+  are excluded.
+
 The probes wrap calls crossing object-file boundaries. Recheck the symbols
 in `CompletionProfile.h` when upgrading WebCore or libc++.
 The renderer also wraps WebCore's font request entry point in
@@ -186,8 +205,10 @@ Before writer.end(), the renderer drains outstanding callbacks within
 the remaining resource wait budget. The queue stays alive through parser
 end and layout: a style resolve can request fonts or stylesheets that the
 parser never saw, and draining those before layout avoids a late font load
-scheduling a full style rebuild after navigation. Layout repeats while the
-queue has pending work, bounded to four rounds. Draining pending work
+scheduling a full style rebuild after navigation. After the initial layout,
+up to four additional flushes run when callbacks were delivered. At the
+deadline each round also collects replies published during earlier
+callbacks without waiting for more network traffic. Draining pending work
 (`settle()`) keeps the enqueue hook active; `drain()` and `finish()`
 close it. The `WebCore async` line reports
 accepted loads, callbacks delivered (including failures) and time spent
