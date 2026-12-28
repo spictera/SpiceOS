@@ -78,12 +78,14 @@ class ResourceQueue {
 	struct Receiver {
 		void* handle = nullptr;
 		SpiceFetchComplete finish = nullptr;
+		bool image = false;
 	};
 	Receiver receivers[capacity];
 	Pool* pool = nullptr;
 	NavigationBudget& budget;
 	unsigned pending = 0, submitted = 0, completed = 0, reported = 0;
 	unsigned long waitedTotal = 0;
+	unsigned pendingImages = 0;
 	unsigned images = 0, failed = 0, unsupported = 0, timedOut = 0;
 	unsigned limit;
 	static inline ResourceQueue* active = nullptr;
@@ -136,7 +138,7 @@ class ResourceQueue {
 		return ok;
 	}
 
-	bool submit(const char* url, void* handle, SpiceFetchComplete finish)
+	bool submit(const char* url, void* handle, SpiceFetchComplete finish, bool image)
 	{
 		if (stopped() || pending == capacity || strlen(url) >= HTTP_URL_SIZE)
 			return false;
@@ -156,7 +158,8 @@ class ResourceQueue {
 				continue;
 			auto& slot = pool->slots[i];
 			strcpy(slot.url, url);
-			receivers[i] = { handle, finish };
+			receivers[i] = { handle, finish, image };
+			pendingImages += image;
 			++pending;
 			++submitted;
 			__atomic_store_n(&slot.state, Pending, __ATOMIC_RELEASE);
@@ -192,9 +195,9 @@ public:
 		, limit(tls ? NavigationBudget::maxTLSFetches : NavigationBudget::maxFetches)
 	{
 		active = this;
-		spiceOSFetchEnqueue = [](const char* url, void* handle, SpiceFetchComplete finish) -> int 
+		spiceOSFetchEnqueue = [](const char* url, void* handle, SpiceFetchComplete finish, int image) -> int
 		{
-			return active->submit(url, handle, finish);
+			return active->submit(url, handle, finish, image);
 		};
 	}
 	~ResourceQueue() { close(true); }
@@ -202,6 +205,32 @@ public:
 	ResourceQueue& operator=(const ResourceQueue&) = delete;
 
 	bool hasPending() const { return pending != 0; }
+	bool canDefer() const
+	{
+		return budget.session->progressive && pending && !cancelled()
+			&& (pending == pendingImages || stopped());
+	}
+	bool repliesReady() const
+	{
+		return pending && __atomic_load_n(&pool->replies, __ATOMIC_ACQUIRE);
+	}
+	// Accepted jobs can outlive the foreground wait budget. A worker
+	// may exit just as a new slot is published, so retry from idle.
+	bool needsRefresh()
+	{
+		if (!pending) return false;
+		if (cancelled() || repliesReady()) return true;
+		return !schedule() && !__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE);
+	}
+	unsigned refresh()
+	{
+		unsigned before = completed;
+		if (!cancelled()) pump();
+		if (cancelled() || (pending && !repliesReady() && !schedule()
+			&& !__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE)))
+			finish();
+		return completed - before;
+	}
 
 	void pump()
 	{
@@ -229,6 +258,7 @@ public:
 			auto* body = slot.body;
 			slot.body = nullptr;
 			receivers[i].finish(receivers[i].handle, body, slot.status ? nullptr : &slot.result, false);
+			pendingImages -= receivers[i].image;
 			receivers[i] = { };
 			__atomic_store_n(&slot.state, Empty, __ATOMIC_RELEASE);
 			--pending;
@@ -245,7 +275,7 @@ public:
 		while (pending && !stopped()) 
 		{
 			pump();
-			if (!pending || stopped())
+			if (!pending || stopped() || canDefer())
 				break;
 			budget.phase(WC_RESOURCE);
 			auto start = NavigationBudget::now();

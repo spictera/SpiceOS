@@ -208,9 +208,25 @@ static void extendPlain(LocalFrame& frame, PlainDocument& source, int bottom)
 }
 #endif
 
+#ifdef SPICEOS_LIVE_BROWSER
+// Keep the queue alive only for the current page. Release retained
+// handles before destroying their navigation budget or replacing the page.
+struct PendingPageLoads {
+	std::unique_ptr<NavigationBudget> budget;
+	std::unique_ptr<ResourceQueue> queue;
+
+	void clear(WebCoreSession& session)
+	{
+		queue.reset();
+		budget.reset();
+		__atomic_store_n(&session.refresh_ready, 0, __ATOMIC_RELEASE);
+	}
+};
+#endif
+
 static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 #ifdef SPICEOS_LIVE_BROWSER
-	, std::unique_ptr<PlainDocument>& remainingPlain
+	, std::unique_ptr<PlainDocument>& remainingPlain, PendingPageLoads& pendingLoads
 #endif
 )
 {
@@ -226,7 +242,8 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	}
 	bool plain = false;
 #ifdef SPICEOS_LIVE_BROWSER
-	NavigationBudget budget(fetchDocument ? &session : nullptr);
+	auto navigation = std::make_unique<NavigationBudget>(fetchDocument ? &session : nullptr);
+	auto& budget = *navigation;
 	auto started = NavigationBudget::now();
 	plain = fetchDocument && session.plain;
 	std::unique_ptr<StreamingPreview> previewStream;
@@ -491,7 +508,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		if (!document)
 			break;
 	}
-	if (resources)
+	if (resources && !resources->canDefer())
 		resources->finish();
 #endif
 #if defined(SPICEOS_LIVE_BROWSER) && defined(SPICEOS_EXPERIMENTAL_FEED)
@@ -543,6 +560,12 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		session.url[finalURL.length()] = 0;
 	}
 #ifdef SPICEOS_LIVE_BROWSER
+	if (resources && resources->canDefer())
+	{
+		pendingLoads.budget = WTF::move(navigation);
+		pendingLoads.queue = WTF::move(resources);
+		puts("WebCore background loads pending");
+	}
 	remainingPlain = WTF::move(stream);
 	if (remainingPlain && remainingPlain->done())
 		remainingPlain.reset();
@@ -712,6 +735,8 @@ static void serve(WebCoreSession& session)
 	RefPtr<Page> page;
 #ifdef SPICEOS_LIVE_BROWSER
 	std::unique_ptr<PlainDocument> remainingPlain;
+	PendingPageLoads pendingLoads;
+	unsigned long lastRefresh = 0;
 	spiceOSPoolEnable();
 	unsigned long lastSweep = 0;
 #endif
@@ -729,7 +754,11 @@ static void serve(WebCoreSession& session)
 	{
 		unsigned result;
 		unsigned state = __atomic_load_n(&session.state, __ATOMIC_ACQUIRE);
-		switch (state) 
+#ifdef SPICEOS_LIVE_BROWSER
+		if (state == WC_STOP || state == WC_LOAD || state == WC_NAVIGATE || state == WC_READ_TEXT)
+			pendingLoads.clear(session);
+#endif
+		switch (state)
 		{
 			case WC_STOP:
 #ifdef SPICEOS_LIVE_BROWSER
@@ -759,6 +788,30 @@ static void serve(WebCoreSession& session)
 					remainingPlain.reset();
 				break;
 			}
+			case WC_REFRESH: {
+				result = WC_MISS;
+				__atomic_store_n(&session.refresh_ready, 0, __ATOMIC_RELEASE);
+				if (!pendingLoads.queue || !page)
+					break;
+				RefPtr frame = page->localMainFrame();
+				RefPtr document = frame ? frame->document() : nullptr;
+				if (!document || !frame->view()) {
+					pendingLoads.clear(session);
+					break;
+				}
+				unsigned delivered = pendingLoads.queue->refresh();
+				if (delivered && frame->document() == document.get() && frame->view()) {
+					document->updateLayoutIgnorePendingStylesheets();
+					if (frame->document() == document.get() && frame->view() && paintSession(*frame, session)) {
+						printf("WebCore background repaint callbacks=%u\n", delivered);
+						result = WC_PAINTED;
+					}
+				}
+				if (!pendingLoads.queue->hasPending() || frame->document() != document.get() || !frame->view())
+					pendingLoads.clear(session);
+				lastRefresh = NavigationBudget::now();
+				break;
+			}
 			case WC_MORE_TEXT:
 				result = WC_ERROR;
 				if (!page && remainingPlain) 
@@ -778,7 +831,7 @@ static void serve(WebCoreSession& session)
 					puts("WebCore external resource request observed");
 				if (auto next = renderPage(session, state == WC_NAVIGATE
 #ifdef SPICEOS_LIVE_BROWSER
-					, remainingPlain
+					, remainingPlain, pendingLoads
 #endif
 				))
 				{
@@ -835,6 +888,14 @@ static void serve(WebCoreSession& session)
 			{
 #ifdef SPICEOS_LIVE_BROWSER
 				auto now = NavigationBudget::now();
+				// Signal only. Workbench owns pixels until it grants a
+				// refresh command, with navigation and input taking priority.
+				if (state == WC_IDLE && pendingLoads.queue && now - lastRefresh >= 250
+					&& !__atomic_load_n(&session.refresh_ready, __ATOMIC_RELAXED)) {
+					lastRefresh = now;
+					if (pendingLoads.queue->needsRefresh())
+						__atomic_store_n(&session.refresh_ready, 1, __ATOMIC_RELEASE);
+				}
 				if (now - lastSweep >= 1000) 
 				{
 					lastSweep = now;

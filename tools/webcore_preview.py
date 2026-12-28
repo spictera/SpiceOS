@@ -135,14 +135,45 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
 
     if image_formats:
         requests = []
-        with serve(requests) as metadata:
+        release = threading.Event()
+        entered = threading.Event()
+        expired = threading.Event()
+
+        def hold_image():
+            entered.set()
+            if not release.wait(40):
+                expired.set()
+
+        with serve(requests, hold_image=hold_image) as metadata:
             url = f'http://10.0.2.2:{int(metadata.split()[0])}/pictures'
-            check_navigation(url, url)
-            pixels = (work / 'painted.ppm').read_bytes().split(b'\n', 3)[-1]
-            for path, rgb in [('/pink.webp', 'e42a96'), ('/blue.gif', '178dba')]:
-                if requests.count(path) != 1 or bytes.fromhex(rgb) * 50 not in pixels:
-                    raise AssertionError(f'Expected decoded pixels from {path}, requests={requests}')
-            print('PASS: WebP and GIF downloaded and painted')
+            try:
+                check_navigation(url, url)
+                if not entered.wait(10) or expired.is_set():
+                    raise AssertionError('Expected first paint while the WebP request was blocked')
+                # The renderer publishes before LVGL transfers the frame.
+                until = min(deadline, time.monotonic() + 15)
+                while time.monotonic() < until:
+                    command(f'screendump "{work}/painted.ppm"', 1)
+                    pixels = (work / 'painted.ppm').read_bytes().split(b'\n', 3)[-1]
+                    if bytes.fromhex('43a054') * 120 in pixels:
+                        break
+                else:
+                    raise AssertionError('No visible page content while the WebP request was blocked')
+                if expired.is_set() or bytes.fromhex('e42a96') * 50 in pixels:
+                    raise AssertionError('WebP was released before the initial content appeared')
+            finally:
+                release.set()
+            until = min(deadline, time.monotonic() + 60)
+            while time.monotonic() < until:
+                command(f'screendump "{work}/updated.ppm"', 1)
+                pixels = (work / 'updated.ppm').read_bytes().split(b'\n', 3)[-1]
+                if all(bytes.fromhex(rgb) * 50 in pixels for rgb in ('e42a96', '178dba')):
+                    break
+            else:
+                raise AssertionError(f'Late image repaint failed, requests={requests}')
+            if requests.count('/pink.webp') != 1 or requests.count('/blue.gif') != 1:
+                raise AssertionError(f'Unexpected image requests={requests}')
+            print('PASS: first paint before WebP reply, then WebP and GIF visible without reload')
         return
     if early_frame:
         wait_for('networking.service: DHCP address acquired')

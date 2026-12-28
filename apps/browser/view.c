@@ -204,7 +204,7 @@ typedef struct {
 
 static WebCoreSession *session;
 static int renderer_preview,preview_shown,renderer_article;
-static int renderer_snapshot,snapshot_shown;
+static int renderer_snapshot,snapshot_shown,renderer_refresh;
 static unsigned article_shown,article_checked;
 static int renderer_links,article_clicked;
 static int renderer_keyboard,renderer_progress,webcore_plain,renderer_text;
@@ -257,6 +257,7 @@ static int LiveAvailable(void)
 		WebCoreLibrary *lib = OpenLibrary(WEBCORE_SESSION_NAME,1);
 		if(!lib)return 0;
 		// The renderer image remains resident even after it goes offline.
+		renderer_refresh = lib->library.version >= WEBCORE_REFRESH_VERSION;
 		renderer_snapshot = lib->library.version >= WEBCORE_SNAPSHOT_VERSION;
 		renderer_links = lib->library.version >= WEBCORE_LINK_VERSION;
 		renderer_article = lib->library.version >= WEBCORE_ARTICLE_VERSION;
@@ -448,6 +449,7 @@ static int MeasureWebCore(void)
 static void RequestWebCore(unsigned request)
 {
 	MeasureWebCore();
+	if(renderer_refresh && request==WC_NAVIGATE)session->progressive = 1;
 	if(renderer_snapshot && request==WC_NAVIGATE)
 	{
 		size_t bytes = session->width * sizeof(uint32_t) * WEBCORE_PAGE_HEIGHT;
@@ -1165,7 +1167,15 @@ static void PollWebCore(void)
 		}
 		return;
 	}
-	if(state==WC_MORE_TEXT || state==WC_LOAD || state==WC_NAVIGATE || state==WC_HIT || state==WC_KEY || state==WC_RESIZE || state==WC_SCROLL)return;
+	if(state == WC_REFRESH || 
+		state == WC_MORE_TEXT || 
+		state == WC_LOAD || 
+		state == WC_NAVIGATE || 
+		state == WC_HIT || 
+		state == WC_KEY || 
+		state == WC_RESIZE || 
+		state == WC_SCROLL)
+		return;
 	webcore_busy = 0;
 	// A terminal state returns any unpublished frame to Workbench.
 	if(renderer_snapshot && webcore_navigation)
@@ -1255,9 +1265,11 @@ static void PollWebCore(void)
 		Status("WebCore could not render this page.");
 		uart_puts("Browser: WebCore page failed\r\n");
 	}
+
 	const char *link = NULL;
 	char resolved[HTTP_URL_SIZE];
-	if(state==WC_LINK)
+
+	if(state == WC_LINK)
 	{
 		if(!strcmp(session->link,"about:welcome"))link="about:welcome";
 		else if(!strcmp(session->link,"about:webkit"))link="about:webkit";
@@ -1270,7 +1282,7 @@ static void PollWebCore(void)
 				link=resolved;
 		}
 	}
-	if(state!=WC_OFFLINE)__atomic_store_n(&session->state,WC_IDLE,__ATOMIC_RELEASE);
+	if(state != WC_OFFLINE)__atomic_store_n(&session->state,WC_IDLE,__ATOMIC_RELEASE);
 	UpdateHistory();
 	if(queued_url[0])
 	{
@@ -1283,7 +1295,7 @@ static void PollWebCore(void)
 
 static char WebCoreFold(char value)
 {
-	return value>='A'&&value<='Z'?value+32:value;
+	return value >= 'A' && value <= 'Z' ? value + 32 : value;
 }
 
 static const char *WebCoreFindCase(const char *text,const char *needle)
@@ -1292,7 +1304,11 @@ static const char *WebCoreFindCase(const char *text,const char *needle)
 	for(;*text;text++)
 	{
 		const char *a=text,*b=needle;
-		while(*a&&*b&&WebCoreFold(*a)==WebCoreFold(*b)){a++;b++;}
+		while(*a && *b && WebCoreFold(*a) == WebCoreFold(*b))
+		{
+			a++;
+			b++;
+		}
 		if(!*b)return text;
 	}
 	return NULL;
@@ -1300,27 +1316,36 @@ static const char *WebCoreFindCase(const char *text,const char *needle)
 
 static int WebCoreFindStylesheet(const char *html,char resolved[HTTP_URL_SIZE])
 {
-	const char *link=WebCoreFindCase(html,"<link");
+	const char *link = WebCoreFindCase(html,"<link");
 	while(link)
 	{
-		const char *end=strchr(link,'>');
+		const char *end = strchr(link,'>');
 		if(!end)return 0;
-		const char *href=WebCoreFindCase(link,"href");
-		if(href&&href<end)
+
+		const char *href = WebCoreFindCase(link,"href");
+
+		if(href && href < end)
 		{
-			href=strchr(href,'=');
-			if(href&&href<end)
+			href = strchr(href,'=');
+			if(href && href < end)
 			{
-				href++;while(href<end&&(*href==' '||*href=='\t'||*href=='\r'||*href=='\n'))href++;
-				char quote=(*href=='\"'||*href=='\'' )?*href++:0;
-				const char *finish=href;
-				if(quote)while(finish<end&&*finish!=quote)finish++;
-				else while(finish<end&&*finish!=' '&&*finish!='\t'&&*finish!='>' )finish++;
-				char reference[HTTP_URL_SIZE];size_t length=(size_t)(finish-href);
-				if(length&&length<sizeof(reference))
+				href++;
+				while(href < end && (*href == ' ' || *href == '\t' || *href == '\r' || *href == '\n'))href++;
+				char quote=(*href == '\"' || *href == '\'' ) ? *href++ : 0;
+				const char *finish = href;
+
+				if(quote)
+					while(finish < end && *finish != quote)finish++;
+				else while(finish < end && *finish != ' ' && *finish != '\t' && *finish != '>' )finish++;
+
+				char reference[HTTP_URL_SIZE];
+				size_t length = (size_t)(finish-href);
+
+				if(length && length < sizeof(reference))
 				{
 					memcpy(reference,href,length);reference[length]=0;
-					if(!HttpResolveURL(pending_route&&pending_route[0]?pending_route:session->url,reference,resolved))return 1;
+					if(!HttpResolveURL(pending_route && pending_route[0] ? pending_route : session->url,reference,resolved))
+						return 1;
 				}
 			}
 		}
@@ -1332,44 +1357,59 @@ static int WebCoreFindStylesheet(const char *html,char resolved[HTTP_URL_SIZE])
 static void WebCoreInlineStylesheet(const char *css,size_t css_length)
 {
 	char *link=(char *)WebCoreFindCase(session->html,"<link");
+
 	if(!link)return;
-	char *end=strchr(link,'>');
+
+	char *end = strchr(link,'>');
+
 	if(!end)return;
+
 	const char *html=session->html;
-	size_t prefix=(size_t)(link-html);
-	size_t suffix=strlen(end+1);
-	const char open[]="<style>";
-	const char close[]="</style>";
-	size_t total=prefix+sizeof(open)-1+css_length+sizeof(close)-1+suffix;
-	if(total>=sizeof(source))return;
-	size_t used=0;
+	size_t prefix = (size_t)(link-html);
+	size_t suffix = strlen(end + 1);
+	const char open[] = "<style>";
+	const char close[] = "</style>";
+	size_t total = prefix + sizeof(open) - 1 + css_length + sizeof(close) - 1 + suffix;
+
+	if(total >= sizeof(source))return;
+
+	size_t used = 0;
 	memcpy(source,html,prefix);used+=prefix;
 	memcpy(source+used,open,sizeof(open)-1);used+=sizeof(open)-1;
 	memcpy(source+used,css,css_length);used+=css_length;
 	memcpy(source+used,close,sizeof(close)-1);used+=sizeof(close)-1;
 	memcpy(source+used,end+1,suffix+1);used+=suffix+1;
-	if(used<=sizeof(session->html))memcpy(session->html,source,used);
+
+	if(used <= sizeof(session->html))memcpy(session->html,source,used);
 }
 
 static int WebCoreFindScript(const char *html,char resolved[HTTP_URL_SIZE])
 {
-	const char *script=WebCoreFindCase(html,"<script");
+	const char *script = WebCoreFindCase(html,"<script");
 	while(script)
 	{
-		const char *end=strchr(script,'>');
+		const char *end = strchr(script,'>');
+
 		if(!end)return 0;
-		const char *src=WebCoreFindCase(script,"src");
-		if(src&&src<end)
+
+		const char *src = WebCoreFindCase(script,"src");
+
+		if(src && src < end)
 		{
-			src=strchr(src,'=');
-			if(src&&src<end)
+			src = strchr(src,'=');
+
+			if(src && src < end)
 			{
-				src++;while(src<end&&(*src==' '||*src=='\t'||*src=='\r'||*src=='\n'))src++;
-				char quote=(*src=='"'||*src=='\'' )?*src++:0;
-				const char *finish=src;
-				if(quote)while(finish<end&&*finish!=quote)finish++;
-				else while(finish<end&&*finish!=' '&&*finish!='\t'&&*finish!='>' )finish++;
-				char reference[HTTP_URL_SIZE];size_t length=(size_t)(finish-src);
+				src++;while(src < end && (*src == ' ' || *src == '\t' || *src == '\r' || *src == '\n'))src++;
+				char quote=(*src == '"' || *src == '\'' )? *src++ : 0;
+				const char *finish = src;
+
+				if(quote)while(finish < end && *finish != quote)finish++;
+				else while(finish < end && *finish != ' ' && *finish != '\t' && *finish != '>' )finish++;
+
+				char reference[HTTP_URL_SIZE];
+				size_t length = (size_t)(finish-src);
+
 				if(length&&length<sizeof(reference))
 				{
 					memcpy(reference,src,length);reference[length]=0;
@@ -1387,29 +1427,38 @@ static void WebCoreInlineScript(const char *javascript,size_t javascript_length)
 	char *script=(char *)WebCoreFindCase(session->html,"<script");
 	while(script)
 	{
-		char *opening=strchr(script,'>');
+		char *opening = strchr(script,'>');
+
 		if(!opening)return;
 		if(!WebCoreFindCase(script,"src"))
 		{
-			script=(char *)WebCoreFindCase(opening+1,"<script");
+			script = (char *)WebCoreFindCase(opening+1,"<script");
 			continue;
 		}
 		char *closing=(char *)WebCoreFindCase(opening+1,"</script>");
-		if(!closing){closing=(char *)session->html+strlen(session->html);}
-		else closing+=sizeof("</script>")-1;
-		const char open[]="<script>";
-		const char close[]="</script>";
-		size_t prefix=(size_t)(script-session->html);
-		size_t suffix=strlen(closing);
-		size_t total=prefix+sizeof(open)-1+javascript_length+sizeof(close)-1+suffix;
-		if(total>=sizeof(source))return;
-		size_t used=0;
+
+		if(!closing)
+		{
+			closing = (char *)session->html + strlen(session->html);}
+		else closing += sizeof("</script>")-1;
+
+		const char open[] = "<script>";
+		const char close[] = "</script>";
+		size_t prefix = (size_t)(script-session->html);
+		size_t suffix = strlen(closing);
+		size_t total = prefix+sizeof(open)-1+javascript_length+sizeof(close)-1+suffix;
+
+		if(total >= sizeof(source))return;
+
+		size_t used = 0;
 		memcpy(source,session->html,prefix);used+=prefix;
 		memcpy(source+used,open,sizeof(open)-1);used+=sizeof(open)-1;
 		memcpy(source+used,javascript,javascript_length);used+=javascript_length;
 		memcpy(source+used,close,sizeof(close)-1);used+=sizeof(close)-1;
 		memcpy(source+used,closing,suffix+1);used+=suffix+1;
+
 		if(used<=sizeof(session->html))memcpy(session->html,source,used);
+
 		return;
 	}
 }
@@ -1437,7 +1486,9 @@ static void FetchComplete(lv_timer_t *timer)
 			/* Do not silently run scripts on an older renderer. */
 			webcore_plain = 0;
 			lv_obj_remove_state(plain_button,LV_STATE_CHECKED);
+
 			if(renderer_url[0])lv_textarea_set_text(address,renderer_url);
+
 			renderer_url[0] = 0;
 			Status("Plain needs a newer WebCore. Press Go for full mode.");
 			return;
@@ -1471,11 +1522,13 @@ static void FetchComplete(lv_timer_t *timer)
 		int limit = session->document_height - session->height;
 		if(y > limit)y = limit;
 		if(y < 0)y = 0;
-		if(resize || y != session->scroll_y)
+		int refresh = renderer_refresh && __atomic_load_n(&session->refresh_ready,__ATOMIC_ACQUIRE);
+		if(resize || y != session->scroll_y || refresh)
 		{
+			unsigned request = resize ? WC_RESIZE : y != session->scroll_y ? WC_SCROLL : WC_REFRESH;
 			if(!resize)session->scroll_y = y;
 			updating_viewport = webcore_busy = 1;
-			__atomic_store_n(&session->state,resize ? WC_RESIZE : WC_SCROLL,__ATOMIC_RELEASE);
+			__atomic_store_n(&session->state,request,__ATOMIC_RELEASE);
 			return;
 		}
 	}
@@ -1488,28 +1541,33 @@ static void FetchComplete(lv_timer_t *timer)
 	{
 		int kind = loading_resource;
 		loading_resource = 0;
-		if(webcore_script_pending&&kind==-1)
+		if(webcore_script_pending && kind == -1)
 		{
 			webcore_script_pending=0;
+
 			if(!result->error)WebCoreInlineScript(body,result->length);
+
 			char stylesheet[HTTP_URL_SIZE];
+
 			if(WebCoreFindStylesheet(session->html,stylesheet)&&BrowserFetchStyleStart(stylesheet))
 			{
 				loading_resource=PAGE_RESOURCE_CSS;
-				webcore_css_pending=1;
+				webcore_css_pending = 1;
 				Status("Loading WebCore stylesheet...");
 				return;
 			}
-			webcore_busy=1;
+			webcore_busy = 1;
 			Status("Rendering with WebCore...");
 			RequestWebCore(WC_LOAD);
 			return;
 		}
-		if(webcore_css_pending&&kind==PAGE_RESOURCE_CSS)
+		if(webcore_css_pending && kind == PAGE_RESOURCE_CSS)
 		{
-			webcore_css_pending=0;
+			webcore_css_pending = 0;
+
 			if(!result->error)WebCoreInlineStylesheet(body,result->length);
-			webcore_busy=1;
+
+			webcore_busy = 1;
 			Status("Rendering with WebCore...");
 			RequestWebCore(WC_LOAD);
 			return;
@@ -1518,7 +1576,7 @@ static void FetchComplete(lv_timer_t *timer)
 
 		if(queued_url[0])
 		{
-			if(kind==PAGE_RESOURCE_DATA)BrowserPageResourceDone(kind,result,body,bitmap);
+			if(kind == PAGE_RESOURCE_DATA)BrowserPageResourceDone(kind,result,body,bitmap);
 			else BrowserImageFree(bitmap);
 			OpenQueuedPage();
 			return;
@@ -1665,9 +1723,11 @@ static void TogglePlainView(lv_event_t *event)
 		return;
 	}
 	int plain = BrowserPageTogglePlainView();
+
 	if(plain < 0)return;
 	if(plain)lv_obj_add_state(plain_button,LV_STATE_CHECKED);
 	else lv_obj_remove_state(plain_button,LV_STATE_CHECKED);
+
 	LoadNextResource();
 }
 
@@ -1689,10 +1749,14 @@ int BrowserViewWebKitEnabled(void)
 	if(installed < 0)
 	{
 		DOSLibrary_t *dos = OpenLibrary(DOS_LIBRARY_NAME,DOS_LIBRARY_VERSION);
+
 		if(!dos)return 0;
+
 		DOSFile_t *file = dos->OpenFile(PROGRAM_WEBCORE_PATH,DOS_MODE_READ);
 		installed = file != NULL;
+
 		if(file)dos->CloseFile(file);
+
 		CloseLibrary(&dos->library);
 	}
 	return installed;
@@ -1701,6 +1765,7 @@ int BrowserViewWebKitEnabled(void)
 void BrowserViewCreate(lv_obj_t *parent)
 {
 	if(address)return;
+
 	lv_obj_set_flex_flow(parent,LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_style_pad_all(parent,6,0);
 	lv_obj_set_style_pad_row(parent,4,0);
@@ -1711,10 +1776,12 @@ void BrowserViewCreate(lv_obj_t *parent)
 	lv_obj_set_flex_flow(toolbar,LV_FLEX_FLOW_ROW);
 	lv_obj_set_style_pad_column(toolbar,4,0);
 	lv_obj_set_flex_align(toolbar,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
-	back_button=Button(toolbar,ICON_BACK,28,Back);
-	forward_button=Button(toolbar,ICON_FORWARD,28,Forward);
-	reload_button=Button(toolbar,ICON_RELOAD,50,Reload);
-	plain_button=lv_button_create(toolbar);
+
+	back_button = Button(toolbar,ICON_BACK,28,Back);
+	forward_button = Button(toolbar,ICON_FORWARD,28,Forward);
+	reload_button = Button(toolbar,ICON_RELOAD,50,Reload);
+	plain_button = lv_button_create(toolbar);
+
 	lv_obj_set_size(plain_button,48,26);
 	lv_obj_set_style_pad_all(plain_button,0,0);
 	lv_obj_set_style_radius(plain_button,3,0);
@@ -1729,7 +1796,9 @@ void BrowserViewCreate(lv_obj_t *parent)
 	lv_obj_add_event_cb(plain_button,TogglePlainView,LV_EVENT_CLICKED,NULL);
 	lv_obj_t *url_label=lv_label_create(toolbar);
 	lv_label_set_text(url_label,"URL");
-	address=lv_textarea_create(toolbar);
+
+	address = lv_textarea_create(toolbar);
+
 	lv_textarea_set_one_line(address,true);
 	lv_textarea_set_max_length(address,BROWSER_URL_SIZE-1);
 	lv_obj_set_height(address,28);
@@ -1751,8 +1820,10 @@ void BrowserViewCreate(lv_obj_t *parent)
 	lv_obj_set_style_border_color(address,lv_color_hex(0x172536),LV_PART_CURSOR);
 	lv_textarea_set_placeholder_text(address,"Enter a URL...");
 	lv_obj_add_event_cb(address,Go,LV_EVENT_READY,NULL);
-	go_button=Button(toolbar,ICON_GO,32,Go);
-	page=lv_obj_create(parent);
+
+	go_button = Button(toolbar,ICON_GO,32,Go);
+	page = lv_obj_create(parent);
+
 	lv_obj_set_width(page,lv_pct(100));
 	lv_obj_set_flex_grow(page,1);
 	lv_obj_set_flex_flow(page,LV_FLEX_FLOW_COLUMN);
@@ -1766,7 +1837,9 @@ void BrowserViewCreate(lv_obj_t *parent)
 	lv_label_set_long_mode(status,LV_LABEL_LONG_WRAP);
 	lv_timer_create(FetchComplete,20,NULL);
 	BrowserViewNavigate("about:welcome");
+
 	if(!BrowserViewWebKitEnabled())return;
+
 	/* Keep startup feedback above the page, clear of the Workbench dock. */
 	lv_obj_move_to_index(status,1);
 	if(!LiveAvailable() && !session)

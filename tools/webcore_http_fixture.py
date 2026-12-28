@@ -21,7 +21,7 @@ def png_chunk(kind, data):
 
 
 @contextmanager
-def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_script=None, parallel=None, script_port=None):
+def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_script=None, hold_image=None, parallel=None, script_port=None):
     # Force growth of both encoded and decoded buffers. The PNG also
     # exercises the uncompressed binary path with embedded zero bytes.
     rng = random.Random(42)
@@ -255,6 +255,7 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
                        b'<article><div><h2>Feed item</h2></div></article>' * 12)
     # Solid 8x8 lossless samples. Check decoded pixels in the guest.
     routes['/pictures'] = ('text/html', b'<!doctype html><body>'
+        b'<div style="width:240px;height:20px;background:#43a054"></div>'
         b'<img width="120" height="80" src="/pink.webp">'
         b'<img width="120" height="80" src="/blue.gif">')
     routes['/pink.webp'] = ('image/webp', bytes.fromhex(
@@ -283,6 +284,8 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
                 request_log.append(self.path)
             if parallel and self.path in ('/demand1.css', '/demand2.css', '/first.css', '/second.css', '/extra0.css', '/extra1.css', '/extra2.css', '/ready.js', '/finish.js'):
                 parallel(self.path, self.client_address)
+            if self.path == '/pink.webp' and hold_image:
+                hold_image()
             if self.path in ('/hold.js', '/early.js') and hold_script:
                 hold_script()
             if self.path in ('/start', '/newsstart'):

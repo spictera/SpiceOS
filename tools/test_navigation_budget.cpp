@@ -47,7 +47,7 @@ static void received(void* handle, char* body, const HttpResult* result, int aba
 	assert(body && result && !strcmp(body, "fast"));
 	spiceOSFetchFree(body);
 	if (!callbacks++)
-		assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received));
+		assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received, 0));
 }
 
 // Publish the second reply while the first callback still owns its slot.
@@ -161,8 +161,8 @@ int main()
 	{
 		NavigationBudget budget(&session);
 		ResourceQueue queue(budget, false);
-		assert(spiceOSFetchEnqueue("http://example.test/async-slow", &session, received));
-		assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received));
+		assert(spiceOSFetchEnqueue("http://example.test/async-slow", &session, received, 0));
+		assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received, 0));
 		while (!slowStarted || callbacks < 2) {
 			queue.pump();
 			usleep(1000);
@@ -184,8 +184,8 @@ int main()
 		NavigationBudget budget(&session);
 		ResourceQueue queue(budget, false);
 		for (unsigned i = 0; i < 64; ++i)
-			assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received));
-		assert(!spiceOSFetchEnqueue("http://example.test/fast", &session, received));
+			assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received, 0));
+		assert(!spiceOSFetchEnqueue("http://example.test/fast", &session, received, 0));
 		while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE))
 			usleep(1000);
 		session.cancel_render = 1;
@@ -198,7 +198,7 @@ int main()
 		NavigationBudget budget(&session);
 		ResourceQueue queue(budget, false);
 		for (unsigned i = 0; i < 64; ++i)
-			assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received));
+			assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received, 0));
 		while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE))
 			usleep(1000);
 		budget.spent = NavigationBudget::resourceLimitMs;
@@ -210,14 +210,44 @@ int main()
 		NavigationBudget budget(&session);
 		ResourceQueue queue(budget, false);
 		slowStarted = releaseSlow = false;
-		assert(spiceOSFetchEnqueue("http://example.test/async-slow", &session, received));
+		assert(spiceOSFetchEnqueue("http://example.test/async-slow", &session, received, 0));
 		while (!slowStarted)
 			usleep(1000);
-		assert(spiceOSFetchEnqueue("http://example.test/fast", &session, releaseDuringCallback));
+		assert(spiceOSFetchEnqueue("http://example.test/fast", &session, releaseDuringCallback, 0));
 		while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE) != 1)
 			usleep(1000);
 		budget.spent = NavigationBudget::resourceLimitMs;
 		assert(queue.settle() == 2 && !queue.hasPending());
 		assert(callbacks == 68 && budget.spent == NavigationBudget::resourceLimitMs);
 	}
+	// A blocked image must not hold up the first paint. A late reply
+	// can still be delivered once, even after the wait budget expires.
+	{
+		NavigationBudget budget(&session);
+		ResourceQueue queue(budget, false);
+		session.progressive = 1;
+		slowStarted = releaseSlow = false;
+		assert(spiceOSFetchEnqueue("http://example.test/async-slow", &session, received, 1));
+		while (!slowStarted) usleep(1000);
+		assert(queue.canDefer() && !queue.settle() && !budget.spent && !queue.needsRefresh());
+		assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received, 0));
+		assert(!queue.canDefer());
+		assert(queue.settle() == 1 && queue.canDefer());
+		budget.spent = NavigationBudget::resourceLimitMs;
+		releaseSlow = true;
+		while (!queue.needsRefresh()) usleep(1000);
+		assert(queue.refresh() == 1 && !queue.needsRefresh() && !queue.hasPending());
+		assert(callbacks == 70);
+	}
+	// Navigation away must release retained handles without dispatching
+	// an already published response to a replacement document.
+	{
+		NavigationBudget budget(&session);
+		ResourceQueue queue(budget, false);
+		assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received, 1));
+		while (!queue.needsRefresh()) usleep(1000);
+		assert(queue.canDefer());
+	}
+	assert(discarded == 66 && callbacks == 70 && !spiceOSFetchEnqueue);
+
 }

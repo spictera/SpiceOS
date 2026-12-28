@@ -42,8 +42,20 @@ After editing the renderer, use `make build-desktop-webkit` to refresh it.
 For a prebuilt renderer, pass `SPICENET_RENDERER=path/to/webcore.bin`.
 Close any guest using the disk before installing.
 
+Revision 9 lets Workbench opt in to progressive image loading. The renderer
+identifies image requests by WebCore's image Accept header. Once only images
+remain, the renderer can paint without waiting for them. If the foreground
+wait budget expires, already accepted jobs may still finish. New requests
+remain subject to the budget. Workbench grants a separate refresh command
+when replies are ready. The renderer then processes callbacks together,
+updates layout and repaints the viewport. It checks for another batch after
+250 ms. Navigation drops outstanding handles before replacing the page.
+Older Workbench versions keep the original synchronous handoff.
+
 To check both HTTP delivery and decoded WebP and GIF pixels on the
 installed desktop, use a fresh output directory and a matching kernel.
+The local server holds the WebP response until first paint. Compare
+`painted.ppm` with `updated.ppm` to see the image appear without a reload.
 
 ```sh
 python3 tools/test_spicenet_webkit.py --qemu "$QEMU_SYSTEM" --desktop . \

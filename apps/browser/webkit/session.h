@@ -27,7 +27,8 @@ enum WebCoreState {
 	WC_READ_TEXT, 
 	WC_MORE_TEXT, 
 	WC_TEXT, 
-	WC_TEXT_END
+	WC_TEXT_END,
+	WC_REFRESH /* Deliver queued responses and repaint the current viewport. */
 };
 /* Key commands understood by the renderer. Text keys carry a UTF-8 character. */
 enum WebCoreKey {
@@ -89,6 +90,9 @@ typedef struct WebCoreSession {
 	 * publishes it once and paints the final frame into pixels as usual. */
 	unsigned snapshot_state;
 	uint32_t *snapshot_pixels; /* width * WEBCORE_PAGE_HEIGHT, owned by Workbench */
+	/* Revision 9. Workbench opts in before navigation. The renderer
+	 * signals readiness without writing to pixels while Workbench owns them. */
+	unsigned progressive, refresh_ready;
 } WebCoreSession;
 
 enum WebCoreSnapshotState { WC_SNAPSHOT_OFF, WC_SNAPSHOT_REQUESTED, WC_SNAPSHOT_READY };
@@ -100,6 +104,7 @@ enum WebCoreSnapshotState { WC_SNAPSHOT_OFF, WC_SNAPSHOT_REQUESTED, WC_SNAPSHOT_
 #define WEBCORE_ARTICLE_VERSION 6
 #define WEBCORE_LINK_VERSION 7
 #define WEBCORE_SNAPSHOT_VERSION 8
+#define WEBCORE_REFRESH_VERSION 9
 typedef char WebCoreV3LayoutCheck[
 	__builtin_offsetof(WebCoreSession, html) == 28 &&
 	__builtin_offsetof(WebCoreSession, pixels) == 33184 &&

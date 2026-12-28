@@ -13,7 +13,7 @@ void spiceOSFetchFree(void* body);
  * handle reference until completion. A null result denotes failure, and
  * abandon releases the reference without entering a discarded page. */
 typedef void (*SpiceFetchComplete)(void*, char*, const HttpResult*, int abandon);
-typedef int (*SpiceFetchEnqueue)(const char*, void*, SpiceFetchComplete);
+typedef int (*SpiceFetchEnqueue)(const char*, void*, SpiceFetchComplete, int image);
 extern SpiceFetchEnqueue spiceOSFetchEnqueue;
 
 void spiceOSPoolEnable(void);

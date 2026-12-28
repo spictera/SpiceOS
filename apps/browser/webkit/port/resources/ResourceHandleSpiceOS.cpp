@@ -118,7 +118,8 @@ bool ResourceHandle::start()
 			setResponse(response, *result);
 			deliver(handle, WTF::move(response), responseBuffer(bytes, result->length));
 		};
-		if (spiceOSFetchEnqueue(reinterpret_cast<const char*>(address.data()), this, complete)) 
+		if (spiceOSFetchEnqueue(reinterpret_cast<const char*>(address.data()), this, complete,
+			firstRequest().httpHeaderField(HTTPHeaderName::Accept).startsWith("image/"_s)))
 		{
 			ref();
 			return true;
