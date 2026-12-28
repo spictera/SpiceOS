@@ -9,7 +9,18 @@
 enum { RendererBinCount = 112 };
 static CacheBin rendererBins[RendererBinCount];
 #ifdef SPICEOS_WEBCORE_PROFILE
-unsigned rendererCacheHits, rendererCacheMisses;
+unsigned rendererCacheHits, rendererCacheMisses, rendererExecFrees;
+unsigned long rendererAllocTicks, rendererFreeTicks;
+static unsigned long RendererTicks(void)
+{
+#ifdef __riscv
+	unsigned long ticks;
+	__asm__ volatile("rdtime %0" : "=r"(ticks) :: "memory");
+	return ticks;
+#else
+	return 0; /* Host cache tests do not emulate the guest timer. */
+#endif
+}
 #endif
 
 static CacheBin *RendererBin(size_t bytes)
@@ -24,6 +35,18 @@ static CacheBin *RendererBin(size_t bytes)
 void *__real_SpiceOSNewlibAllocVec(size_t);
 void __real_SpiceOSNewlibFreeVec(void *);
 
+static void ReleaseRendererBlock(void *block)
+{
+#ifdef SPICEOS_WEBCORE_PROFILE
+	unsigned long start = RendererTicks();
+#endif
+	__real_SpiceOSNewlibFreeVec(block);
+#ifdef SPICEOS_WEBCORE_PROFILE
+	__atomic_fetch_add(&rendererFreeTicks, RendererTicks() - start, __ATOMIC_RELAXED);
+	__atomic_fetch_add(&rendererExecFrees, 1, __ATOMIC_RELAXED);
+#endif
+}
+
 static void TrimRendererCache(void)
 {
 	for(unsigned i = 0; i < RendererBinCount; ++i) 
@@ -33,7 +56,7 @@ static void TrimRendererCache(void)
 			void *block = TakeCached(&rendererBins[i]);
 			if(!block)
 				break;
-			__real_SpiceOSNewlibFreeVec(block);
+			ReleaseRendererBlock(block);
 		}
 	}
 }
@@ -55,7 +78,13 @@ void *__wrap_SpiceOSNewlibAllocVec(size_t bytes)
 #ifdef SPICEOS_WEBCORE_PROFILE
 	__atomic_fetch_add(&rendererCacheMisses, 1, __ATOMIC_RELAXED);
 #endif
+#ifdef SPICEOS_WEBCORE_PROFILE
+	unsigned long start = RendererTicks();
+#endif
 	void *block = __real_SpiceOSNewlibAllocVec(bytes);
+#ifdef SPICEOS_WEBCORE_PROFILE
+	__atomic_fetch_add(&rendererAllocTicks, RendererTicks() - start, __ATOMIC_RELAXED);
+#endif
 	if(!block) 
 	{
 		TrimRendererCache();
@@ -84,5 +113,5 @@ void __wrap_SpiceOSNewlibFreeVec(void *block)
 			return;
 		}
 	}
-	__real_SpiceOSNewlibFreeVec(block);
+	ReleaseRendererBlock(block);
 }
