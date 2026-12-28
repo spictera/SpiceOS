@@ -70,9 +70,13 @@ extern "C" int __wrap_spiceOSFetchURL(const char* url, char** body, HttpResult* 
 #include "CompletionProfile.h"
 #endif
 
-extern "C" unsigned rendererCacheHits, rendererCacheMisses;
+extern "C" unsigned rendererCacheHits, rendererCacheMisses, rendererExecFrees;
+extern "C" unsigned long rendererAllocTicks, rendererFreeTicks;
 
 class RendererProfile {
+	unsigned frees = __atomic_load_n(&rendererExecFrees, __ATOMIC_RELAXED);
+	unsigned long allocating = __atomic_load_n(&rendererAllocTicks, __ATOMIC_RELAXED);
+	unsigned long freeing = __atomic_load_n(&rendererFreeTicks, __ATOMIC_RELAXED);
 	unsigned hits = __atomic_load_n(&rendererCacheHits, __ATOMIC_RELAXED);
 	unsigned misses = __atomic_load_n(&rendererCacheMisses, __ATOMIC_RELAXED);
 #ifdef SPICEOS_COMPLETION_PROFILE
@@ -95,6 +99,8 @@ public:
 		unsigned moved = __atomic_load_n(&reallocMoves, __ATOMIC_RELAXED) - moves;
 		RendererProfile next;
 		printf("WebCore allocations %s reused=%u exec=%u\n", label, next.hits - hits, next.misses - misses);
+		printf("WebCore heap %s alloc_us=%lu free_us=%lu frees=%u\n", label,
+			(next.allocating - allocating) / 10, (next.freeing - freeing) / 10, next.frees - frees);
 		printf("WebCore profile %s ms=%lu realloc=%u moved=%u realloc_us=%lu requests=%u fetch_ms=%lu gzip_calls=%u gzip_ms=%lu shared_bytes=%zu\n",
 			label, elapsed, count, moved, next.reallocating - reallocating, fetchCount - requests, fetchTime - fetching, next.decodes - decodes, next.decoding - decoding, next.shared - shared);
 #ifdef SPICEOS_COMPLETION_PROFILE
