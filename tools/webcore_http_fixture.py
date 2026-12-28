@@ -253,6 +253,14 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
                        b'article div{height:160px;background:#18ad76}'
                        b'article:first-child div{background:#cb4f82}</style><body>' +
                        b'<article><div><h2>Feed item</h2></div></article>' * 12)
+    # Solid 8x8 lossless samples. Check decoded pixels in the guest.
+    routes['/pictures'] = ('text/html', b'<!doctype html><body>'
+        b'<img width="120" height="80" src="/pink.webp">'
+        b'<img width="120" height="80" src="/blue.gif">')
+    routes['/pink.webp'] = ('image/webp', bytes.fromhex(
+        '524946461e000000574542505650384c110000002f07c0010007509592d7b2ff8188e87f0000'))
+    routes['/blue.gif'] = ('image/gif', bytes.fromhex(
+        '47494638376108000800810000178dba0000000000000000002c000000000800080000080f0001081c48b0a0c18308132a4c1810003b'))
     routes['/page/style.css'] = routes['/probe/style.css']
     routes['/page/image.png'] = routes['/probe/image.png']
 

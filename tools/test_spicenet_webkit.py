@@ -29,11 +29,14 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--frontend-input', action='store_true', help='Test the SDL desktop shortcut under xvfb-run')
     mode.add_argument('--parallel-only', action='store_true', help='Check concurrent WebCore loading on a cold navigation')
+    mode.add_argument('--image-formats', action='store_true', help='Verify WebP and GIF pixels on a local page')
     mode.add_argument('--early-frame', action='store_true', help='Verify a visible frame before a blocked script completes')
     mode.add_argument('--rejected-script', action='store_true', help='Verify cancellation of a cross-origin response')
     mode.add_argument('--live-host', help='Navigate to a bare hostname and capture the first WebCore paint')
     mode.add_argument('--interactive', action='store_true', help='Open QEMU for manual browsing')
     args = parser.parse_args()
+    if args.image_formats and args.builtin:
+        parser.error('--image-formats requires WebCore')
     if args.early_frame and args.builtin:
         parser.error('--early-frame requires WebCore')
     if args.rejected_script and args.builtin:
@@ -103,7 +106,7 @@ def main():
                 frontend = QemuX11Input(640, 480, process.pid, absolute_motion=True)
             verify_preview(process, work, serial, deadline, standalone=True,
                            builtin=args.builtin is not None, installed=args.installed is not None, frontend=frontend,
-                           parallel_only=args.parallel_only, early_frame=args.early_frame, live_host=args.live_host, rejected_script=args.rejected_script)
+                           parallel_only=args.parallel_only, image_formats=args.image_formats, early_frame=args.early_frame, live_host=args.live_host, rejected_script=args.rejected_script)
         finally:
             if frontend:
                 frontend.close()

@@ -222,7 +222,30 @@ static void TestImageRequest(void)
 	};
 	assert(HttpFetch(&io,"http://example.com/picture",body,HTTP_BODY_LIMIT,&result) == 0);
 	assert(result.length == 4 && !memcmp(body,"a\0bc",4));
+#ifdef TEST_WEBCORE_HTTP
+	assert(strstr(sent,"Accept: image/png, image/jpeg, image/webp, image/gif\r\n"));
+	static const char webp[] = "HTTP/1.1 200 OK\r\nContent-Type: image/webp\r\nContent-Length: 4\r\n\r\na\0bc";
+	static const char gif[] = "HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: 4\r\n\r\na\0bc";
+	for(int mode = 0; mode < 2; ++mode)
+	{
+		io.image = !mode;
+		io.subresource = mode;
+		for(int i = 0; i < 2; ++i)
+		{
+			responses[0] = i ? gif : webp;
+			response_sizes[0] = (i ? sizeof(gif) : sizeof(webp)) - 1;
+			calls = closes = 0;
+			sent[0] = 0;
+			assert(!HttpFetch(&io,"http://example.com/picture",body,HTTP_BODY_LIMIT,&result));
+			assert(strstr(sent,"image/webp, image/gif"));
+			assert(result.length == 4 && !memcmp(body,"a\0bc",4));
+		}
+	}
+	io.image = 1;
+	io.subresource = 0;
+#else
 	assert(strstr(sent,"Accept: image/png, image/jpeg\r\n"));
+#endif
 	responses[0] = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 0\r\n\r\n";
 	response_sizes[0] = 0;
 	calls = closes = 0;

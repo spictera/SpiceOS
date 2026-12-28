@@ -35,6 +35,30 @@ After installing the full WebKit image, `make run` prefers it when present.
 An explicit `DISK_IMAGE` still takes precedence. The small-disk desktop
 continues to work with `make run-standalone`.
 
+### Checking the installed renderer and image loading
+
+`make run` refreshes Workbench and keeps the installed WebCore binary.
+After editing the renderer, use `make build-desktop-webkit` to refresh it.
+For a prebuilt renderer, pass `SPICENET_RENDERER=path/to/webcore.bin`.
+Close any guest using the disk before installing.
+
+To check both HTTP delivery and decoded WebP and GIF pixels on the
+installed desktop, use a fresh output directory and a matching kernel.
+
+```sh
+python3 tools/test_spicenet_webkit.py --qemu "$QEMU_SYSTEM" --desktop . \
+  --installed build/spicenet/desktop-webkit.img --image-formats \
+  --output build/spicenet/image-check
+```
+
+The `WebCore async` line counts renderer callbacks. `images` counts
+successful image HTTP responses delivered to the callback, including
+responses whose clients have since cancelled. `failed` includes transport
+errors and non-2xx statuses. `unsupported` and `timeout` are subsets of
+failures. `discarded` counts outstanding requests when the queue closes.
+The counters exclude synchronous and speculative fetches. Only a pixel
+check confirms decoding and painting.
+
 ### CPU usage under CHERI QEMU
 
 The browser UI and the SpiceNet.WebCore worker are separate guest tasks.

@@ -84,6 +84,7 @@ class ResourceQueue {
 	NavigationBudget& budget;
 	unsigned pending = 0, submitted = 0, completed = 0, reported = 0;
 	unsigned long waitedTotal = 0;
+	unsigned images = 0, failed = 0, unsupported = 0, timedOut = 0;
 	unsigned limit;
 	static inline ResourceQueue* active = nullptr;
 
@@ -178,6 +179,9 @@ class ResourceQueue {
 				receiver.finish(receiver.handle, nullptr, nullptr, abandon);
 			receiver = { };
 		}
+		if (submitted)
+			printf("WebCore async submitted=%u completed=%u wait_ms=%lu images=%u failed=%u unsupported=%u timeout=%u discarded=%u\n",
+				submitted, completed, waitedTotal, images, failed, unsupported, timedOut, pending);
 		pending = 0;
 		pool->release();
 		pool = nullptr;
@@ -214,6 +218,14 @@ public:
 			head = slot.next;
 			// A callback may enqueue more loads. Keep this slot occupied
 			// until the callback has consumed the response metadata.
+			// Count HTTP responses here. Only WebCore knows whether the
+			// client still wants the image and whether decoding succeeds.
+			if (slot.status || slot.result.status < 200 || slot.result.status >= 300) {
+				++failed;
+				unsupported += slot.status == HTTP_ECONTENT;
+				timedOut += slot.status == HTTP_ETIMEOUT;
+			} else if (!strncasecmp(slot.result.content_type, "image/", 6))
+				++images;
 			auto* body = slot.body;
 			slot.body = nullptr;
 			receivers[i].finish(receivers[i].handle, body, slot.status ? nullptr : &slot.result, false);
@@ -273,8 +285,6 @@ public:
 		if (pending)
 			budget.session->limited |= 1;
 		close(__atomic_load_n(&budget.session->cancel_render, __ATOMIC_ACQUIRE));
-		if (submitted)
-			printf("WebCore async submitted=%u completed=%u wait_ms=%lu\n", submitted, completed, waitedTotal);
 	}
 
 	void finish()
@@ -282,7 +292,5 @@ public:
 		if (pending)
 			budget.session->limited |= 1;
 		close(__atomic_load_n(&budget.session->cancel_render, __ATOMIC_ACQUIRE));
-		if (submitted)
-			printf("WebCore async submitted=%u completed=%u wait_ms=%lu\n", submitted, completed, waitedTotal);
 	}
 };

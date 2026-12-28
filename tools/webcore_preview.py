@@ -4,7 +4,7 @@ import time
 import threading
 
 
-def verify_preview(process, work, serial, deadline, *, standalone=False, builtin=False, installed=False, frontend=None, parallel_only=False, early_frame=False, live_host=None, rejected_script=False):
+def verify_preview(process, work, serial, deadline, *, standalone=False, builtin=False, installed=False, frontend=None, parallel_only=False, image_formats=False, early_frame=False, live_host=None, rejected_script=False):
     cursor = [320, 240]
 
     def command(text, delay=.2):
@@ -133,6 +133,17 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             command(f'screendump "{work}/failed.ppm"', 1)
         raise AssertionError(f'No WebCore paint for {address}. See {serial}')
 
+    if image_formats:
+        requests = []
+        with serve(requests) as metadata:
+            url = f'http://10.0.2.2:{int(metadata.split()[0])}/pictures'
+            check_navigation(url, url)
+            pixels = (work / 'painted.ppm').read_bytes().split(b'\n', 3)[-1]
+            for path, rgb in [('/pink.webp', 'e42a96'), ('/blue.gif', '178dba')]:
+                if requests.count(path) != 1 or bytes.fromhex(rgb) * 50 not in pixels:
+                    raise AssertionError(f'Expected decoded pixels from {path}, requests={requests}')
+            print('PASS: WebP and GIF downloaded and painted')
+        return
     if early_frame:
         wait_for('networking.service: DHCP address acquired')
         entered = threading.Event()

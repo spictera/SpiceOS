@@ -4,6 +4,14 @@
 #include <string.h>
 #include <strings.h>
 #include <stdbool.h>
+
+#define IMAGE_TYPES "image/png, image/jpeg, image/webp, image/gif"
+
+static int ImageType(const char *type)
+{
+	return !strcasecmp(type,"image/png") || !strcasecmp(type,"image/jpeg")
+		|| !strcasecmp(type,"image/webp") || !strcasecmp(type,"image/gif");
+}
 static int Copy(char *out,size_t cap,const char *s,size_t n)
 {
 	if(n >= cap)return 0;
@@ -549,10 +557,10 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 		|| !Append(request,sizeof(request),url->authority) 
 		|| !Append(request,sizeof(request),"\r\nUser-Agent: ApricoteWeb/0.1\r\nAccept: ") 
 		|| !Append(request,sizeof(request),script ? "*/*" : 
-			io->subresource ? "text/css, text/javascript, application/javascript, image/png, image/jpeg, text/html, application/xhtml+xml" :
+			io->subresource ? "text/css, text/javascript, application/javascript, " IMAGE_TYPES ", text/html, application/xhtml+xml" :
 			io->script ? "text/javascript, application/javascript" : 
 			io->font ? "font/ttf, font/otf, font/woff2, font/woff, application/font-sfnt, application/font-woff, application/octet-stream" : 
-			io->image ? "image/png, image/jpeg" : 
+			io->image ? IMAGE_TYPES :
 			io->stylesheet ? "text/css" : "text/html, application/xhtml+xml"))
 		return HTTP_EURL;
 	if(script && script->origin && (!Append(request,sizeof(request),"\r\nOrigin: ")||
@@ -707,7 +715,7 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 					size_t len = strlen(colon);
 					while(len && (colon[len-1]==' ' || colon[len-1]=='\t'))colon[--len]=0;
 					Copy(result->content_type,sizeof(result->content_type),colon,len);
-					binary = !strcasecmp(colon,"image/png") || !strcasecmp(colon,"image/jpeg");
+					binary = ImageType(colon);
 					if(!binary && strcasecmp(colon,"text/javascript") && strcasecmp(colon,"application/javascript")
 						&& strcasecmp(colon,"text/css") && strcasecmp(colon,"text/html") && strcasecmp(colon,"application/xhtml+xml"))
 						unsupported = 1;
@@ -733,7 +741,7 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 				}
 				else if(io->image)
 				{
-					if(strcasecmp(colon,"image/png") && strcasecmp(colon,"image/jpeg"))
+					if(!ImageType(colon))
 						unsupported = 1;
 				}
 				else if(io->stylesheet)
