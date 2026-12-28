@@ -12,6 +12,15 @@
 /* FIFO ticket lock in the existing 32-bit lock-word ABI: owner in low
  * 16 bits, next ticket in high 16 bits. Fewer than 65536 waiters per lock. */
 extern volatile uint32_t SmpReady;
+extern Task_t *CurrentTask(void);
+
+/* Per-hart trap nesting. A contended ticket wait runs with the caller's timer
+ * interrupts masked. Under single-threaded TCG that lets the waiting vCPU
+ * hold the only host execution thread until the emulator's round-robin kick
+ * (100 ms), while the lock owner is the other vCPU. A synchronous trap exits
+ * the TCG block and switches to the owner immediately. A trap handler must
+ * not trap again: the context pointer lives in a single mscratchc per hart. */
+static volatile unsigned TrapDepth[MAX_HARTS];
 ExecHartLatency ExecLatencyHarts[MAX_HARTS];
 uint64_t ExecLatencyLockKeys[EXEC_LOCK_PROFILES];
 ExecLockLatency ExecLatencyLocks[MAX_HARTS][EXEC_LOCK_PROFILES];
@@ -87,6 +96,13 @@ void Lock(volatile uint32_t *lock)
 			HexLine("execspin lock=", (unsigned long long)__builtin_cheri_address_get((void *)lock), Hart());
 			HexLine("  caller=", (unsigned long long)__builtin_cheri_address_get(__builtin_return_address(0)), Hart());
 		}
+		if (SmpReady && spins >= 256 && !TrapDepth[Hart()] && CurrentTask())
+		{
+			spins = 0;
+			/* Marks a yield: trap.S returns without scheduling. */
+			register unsigned long a0 __asm__("a0") = 0x5959454cUL;
+			__asm__ volatile("ecall" : "+r"(a0) :: "memory");
+		}
 	}
 	if(!SmpReady)return;
 
@@ -129,6 +145,7 @@ extern Task_t *CurrentTask(void);
 void ExecLatencyTrapEnter(void)
 {
     unsigned h=Hart();if(h>=MAX_HARTS)return;
+    TrapDepth[h]++;
     uint64_t enables;__asm__ volatile("csrr %0,mie":"=r"(enables));
     Task_t *task=CurrentTask();
     volatile uint32_t *threshold=__builtin_cheri_address_set(__builtin_cheri_global_data_get(),UINT64_C(0x0c200000)+(uint64_t)h*0x2000);
@@ -139,6 +156,7 @@ void ExecLatencyTrapEnter(void)
 void ExecLatencyTrapReturn(uint64_t status)
 {
     unsigned h=Hart();if(h>=MAX_HARTS)return;
+    if(TrapDepth[h])TrapDepth[h]--;
     ExecHartLatency *p=&ExecLatencyHarts[h];uint64_t now=Ticks(),dt=now-p->trap_start;
     if(dt>p->trap_max)p->trap_max=dt;
     if((status&128)&&p->irq_active){
