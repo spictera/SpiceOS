@@ -439,15 +439,50 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		unsigned(document->hasPendingStyleRecalc()), unsigned(document->hasPendingFullStyleRebuild()),
 		unsigned(document->hasNodesWithMissingStyle()), unsigned(document->haveStylesheetsLoaded()));
 #endif
-	document->updateLayoutIgnorePendingStylesheets();
+	// Distinguish explicit flushes from the layout passes they trigger.
+	// Keep queue servicing outside the measured document update.
+	auto flushLayout = [&](unsigned round) {
+#ifdef SPICEOS_COMPLETION_PROFILE
+		RefPtr view = frame->view();
+		if (!view)
+			return;
+		auto& context = view->layoutContext();
+		unsigned layouts = context.layoutUpdateCount();
+		unsigned layers = context.renderLayerPositionUpdateCount();
+		unsigned timer = context.isLayoutPending();
+		auto style = CompletionProfile::resolve.ms;
+		auto tree = CompletionProfile::commit.ms;
+		auto start = profileMilliseconds();
+#endif
+		document->updateLayoutIgnorePendingStylesheets();
+#ifdef SPICEOS_COMPLETION_PROFILE
+		printf("WebCore layout-round index=%u ms=%lu layouts=%u layers=%u timer_pending=%u style_ms=%lu tree_ms=%lu\n",
+			round, profileMilliseconds() - start, context.layoutUpdateCount() - layouts,
+			context.renderLayerPositionUpdateCount() - layers, timer,
+			CompletionProfile::resolve.ms - style, CompletionProfile::commit.ms - tree);
+#else
+		(void)round;
+#endif
+	};
+	flushLayout(0);
 #ifdef SPICEOS_LIVE_BROWSER
 	// Layout can create work for the queue (for example late font loads).
 	// Run it through to completion and lay out once more so a font load does
 	// not schedule a full style rebuild after this navigation returns.
 	for (unsigned round = 0; resources && resources->hasPending() && round < 4; ++round) 
 	{
+#ifdef SPICEOS_COMPLETION_PROFILE
+		auto settling = profileMilliseconds();
+		auto waited = budget.spent;
+#endif
 		resources->settle();
-		document->updateLayoutIgnorePendingStylesheets();
+#ifdef SPICEOS_COMPLETION_PROFILE
+		printf("WebCore layout-replies index=%u ms=%lu wait_ms=%lu\n",
+			round + 1, profileMilliseconds() - settling, budget.spent - waited);
+#endif
+		if (cancelled() || frame->document() != document.get() || !frame->view())
+			break;
+		flushLayout(round + 1);
 		if (cancelled() || frame->document() != document.get() || !frame->view())
 			break;
 		document = frame->document();
