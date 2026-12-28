@@ -544,7 +544,7 @@ def main():
     if configure_webcore:
         # SpiceOS has no Web Audio destination or FFT backend yet.
         configure.extend(('-DENABLE_XSLT=OFF', '-DENABLE_WEBGL=OFF', '-DENABLE_WEB_AUDIO=OFF',
-                          '-DUSE_LCMS=OFF', '-DUSE_WOFF2=OFF',
+                          '-DUSE_LCMS=OFF', '-DUSE_WOFF2=OFF', '-DUSE_CXX_STDLIB_ASSERTIONS=OFF',
                           f'-DSPICEOS_PROJECT_ROOT:PATH={ROOT}'))
         if local_gperf.is_file():
             configure.append(f'-DGPERF_EXECUTABLE={local_gperf}')

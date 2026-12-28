@@ -24,6 +24,8 @@ def main():
     engine.add_argument('--builtin', type=Path, help='Standard Workbench binary for the NetSurf comparison')
     parser.add_argument('--output', type=Path, required=True, help='New directory for the disk and screenshots')
     parser.add_argument('--timeout', type=int, default=900)
+    parser.add_argument('--qemu-option', action='append', default=[],
+                        help='Extra QEMU argument, for example a TCG plugin. Repeatable.')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--frontend-input', action='store_true', help='Test the SDL desktop shortcut under xvfb-run')
     mode.add_argument('--parallel-only', action='store_true', help='Check concurrent WebCore loading on a cold navigation')
@@ -73,7 +75,8 @@ def main():
                '-drive', f'if=none,id=disk0,format=raw,file={disk}', '-device', 'virtio-blk-device,drive=disk0',
                '-device', 'virtio-keyboard-device', '-device', 'virtio-gpu-device,xres=640,yres=480',
                '-device', pointer, '-netdev', 'user,id=net0', '-device', 'virtio-net-device,netdev=net0',
-               '-object', 'rng-random,id=rng0,filename=/dev/urandom', '-device', 'virtio-rng-device,rng=rng0']
+               '-object', 'rng-random,id=rng0,filename=/dev/urandom', '-device', 'virtio-rng-device,rng=rng0',
+               *args.qemu_option]
     if args.installed and not args.interactive:
         command.append('-snapshot')
     serial.touch()

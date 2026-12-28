@@ -374,6 +374,12 @@ WebCore, generate the JavaScriptCore C-loop headers, and cross-build the
 WebCore archive. The build log and report are written under
 `build/runtime/newlib-purecap/webkit-webcore/`.
 
+The WebCore configure passes `-DUSE_CXX_STDLIB_ASSERTIONS=OFF`. libc++'s
+hardened mode adds a bounds check to every container access, which is
+noticeable on the emulated guest: a gp.se load dropped from 208 s to 191 s
+with the flag off. To change an existing build directory, run
+`cmake -DUSE_CXX_STDLIB_ASSERTIONS=OFF .` in it and rebuild WebCore.
+
 ### Resume checks (2026-11-29)
 
 - `python3 tools/test_webkit_offset_table.py` passes three host tests,
