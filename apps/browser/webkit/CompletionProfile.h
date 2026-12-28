@@ -10,12 +10,14 @@
 #define SPICE_DEPENDENCIES "_ZN7WebCore5Style13DocumentScope31invalidateForLayoutDependenciesERNS1_29LayoutDependencyUpdateContextE"
 #define SPICE_STYLE_RESOLVE "_ZN7WebCore5Style12TreeResolver7resolveEv"
 #define SPICE_TREE_COMMIT "_ZN7WebCore17RenderTreeUpdater6commitENSt3__110unique_ptrINS_5Style6UpdateENS1_14default_deleteIS4_EEEE"
+#define SPICE_VIEW_LAYOUT "_ZN7WebCore27LocalFrameViewLayoutContext6layoutEb"
 #define SPICE_FRAME_FINISH "_ZN7WebCore11FrameLoader15finishedParsingEv"
 #define SPICE_DOCUMENT_FINISH "_ZN7WebCore8Document15finishedParsingEv"
 
 namespace WebCore {
 class RenderTreeUpdater;
 class FrameLoader;
+class LocalFrameViewLayoutContext;
 namespace Style { class TreeResolver; }
 }
 
@@ -41,7 +43,14 @@ struct Scope {
 	}
 };
 
-static Sample resolve, commit, frame, document;
+static Sample resolve, commit, frame, document, viewLayout;
+void realLayout(WebCore::LocalFrameViewLayoutContext*, bool) asm("__real_" SPICE_VIEW_LAYOUT);
+void wrapLayout(WebCore::LocalFrameViewLayoutContext*, bool) asm("__wrap_" SPICE_VIEW_LAYOUT);
+void wrapLayout(WebCore::LocalFrameViewLayoutContext* self, bool defer)
+{
+	Scope timer(viewLayout);
+	realLayout(self, defer);
+}
 using StyleScope = WebCore::Style::DocumentScope;
 using Dependencies = StyleScope::LayoutDependencyUpdateContext;
 static unsigned invalidations, checks;
@@ -107,6 +116,7 @@ void wrapDocument(WebCore::Document* self)
 
 struct Snapshot {
 	unsigned previousChanges = invalidations, previousChecks = checks;
+	Sample view = viewLayout;
 	Sample style = resolve, tree = commit, loader = frame, doc = document;
 	void report(const char* phase) const
 	{
@@ -117,6 +127,9 @@ struct Snapshot {
 				unsigned(pass.paused), pass.invalidations - previousChanges);
 		}
 		passCount = 0;
+		if (viewLayout.calls != view.calls)
+			printf("WebCore frame-layout %s calls=%u ms=%lu\n", phase,
+				viewLayout.calls - view.calls, viewLayout.ms - view.ms);
 		if (checks != previousChecks)
 			printf("WebCore dependencies %s checks=%u changed=%u\n", phase, checks - previousChecks, invalidations - previousChanges);
 		if (resolve.calls == style.calls && commit.calls == tree.calls && document.calls == doc.calls && frame.calls == loader.calls)
