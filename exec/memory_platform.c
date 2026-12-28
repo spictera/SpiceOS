@@ -21,6 +21,17 @@ void ExecMemoryLeave(uint64_t state)
 	Unlock(&memory_lock);
 	RestoreTimerInterrupts(state);
 }
+uint64_t ExecMemoryClassEnter(ExecMemList_t *list, uint32_t class_index)
+{
+	uint64_t state = DisableTimerInterrupts();
+	Lock(&list->class_locks[class_index]);
+	return state;
+}
+void ExecMemoryClassLeave(ExecMemList_t *list, uint32_t class_index, uint64_t state)
+{
+	Unlock(&list->class_locks[class_index]);
+	RestoreTimerInterrupts(state);
+}
 int InitExecMemory(void)
 {
 	uint64_t start = MemAddress(_heap_start), end = MemAddress(_heap_end);

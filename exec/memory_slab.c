@@ -29,25 +29,41 @@ struct MemorySlab {
 
 static MemorySlab slabs[MAX_SLABS];
 
-/* Protected by the Exec memory lock. Released descriptors use their
- * existing next field. Never store allocator links in delegated pages. */
+/* Descriptor free list. Protected by the Exec memory lock (page side).
+ * Released descriptors use their existing next field. Never store allocator
+ * links in delegated pages. */
 
 static MemorySlab *free_slabs;
 static uint32_t unused_slab;
+
+/* Lock order: Exec memory lock, then the size-class lock. A class lock
+ * protects one class list and the metadata of every slab in that class
+ * (bitmaps, used, requested, capacity). A partial-slab allocation only ever
+ * takes the class lock; capability derivation and zeroing for a claimed slot
+ * run outside every lock because the occupied bit makes the slot private. */
+
+static int Linked(const ExecMemList_t *r, const MemorySlab *s)
+{
+	return r->classes[s->class_index] == s || s->previous != NULL;
+}
+
+static void Link(ExecMemList_t *r, MemorySlab *s)
+{
+	s->previous = NULL;
+	s->next = r->classes[s->class_index];
+	if (s->next) s->next->previous = s;
+	r->classes[s->class_index] = s;
+}
+
 static void Unlink(ExecMemList_t *r, MemorySlab *s)
 {
 	if (s->previous) s->previous->next = s->next;
 	else r->classes[s->class_index] = s->next;
 	if (s->next) s->next->previous = s->previous;
-}
-static void DetachSlab(ExecMemList_t *r, MemorySlab *s)
-{
-	Unlink(r, s);
-	ExecMemoryZero(s, sizeof(*s));
-	s->next = free_slabs;
-	free_slabs = s;
+	s->previous = s->next = NULL;
 }
 
+/* Both locks held. Returns a descriptor linked at the class head. */
 static MemorySlab *NewSlab(ExecMemList_t *r, uint32_t class_index)
 {
 	if (!free_slabs && unused_slab == MAX_SLABS) return NULL;
@@ -80,155 +96,242 @@ static MemorySlab *NewSlab(ExecMemList_t *r, uint32_t class_index)
 		.page        = page,
 		.class_index = class_index,
 		.allocated   = 1,
-		.capacity    = span / ExecMemoryClasses[class_index],
-		.next        = r->classes[class_index]
+		.capacity    = span / ExecMemoryClasses[class_index]
 	};
-	if (s->next) s->next->previous = s;
-	r->classes[class_index] = s;
+	Link(r, s);
 	ExecMemoryPages[page].state     = MEM_PAGE_SLAB;
 	ExecMemoryPages[page].requested = index;
 	return s;
 }
-void *ExecSlabAllocate(ExecMemList_t *r, size_t requested, size_t bounded, uint8_t kind)
+
+/* Size-class lock held. Reserves one aligned free slot in the bitmaps.
+ * Returns the slot index, or -1 when the slab has no usable slot. */
+static int ClaimSlot(MemorySlab *s, size_t bounded, size_t requested, uint8_t kind)
 {
-	uint32_t c = 0;
-	while (c < MEM_CLASS_COUNT && ExecMemoryClasses[c] < bounded) c++;
-
-	if (c == MEM_CLASS_COUNT) return NULL;
-
-	MemorySlab *s = r->classes[c];
-
-	if (!s) s = NewSlab(r, c);
-	if (!s) return NULL;
-
-	size_t mask = MemAlignmentMask(bounded), block = ExecMemoryClasses[c];
-	MemoryPage *meta = &ExecMemoryPages[s->page];
-	void *root = ExecMemoryMapPhysical(r, s->page, meta->count, (size_t)meta->count * EXEC_MEMORY_PAGE_SIZE);
-
-	/* Search at most four words in the first partial slab. Keep candidates
-	 * local until capability derivation succeeds. The last word can have
-	 * unused high bits, even for slab sizes smaller than 64 slots. */
-
-	for (uint32_t word = 0; root && word * 64 < s->capacity; ++word)
+	size_t mask = MemAlignmentMask(bounded), block = ExecMemoryClasses[s->class_index];
+	uint64_t data = ExecMemoryBase + (uint64_t)s->page * EXEC_MEMORY_PAGE_SIZE;
+	for (uint32_t word = 0; word * 64 < s->capacity; ++word)
 	{
 		uint64_t candidates = ~s->occupied[word];
 		while (candidates)
 		{
 			uint32_t i = word * 64 + __builtin_ctzll(candidates);
-
 			if (i >= s->capacity) break;
-
 			candidates &= candidates - 1;
-			uint64_t address = MemAddress(root) + i * block;
-
+			uint64_t address = data + (uint64_t)i * block;
 			if (address & ~mask) continue;
-
-			void *p = MemDerive(root, address, bounded);
-
-			if (!p) continue;
-
-			ExecMemoryZero(p, bounded);
 			s->occupied[word] |= UINT64_C(1) << (i % 64);
 			s->requested[i] = requested;
-
 			if (kind == MEM_KIND_VEC) s->vectors[i / 64] |= UINT64_C(1) << (i % 64);
-
 			s->used++;
-
-			/* Only partial slabs belong to the allocation search list. Full
-			 * slabs remain reachable through their protected page metadata. */
-
-			if (s->used == s->capacity)
-			{
-				Unlink(r, s);
-				s->next = s->previous = NULL;
-			}
-			return p;
+			return (int)i;
 		}
 	}
-	if (!s->used)
-	{
-		uint32_t page = s->page;
-		DetachSlab(r, s);
-		ExecMemoryReleasePages(page);
-	}
-	return NULL;
+	return -1;
 }
-int ExecSlabFree(ExecMemList_t *r, uint32_t page, void *p, size_t bytes, uint8_t kind, void **reclaim)
+
+/* Size-class lock held. Undo ClaimSlot after a failed derivation. */
+static void ReleaseClaim(ExecMemList_t *r, MemorySlab *s, uint32_t slot)
+{
+	s->occupied[slot / 64] &= ~(UINT64_C(1) << (slot % 64));
+	s->vectors[slot / 64]  &= ~(UINT64_C(1) << (slot % 64));
+	s->requested[slot] = 0;
+	s->used--;
+	if (s->used < s->capacity && !Linked(r, s))
+		Link(r, s);
+}
+
+/* Capability derivation and clearing run outside the class lock.
+ * Returns NULL when the candidate cannot be derived. */
+static void *FinishSlot(ExecMemList_t *r, uint32_t c, uint32_t page, uint32_t slot, size_t bounded)
 {
 	MemoryPage *meta = &ExecMemoryPages[page];
+	void *root = ExecMemoryMapPhysical(r, page, meta->count, (size_t)meta->count * EXEC_MEMORY_PAGE_SIZE);
+	if (!root) return NULL;
+	uint64_t address = ExecMemoryBase + (uint64_t)page * EXEC_MEMORY_PAGE_SIZE
+		+ (uint64_t)slot * ExecMemoryClasses[c];
+	void *p = MemDerive(root, address, bounded);
+	if (!p) return NULL;
+	ExecMemoryZero(p, bounded);
+	return p;
+}
 
-	if (meta->requested >= MAX_SLABS) return 0;
+void *ExecSlabAllocate(ExecMemList_t *r, size_t requested, size_t bounded, uint8_t kind)
+{
+	uint32_t c = 0;
+	while (c < MEM_CLASS_COUNT && ExecMemoryClasses[c] < bounded) c++;
+	if (c == MEM_CLASS_COUNT) return NULL;
 
-	MemorySlab *s = &slabs[meta->requested];
+	/* Fast path: claim a slot in an existing partial slab under the class
+	 * lock only, then derive and clear it outside every lock. */
+	for (;;)
+	{
+		uint64_t state = ExecMemoryClassEnter(r, c);
+		MemorySlab *s = r->classes[c];
+		int slot = -1;
+		while (s && (slot = ClaimSlot(s, bounded, requested, kind)) < 0)
+			s = s->next;
+		if (slot < 0)
+		{
+			ExecMemoryClassLeave(r, c, state);
+			break;
+		}
+		uint32_t page = s->page;
+		int full = s->used == s->capacity;
+		if (full) Unlink(r, s);
+		ExecMemoryClassLeave(r, c, state);
+		void *p = FinishSlot(r, c, page, (uint32_t)slot, bounded);
+		if (p) return p;
+		state = ExecMemoryClassEnter(r, c);
+		if (full) Link(r, s);
+		ReleaseClaim(r, s, (uint32_t)slot);
+		ExecMemoryClassLeave(r, c, state);
+	}
 
+	/* No partial slab has a free slot: grow one. Page metadata and the
+	 * class list are both needed, in the defined lock order. */
+	uint64_t state = ExecMemoryEnter();
+	uint64_t classState = ExecMemoryClassEnter(r, c);
+	MemorySlab *s = NewSlab(r, c);
+	if (!s)
+	{
+		ExecMemoryClassLeave(r, c, classState);
+		ExecMemoryLeave(state);
+		return NULL;
+	}
+	uint32_t page = s->page;
+	int slot = ClaimSlot(s, bounded, requested, kind);
+	if (slot < 0)
+	{
+		/* Descriptor allocated but no slot fit: release it. */
+		Unlink(r, s);
+		ExecMemoryZero(s, sizeof(*s));
+		s->next = free_slabs;
+		free_slabs = s;
+		ExecMemoryReleasePages(page);
+		ExecMemoryClassLeave(r, c, classState);
+		ExecMemoryLeave(state);
+		return NULL;
+	}
+	int full = s->used == s->capacity;
+	if (full) Unlink(r, s);
+	ExecMemoryClassLeave(r, c, classState);
+	ExecMemoryLeave(state);
+	void *p = FinishSlot(r, c, page, (uint32_t)slot, bounded);
+	if (p) return p;
+	state = ExecMemoryEnter();
+	classState = ExecMemoryClassEnter(r, c);
+	if (full) Link(r, s);
+	ReleaseClaim(r, s, (uint32_t)slot);
+	ExecMemoryClassLeave(r, c, classState);
+	ExecMemoryLeave(state);
+	return NULL;
+}
+
+/* Size-class lock held. Validates, maps, derives and clears the slot.
+ * Sets *empty when this was the last allocated slot: the slab is then
+ * unlinked and marked unallocated for the caller to scrub and release.
+ * An unsuccessful free leaves all metadata and the slot unchanged. */
+static int FreeSlot(ExecMemList_t *r, MemorySlab *s, uint32_t page, void *p, size_t bytes, uint8_t kind, int *empty)
+{
 	if (!s->allocated || s->page != page) return 0;
 
 	uint64_t data = ExecMemoryBase + (uint64_t)page * EXEC_MEMORY_PAGE_SIZE, address = MemAddress(p);
 	size_t block = ExecMemoryClasses[s->class_index];
-
 	if (address < data || (address - data) % block) return 0;
-
 	size_t slot = (address - data) / block;
-
 	if (slot >= s->capacity) return 0;
 
 	size_t requested = s->requested[slot];
 	uint8_t actual_kind = (s->vectors[slot / 64] & (UINT64_C(1) << (slot % 64))) ? MEM_KIND_VEC : MEM_KIND_MEM;
-
 	if (!requested || kind != actual_kind || (kind == MEM_KIND_MEM && requested != bytes) ||
-		!MemAllocationCap(p, MemRepresentable(requested))) 
+		!MemAllocationCap(p, MemRepresentable(requested)))
 		return 0;
 
-	/* The last slot owns the entire remaining slab. Detach the descriptor
-	 * under the lock and let the caller scrub the full run outside it.
-	 * Map first so an unsuccessful free leaves all metadata intact. */
+	MemoryPage *meta = &ExecMemoryPages[page];
+	void *root = ExecMemoryMapPhysical(r, page, meta->count, (size_t)meta->count * EXEC_MEMORY_PAGE_SIZE);
+	if (!root) return 0;
+
 	if (s->used == 1)
 	{
-		*reclaim = ExecMemoryMapPhysical(r, page, meta->count,
-			(size_t)meta->count * EXEC_MEMORY_PAGE_SIZE);
-		if (!*reclaim) return 0;
-		DetachSlab(r, s);
+		/* The last slot owns the entire remaining slab. The caller maps,
+		 * clears and releases the span outside the class lock. */
+		Unlink(r, s);
+		s->allocated = 0;
+		*empty = 1;
 		return 1;
 	}
 
-	void *root = ExecMemoryMapPhysical(r, page, meta->count, (size_t)meta->count * EXEC_MEMORY_PAGE_SIZE);
-	void *whole = root ? MemDerive(root, address, block) : NULL;
-
+	void *whole = MemDerive(root, address, block);
 	if (!whole) return 0;
 
 	ExecMemoryZero(whole, block);
-	s->requested[slot]      = 0;
+	if (s->used == s->capacity)
+		Link(r, s);
+	--s->used;
+	s->requested[slot]     = 0;
 	s->occupied[slot / 64] &= ~(UINT64_C(1) << (slot % 64));
 	s->vectors[slot / 64]  &= ~(UINT64_C(1) << (slot % 64));
-
-	if (s->used == s->capacity) 
-	{
-		s->previous = NULL; s->next = r->classes[s->class_index];
-
-		if (s->next) s->next->previous = s;
-
-		r->classes[s->class_index] = s;
-	}
-	--s->used;
 	return 1;
 }
+
+int ExecSlabFree(ExecMemList_t *r, uint32_t page, void *p, size_t bytes, uint8_t kind, void **reclaim)
+{
+	MemoryPage *meta = &ExecMemoryPages[page];
+	if (meta->requested >= MAX_SLABS) return 0;
+
+	MemorySlab *s = &slabs[meta->requested];
+	if (!s->allocated || s->page != page) return 0;
+
+	uint32_t c = s->class_index;
+	uint64_t state = ExecMemoryClassEnter(r, c);
+	int empty = 0;
+	int freed = FreeSlot(r, s, page, p, bytes, kind, &empty);
+	ExecMemoryClassLeave(r, c, state);
+	if (!freed) return 0;
+	if (!empty) return 1;
+
+	/* Scrub and release the whole slab outside the class lock. */
+	*reclaim = ExecMemoryMapPhysical(r, page, meta->count,
+		(size_t)meta->count * EXEC_MEMORY_PAGE_SIZE);
+	if (!*reclaim)
+	{
+		/* Map failed: put the descriptor back so the slot is not lost. */
+		state = ExecMemoryClassEnter(r, c);
+		s->allocated = 1;
+		Link(r, s);
+		ExecMemoryClassLeave(r, c, state);
+		return 0;
+	}
+	/* Recycle the descriptor under the page lock after the class lock is gone.
+	 * The slab is already unlinked and marked unallocated. */
+	uint64_t lock = ExecMemoryEnter();
+	ExecMemoryZero(s, sizeof(*s));
+	s->next = free_slabs;
+	free_slabs = s;
+	ExecMemoryLeave(lock);
+	return 1;
+}
+
 size_t ExecSlabAvailable(const ExecMemList_t *r, int largest)
 {
+	ExecMemList_t *list = (ExecMemList_t *)r;
 	size_t available = 0;
-	for (uint32_t c = 0; c < MEM_CLASS_COUNT; c++) 
+	for (uint32_t c = 0; c < MEM_CLASS_COUNT; c++)
 	{
-		for (const MemorySlab *s = r->classes[c]; s; s = s->next) 
+		uint64_t state = ExecMemoryClassEnter(list, c);
+		for (const MemorySlab *s = list->classes[c]; s; s = s->next)
 		{
 			size_t free_slots = s->capacity - s->used;
-			if (largest) 
+			if (largest)
 			{
-				if (free_slots && ExecMemoryClasses[c] > available) 
+				if (free_slots && ExecMemoryClasses[c] > available)
 					available = ExecMemoryClasses[c];
-			} 
-			else 
+			}
+			else
 				available += free_slots * ExecMemoryClasses[c];
 		}
+		ExecMemoryClassLeave(list, c, state);
 	}
 	return available;
 }

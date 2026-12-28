@@ -3,8 +3,20 @@
 #include <assert.h>
 #include "exec_memory_cases.h"
 static pthread_mutex_t memory_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t class_mutex = PTHREAD_MUTEX_INITIALIZER;
 static _Alignas(65536) unsigned char arena[20u * 1024u * 1024u];
 uint64_t ExecMemoryEnter(void) { assert(!pthread_mutex_lock(&memory_mutex)); return 0; }
+uint64_t ExecMemoryClassEnter(ExecMemList_t *list, uint32_t class_index)
+{
+    (void)list; (void)class_index;
+    assert(!pthread_mutex_lock(&class_mutex));
+    return 0;
+}
+void ExecMemoryClassLeave(ExecMemList_t *list, uint32_t class_index, uint64_t state)
+{
+    (void)list; (void)class_index; (void)state;
+    assert(!pthread_mutex_unlock(&class_mutex));
+}
 static _Thread_local unsigned char *probe;
 void ExecMemoryLeave(uint64_t state)
 {

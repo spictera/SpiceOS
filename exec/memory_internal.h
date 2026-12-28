@@ -37,6 +37,7 @@ struct ExecMemList {
 	void *root;
 	struct ExecMemList *next;
 	MemorySlab *classes[MEM_CLASS_COUNT];
+	volatile uint32_t class_locks[MEM_CLASS_COUNT];
 	uint64_t base;
 	size_t bytes;
 	uint32_t first_page, pages;
@@ -56,6 +57,9 @@ extern const uint16_t ExecMemoryClasses[MEM_CLASS_COUNT];
 
 uint64_t ExecMemoryEnter(void);
 void ExecMemoryLeave(uint64_t state);
+/* Per size-class slab lock: serialises one class list and its slabs only. */
+uint64_t ExecMemoryClassEnter(ExecMemList_t *list, uint32_t class_index);
+void ExecMemoryClassLeave(ExecMemList_t *list, uint32_t class_index, uint64_t state);
 int InitExecMemory(void);
 int ExecMemoryInit(void *root, size_t bytes);
 ExecMemList_t *ExecMemoryPrimaryList(void);
