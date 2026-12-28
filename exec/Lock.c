@@ -45,10 +45,49 @@ static unsigned Profile(const volatile uint32_t *lock)
 	}
 	return EXEC_LOCK_PROFILES;
 }
+
+static void HexLine(const char *label, unsigned long long value, unsigned hart)
+{
+	extern void uart_puts(const char *);
+	char digits[20];
+	unsigned n = 0;
+	if (!value) digits[n++] = '0';
+	while (value) 	
+	{ 
+		digits[n++] = "0123456789abcdef"[value & 15]; 
+		value >>= 4; 
+	}
+	char line[96];
+	unsigned out = 0;
+	while (label[out]) 
+	{ 
+		line[out] = label[out]; 
+		out++; 
+	}
+	line[out++] = '0'; line[out++] = 'x';
+	while (n) 
+		line[out++] = digits[--n];
+	line[out++] = ' '; line[out++] = 'h';
+	line[out++] = '0' + (hart % 10);
+	line[out++] = '\r'; line[out++] = '\n';
+	line[out] = 0;
+	uart_puts(line);
+}
+
 void Lock(volatile uint32_t *lock)
 {
 	uint64_t began = Ticks();
-    ExecTicketAcquire(lock);
+	/* Instrumentation: spin count and first caller for long waits. */
+	unsigned spins = 0;
+	unsigned ticket = __atomic_fetch_add(lock, UINT32_C(0x10000), __ATOMIC_RELAXED) >> 16;
+	while ((__atomic_load_n(lock, __ATOMIC_ACQUIRE) & 65535) != ticket)
+	{
+		if (SmpReady && (++spins & 0xFFFFF) == 0 && Ticks() - began > 100000 && spins < 0x1000000)
+		{
+			HexLine("execspin lock=", (unsigned long long)__builtin_cheri_address_get((void *)lock), Hart());
+			HexLine("  caller=", (unsigned long long)__builtin_cheri_address_get(__builtin_return_address(0)), Hart());
+		}
+	}
 	if(!SmpReady)return;
 
 	unsigned h = Hart(),slot = Profile(lock);
