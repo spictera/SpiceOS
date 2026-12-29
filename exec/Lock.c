@@ -68,9 +68,13 @@ void Lock(volatile uint32_t *lock)
 			spins = 0;
 			if (!TrapDepth[Hart()] && CurrentTask())
 			{
-				/* Marks a yield: trap.S returns without scheduling. */
-				register unsigned long a0 __asm__("a0") = 0x5959454cUL;
-				__asm__ volatile("ecall" : "+r"(a0) :: "memory");
+				/* Marks a yield: trap.S returns without scheduling. The marker
+				 * must be the address of capability ca0: trap.S saves only
+				 * capability registers, never the integer a0. */
+				void *__capability marker = __builtin_cheri_address_set(
+					__builtin_cheri_global_data_get(), UINT64_C(0x5959454c));
+				register void *__capability yield_ca0 __asm__("ca0") = marker;
+				__asm__ volatile("ecall" : "+C"(yield_ca0) :: "memory");
 			}
 		}
 	}

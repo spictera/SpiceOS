@@ -188,7 +188,8 @@ trap_handler:
     addi    t0, t0, 4
     sd      t0, CTX_MEPC(ca0)
     /* A contended spinlock yields the vCPU without rescheduling: TCG
-     * single-thread switches only on a trap. Marker in a0 ("YEL"). */
+     * single-thread switches only on a trap. The marker is the address of
+     * capability ca0 ("YEL"); the integer a0 is not saved in the context. */
     ld      t1, CTX_A0(ca0)
     li      t2, 0x5959454c
     beq     t1, t2, .Lrestore

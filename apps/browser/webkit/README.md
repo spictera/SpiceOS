@@ -246,7 +246,12 @@ up to four additional flushes run when callbacks were delivered. At the
 deadline each round also collects replies published during earlier
 callbacks without waiting for more network traffic. Draining pending work
 (`settle()`) keeps the enqueue hook active; `drain()` and `finish()`
-close it. The `WebCore async` line reports
+close it. Finishing the queue fails any still-pending loads, and those
+WebCore callbacks can arm the layout timer. The renderer therefore
+finishes the queue before a final bounded layout flush: a layout timer
+armed by a late callback or post-layout task never fires without a run
+loop, and painting skips a view that still needs layout, which left the
+page blank. The `WebCore async` line reports
 accepted loads, callbacks delivered (including failures) and time spent
 sleeping during that drain. The existing fetch path still handles
 prefetch matches, queue overflow, explicit synchronous loads and loads

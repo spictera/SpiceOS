@@ -105,6 +105,19 @@ static bool paintSession(LocalFrame& frame, WebCoreSession& session)
 {
 	session.document_height = frame.view()->contentsHeight();
 	session.scroll_y = frame.view()->scrollY();
+#ifdef SPICEOS_COMPLETION_PROFILE
+	if (auto doc = frame.document()) 
+	{
+		auto* root = doc->documentElement();
+		auto* view = doc->renderView();
+		printf("WebCore paint-state height=%d view=%u root=%u body=%u needs_layout=%u timer=%u paintable=%u\n",
+			frame.view()->contentsHeight(), unsigned(view != nullptr),
+			unsigned(root != nullptr), unsigned(doc->body() != nullptr),
+			unsigned(frame.view()->layoutContext().needsLayout()),
+			unsigned(frame.view()->layoutContext().isLayoutPending()),
+			unsigned(frame.view()->layoutContext().inPaintableState()));
+	}
+#endif
 	return paint(frame, &session.pixels[0][0], session.height, session.width, WEBCORE_MAX_WIDTH);
 }
 
@@ -508,8 +521,21 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		if (!document)
 			break;
 	}
+	// Finish the queue first: failing the still-pending loads delivers WebCore
+	// callbacks that can invalidate style and arm the layout timer.
 	if (resources && !resources->canDefer())
 		resources->finish();
+	// A layout timer armed by a late callback or post-layout task never fires in
+	// this port: there is no run loop. Painting skips a view that still needs
+	// layout, so flush any pending layout synchronously before paint.
+	for (unsigned round = 0; round < 4; ++round)
+	{
+		if (cancelled() || frame->document() != document.get() || !frame->view())
+			break;
+		if (!frame->view()->layoutContext().needsLayout())
+			break;
+		flushLayout(round + 5);
+	}
 #endif
 #if defined(SPICEOS_LIVE_BROWSER) && defined(SPICEOS_EXPERIMENTAL_FEED)
 	if (feed && !cancelled()) 
