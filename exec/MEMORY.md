@@ -100,12 +100,21 @@ simultaneously active slab descriptors. If slab descriptors run out, or a region
 cannot fit the preferred slab span, a request can fall back to a page allocation.
 Region handles are never recycled, avoiding accidental reuse of old handles;
 detaching retains the definition, name, authority and handle. Page/slab metadata
-costs roughly 10.3 MiB of kernel BSS with the current CHERI ABI.
+costs 12.375 MiB of kernel BSS for the page and slab arrays on CHERI.
 
-A single SMP lock serializes allocation, release, queries and region changes.
-Local interrupts are disabled before acquiring it and restored afterward to avoid
-same-hart scheduler deadlocks. There are no per-hart magazines yet. Large clears
-run under this lock, so allocation is not a bounded-latency interrupt service API.
+Each hart remembers one slab index per size class. An atomic reservation
+matches the region and class before pinning the descriptor. A cached allocation
+can then claim a bitmap bit without taking a lock. A free on any hart claims
+the slot exactly once using its page number, allocation kind and requested
+size. Scrubbing precedes publication of the free bit. Occupied slots and
+operations in progress each hold a reservation until they release the bit.
+
+The class lock protects the partial list, including full and empty transitions.
+Growth acquires the page lock before the class lock. Retirement unpublishes
+the slab under the class lock and drops that lock before returning the pages.
+The page lock also protects region changes and page runs. Large page runs
+stay reserved while being cleared outside the lock. The allocator as a whole
+has no bounded latency guarantee for interrupt handlers.
 
 ## Platform and CheriOS boundary
 

@@ -35,7 +35,8 @@ int ExecRemMemList(ExecMemList_t *handle)
 	r->next = NULL;
 	r->attached = 0;
 	for (uint32_t p = r->first_page; p < r->first_page + r->pages; p++)
-		ExecMemoryPages[p] = (MemoryPage){0};
+		ExecMemoryResetPage(&ExecMemoryPages[p], MEM_PAGE_OFFLINE, 0, 0);
+	ExecMemoryPublishRegions();
 	ExecMemoryLeave(state);
 	return 1;
 }

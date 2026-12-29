@@ -27,6 +27,15 @@ typedef struct TaskStorageOwner {
 	unsigned closing;
 } TaskStorageOwner;
 
+/* Tasks are hart-pinned. Each hart alone reads and writes its last
+ * successful lookup with preemption disabled. A release evicts the
+ * entry after its callback, before the entry or task can be reused. */
+typedef struct {
+	Task_t *task;
+	TaskStorage *entry;
+} StorageLookup;
+static StorageLookup recent[MAX_HARTS];
+
 static TaskStorageOwner *owners;
 static volatile uint32_t storage_lock;
 static uint64_t Enter(void)
@@ -66,10 +75,20 @@ static void UnlinkOwner(TaskStorageOwner *owner)
 
 void *ExecGetTaskStorage(const void *key)
 {
-	uint64_t state = Enter();
-	TaskStorage *entry= key ? Find(Owner(CurrentTask()),key) : NULL;
+	if (!key) return NULL;
+	uint64_t state = DisableTimerInterrupts();
+	StorageLookup *cache = &recent[ExecCurrentHart()];
+	Task_t *task = CurrentTask();
+	TaskStorage *entry = cache->entry;
+	if (!entry || cache->task != task || entry->key != key)
+	{
+		Lock(&storage_lock);
+		entry = Find(Owner(task),key);
+		if (entry) *cache = (StorageLookup){task,entry};
+		Unlock(&storage_lock);
+	}
 	void *value = entry ? entry->value : NULL;
-	Leave(state);
+	RestoreTimerInterrupts(state);
 	return value;
 }
 
@@ -144,6 +163,8 @@ int ExecReleaseTaskStorage(const void *key)
 	TaskStorage **link = &owner->entries;
 	while (*link != entry) link = &(*link)->next;
 	*link=entry->next;
+	StorageLookup *cache = &recent[ExecCurrentHart()];
+	if (cache->entry == entry) *cache = (StorageLookup){0};
 	ExecFreeVec(entry);
 
 	if (!owner->entries && !owner->closing) UnlinkOwner(owner);

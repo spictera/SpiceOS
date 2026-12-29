@@ -30,6 +30,9 @@ typedef struct MemoryPage {
 	size_t requested, bounded;
 	uint32_t head, count;
 	uint8_t state, kind;
+	/* Published only for live slabs. Access atomically, including while
+	 * pages change ownership. Fits in the existing alignment padding. */
+	uint32_t slab_route;
 } MemoryPage;
 
 typedef struct MemorySlab MemorySlab;
@@ -55,6 +58,19 @@ extern uint64_t ExecMemoryBase;
 extern size_t ExecMemoryBytes;
 extern const uint16_t ExecMemoryClasses[MEM_CLASS_COUNT];
 
+/* Never overwrite slab_route with a non-atomic aggregate assignment.
+ * The old owner clears it before handing pages back to the page pool. */
+static inline void ExecMemoryResetPage(MemoryPage *page, uint8_t state, uint32_t head, uint32_t count)
+{
+	page->requested = page->bounded = 0;
+	page->head = head;
+	page->count = count;
+	page->state = state;
+	page->kind = 0;
+}
+
+extern uint32_t ExecMemorySingleRegion;
+void ExecMemoryPublishRegions(void);
 uint64_t ExecMemoryEnter(void);
 void ExecMemoryLeave(uint64_t state);
 /* Per size-class slab lock: serialises one class list and its slabs only. */
@@ -78,6 +94,6 @@ size_t ExecMemoryLargestPages(const ExecMemList_t *list);
 void *ExecMemoryAllocate(size_t bytes, uint32_t flags, uint8_t kind);
 int ExecMemoryFree(void *p, size_t bytes, uint8_t kind);
 void *ExecSlabAllocate(ExecMemList_t *list, size_t requested, size_t bounded, uint8_t kind);
-int ExecSlabFree(ExecMemList_t *list, uint32_t page, void *p, size_t bytes, uint8_t kind, void **reclaim);
+int ExecSlabFree(uint32_t page, uint32_t route, void *p, size_t bytes, uint8_t kind, void **reclaim, size_t *span);
 size_t ExecSlabAvailable(const ExecMemList_t *list, int largest);
 #endif

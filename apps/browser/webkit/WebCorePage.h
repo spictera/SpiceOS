@@ -433,6 +433,12 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		auto endStart = NavigationBudget::now();
 		auto endWait = budget.spent;
 		writer.end();
+		// A parser delayed on a pending stylesheet never finishes: the budget
+		// may have expired before the sheet arrived. Wait for it past the budget
+		// (bounded) so the document finishes parsing normally instead of being
+		// styled by a layout rebuild over a half-built document.
+		if (auto document = frame->document(); document && document->parsing() && resources->hasPending())
+			resources->settleForced(20000);
 		// The parser-end style resolve can request fonts and stylesheets that
 		// were not seen during parse. Keep the queue alive so those finish
 		// before layout instead of being abandoned and re-requested later.
@@ -498,10 +504,16 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	};
 	flushLayout(0);
 #ifdef SPICEOS_LIVE_BROWSER
-	// Layout can create work for the queue (for example late font loads).
-	// Run it through to completion and lay out once more so a font load does
-	// not schedule a full style rebuild after this navigation returns.
-	for (unsigned round = 0; resources && resources->hasPending() && round < 4; ++round) 
+	// A late font or image can invalidate the entire document. Present
+	// a complete, paintable viewport first and coalesce these replies in
+	// WC_REFRESH. Keep synchronous completion for unfinished documents.
+	if (resources && frame->document() == document.get() && frame->view()
+		&& !document->parsing() && document->haveStylesheetsLoaded()
+		&& document->renderView() && frame->view()->contentsHeight() > 0
+		&& !frame->view()->layoutContext().needsLayout()
+		&& frame->view()->layoutContext().inPaintableState())
+		resources->viewportLaidOut();
+	for (unsigned round = 0; resources && resources->hasPending() && !resources->onlyImages() && round < 4; ++round)
 	{
 #ifdef SPICEOS_COMPLETION_PROFILE
 		auto settling = profileMilliseconds();

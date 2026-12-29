@@ -126,7 +126,24 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
                 time.sleep(1)
                 command(f'screendump "{work}/loading.ppm"', 1)
             if 'Browser: WebCore painted ' + expected in log:
+                # The serial marker precedes LVGL's next display flush.
+                # A monitor dump taken immediately can still show the preview.
+                if live_host:
+                    time.sleep(2)
                 command(f'screendump "{work}/painted.ppm"', 1)
+                if live_host and 'WebCore background loads pending' in log:
+                    until = min(deadline, time.monotonic() + 60)
+                    while time.monotonic() < until and process.poll() is None:
+                        log = serial.read_text(errors='replace')
+                        if 'TRAP ' in log or 'FAILED' in log:
+                            raise AssertionError(f'Background load failed. See {serial}')
+                        if 'WebCore background repaint callbacks=' in log:
+                            time.sleep(2)
+                            command(f'screendump "{work}/updated.ppm"', 1)
+                            break
+                        if 'WebCore async submitted=' in log:
+                            break
+                        time.sleep(.5)
                 return
             time.sleep(.5)
         if process.poll() is None:

@@ -33,6 +33,7 @@ extern "C" void spiceOSFetchFree(void* body)
 
 SpiceFetchEnqueue spiceOSFetchEnqueue;
 static std::atomic<bool> slowStarted, releaseSlow;
+static std::atomic<unsigned> priorityOrder;
 static pthread_t renderer;
 static unsigned demand, callbacks, discarded;
 static void received(void* handle, char* body, const HttpResult* result, int abandon)
@@ -68,6 +69,10 @@ extern "C" int __real_spiceOSFetchURL(const char* url, char** body, HttpResult*)
 			while (!releaseSlow)
 				usleep(1000);
 		}
+		if (strstr(url, "fast-sheet"))
+			assert(priorityOrder.fetch_add(1) == 0);
+		if (strstr(url, "fast-image"))
+			assert(priorityOrder.fetch_add(1) == 1);
 		*body = strdup("fast");
 		return HTTP_OK;
 	}
@@ -233,6 +238,8 @@ int main()
 		assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received, 0));
 		assert(!queue.canDefer());
 		assert(queue.settle() == 1 && queue.canDefer());
+		// A forced stylesheet wait must also stop at the image boundary.
+		assert(queue.onlyImages() && !queue.settleForced(20000));
 		budget.spent = NavigationBudget::resourceLimitMs;
 		releaseSlow = true;
 		while (!queue.needsRefresh()) usleep(1000);
@@ -249,5 +256,53 @@ int main()
 		assert(queue.canDefer());
 	}
 	assert(discarded == 66 && callbacks == 70 && !spiceOSFetchEnqueue);
+	// Leave just one worker slot and hold it while both jobs queue.
+	// The stylesheet must overtake the earlier image when it is released.
+	while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE)) usleep(1000);
+	{
+		NavigationBudget budget(&session);
+		ResourceQueue queue(budget, false);
+		constexpr unsigned reserved = NavigationBudget::maxFetches - 1;
+		__atomic_store_n(&NavigationBudget::running, reserved, __ATOMIC_RELEASE);
+		slowStarted = releaseSlow = false;
+		assert(spiceOSFetchEnqueue("http://example.test/async-slow", &session, received, 1));
+		while (!slowStarted) usleep(1000);
+		assert(spiceOSFetchEnqueue("http://example.test/fast-image", &session, received, 1));
+		assert(spiceOSFetchEnqueue("http://example.test/fast-sheet", &session, received, 0));
+		releaseSlow = true;
+		while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE) != reserved) usleep(1000);
+		__atomic_store_n(&NavigationBudget::running, 0, __ATOMIC_RELEASE);
+		assert(priorityOrder == 2 && !queue.canDefer());
+		queue.viewportLaidOut();
+		assert(queue.canDefer());
+		session.progressive = 0;
+		assert(!queue.canDefer());
+		session.progressive = 1;
+		assert(!queue.settle() && queue.needsRefresh());
+		assert(queue.refresh() == 3 && !queue.hasPending() && !queue.needsRefresh());
+	}
+	// Expired budgets admit a bounded image batch only on a progressive
+	// page. No worker may see it before the first idle poll.
+	{
+		NavigationBudget budget(&session);
+		ResourceQueue queue(budget, false);
+		budget.spent = NavigationBudget::resourceLimitMs;
+		session.progressive = 0;
+		assert(!spiceOSFetchEnqueue("http://example.test/fast", &session, received, 1));
+		session.progressive = 1;
+		assert(!spiceOSFetchEnqueue("http://example.test/fast", &session, received, 0));
+		session.skip_resources = 1;
+		assert(!spiceOSFetchEnqueue("http://example.test/fast", &session, received, 1));
+		session.skip_resources = 0;
+		for (unsigned i = 0; i < 64; ++i)
+			assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received, 1));
+		assert(!queue.settle() && !queue.settleForced(20000) && queue.onlyImages());
+		assert(!__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE));
+		while (!queue.needsRefresh()) usleep(1000);
+		while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE)) usleep(1000);
+		assert(queue.refresh() == 64 && !queue.hasPending());
+		assert(!spiceOSFetchEnqueue("http://example.test/fast", &session, received, 1));
+		assert(budget.spent == NavigationBudget::resourceLimitMs);
+	}
 
 }

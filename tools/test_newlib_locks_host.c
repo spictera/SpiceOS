@@ -34,6 +34,48 @@ void SpiceOSNewlibLockWake(volatile uint32_t *word)
     assert(!pthread_cond_broadcast(&wait_cond));
     assert(!pthread_mutex_unlock(&wait_gate));
 }
+/* Use a dedicated test word so a single signal wakes a waiter
+ * for the right gate, as Exec WakeWord does. */
+static void WakeRegistry(uint32_t *word,unsigned count)
+{
+    (void)word;
+    assert(count==1);
+    assert(!pthread_mutex_lock(&wait_gate));
+    assert(!pthread_cond_signal(&wait_cond));
+    assert(!pthread_mutex_unlock(&wait_gate));
+}
+#define WaitWord SpiceOSNewlibLockWait
+#define WakeWord WakeRegistry
+#include "../libc/newlib/exec_registry_gate.h"
+#undef WaitWord
+#undef WakeWord
+
+static uint32_t registry;
+static unsigned protected_count;
+static void *RegistryWorker(void *unused)
+{
+    (void)unused;
+    for(unsigned i=0;i<2000;i++){
+        RegistryEnter(&registry);
+        ++protected_count;
+        RegistryLeave(&registry);
+    }
+    return NULL;
+}
+static void TestRegistry(void)
+{
+    pthread_t workers[8];
+    alarm(20);
+    RegistryEnter(&registry);
+    for(unsigned i=0;i<8;i++)assert(!pthread_create(&workers[i],NULL,RegistryWorker,NULL));
+    while(atomic_load(&sleeps)<8) {}
+    RegistryLeave(&registry);
+    for(unsigned i=0;i<8;i++)assert(!pthread_join(workers[i],NULL));
+    assert(protected_count==16000 && !registry);
+    atomic_store(&sleeps,0);
+    alarm(0);
+    puts("PASS: pthread registry sleeping contention and wake handoff");
+}
 static _LOCK_T normal,recursive;
 static unsigned total;
 static atomic_uint ready,go;
@@ -71,6 +113,7 @@ static void Invalid(unsigned mode)
 }
 int main(void)
 {
+    TestRegistry();
     __retarget_lock_init(&normal);__retarget_lock_init_recursive(&recursive);
     assert(atomic_load(&live)==2);
     __retarget_lock_acquire(normal);assert(!__retarget_lock_try_acquire(normal));

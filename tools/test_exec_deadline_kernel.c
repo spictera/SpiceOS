@@ -12,13 +12,28 @@ static Task_t interrupt_task={.tc_Name="deadline.interrupt"};
 static _Alignas(16) unsigned char interrupt_stack[16384];
 static uint32_t interrupt_word,interrupt_finished;
 static uint64_t Ticks(void){uint64_t n;__asm__ volatile("rdtime %0":"=r"(n));return n;}
+static unsigned storageKey, storageCleanups;
+static void StorageCleanup(void *value)
+{
+    CHECK(GetTaskStorage(&storageKey)==value);
+    CHECK(!ReleaseTaskStorage(&storageKey));
+    ++storageCleanups;
+}
 static void Waiter(void)
 {
+    CHECK(SetTaskStorage(&storageKey,&tasks[0],StorageCleanup));
+    CHECK(GetTaskStorage(&storageKey)==&tasks[0]);
     uint64_t deadline=Ticks()+20000000; /* two seconds, with no device tasks */
     waiter_deadline=deadline;
     __atomic_store_n(&started,1,__ATOMIC_RELEASE);
     CHECK(WaitWordUntil(&word,0,deadline)==EXEC_WAIT_TIMEOUT);
     CHECK(Ticks()>=deadline && !word);
+    CHECK(GetTaskStorage(&storageKey)==&tasks[0]);
+    CHECK(ReleaseTaskStorage(&storageKey) && storageCleanups==1);
+    CHECK(!GetTaskStorage(&storageKey));
+    CHECK(SetTaskStorage(&storageKey,&word,NULL));
+    CHECK(GetTaskStorage(&storageKey)==&word);
+    CHECK(ReleaseTaskStorage(&storageKey) && !GetTaskStorage(&storageKey));
     __atomic_store_n(&finished,1,__ATOMIC_RELEASE);WakeWord(&finished,~0u);
     uart_puts("Exec deadline: idle waiter resumed after deadline\r\n");
 }
@@ -102,6 +117,10 @@ static void Observer(void)
     uint64_t watchdog=Ticks()+10000000;
     while(!__atomic_load_n(&started,__ATOMIC_ACQUIRE))CHECK(Ticks()<watchdog);
     while(!HartIdle(tasks[0].tc_Hart))CHECK(Ticks()<watchdog);
+    CHECK(!GetTaskStorage(&storageKey));
+    CHECK(SetTaskStorage(&storageKey,&tasks[1],NULL));
+    CHECK(GetTaskStorage(&storageKey)==&tasks[1]);
+    CHECK(ReleaseTaskStorage(&storageKey) && !GetTaskStorage(&storageKey));
     uint64_t next;
     CHECK(ExecNextWaitDeadline(tasks[0].tc_Hart,&next) && next==waiter_deadline);
     CHECK(WaitWordUntil(&word,1,0)==EXEC_WAIT_CHANGED);

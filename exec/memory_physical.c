@@ -10,6 +10,15 @@
 MemoryPage ExecMemoryPages[EXEC_MEMORY_MAX_PAGES];
 ExecMemList_t ExecMemoryRegions[EXEC_MEMORY_MAX_REGIONS];
 ExecMemList_t *ExecMemoryLists;
+/* One-based region index. Region descriptors are permanent. Publish
+ * the common single-region case without exposing mutable list links. */
+uint32_t ExecMemorySingleRegion;
+void ExecMemoryPublishRegions(void)
+{
+	uint32_t index = ExecMemoryLists && !ExecMemoryLists->next
+		? (uint32_t)(ExecMemoryLists - ExecMemoryRegions) + 1 : 0;
+	__atomic_store_n(&ExecMemorySingleRegion, index, __ATOMIC_RELEASE);
+}
 void *ExecMemoryRoot;
 uint64_t ExecMemoryBase;
 size_t ExecMemoryBytes;
@@ -116,7 +125,7 @@ uint32_t ExecMemoryClaimPages(ExecMemList_t *r, uint32_t pages,
 			if (++count != pages) continue;
 			for (uint32_t i = 0; i < pages; i++) 
 			{
-				ExecMemoryPages[start + i] = (MemoryPage){ .head = start, .state = i ? MEM_PAGE_TAIL : MEM_PAGE_HEAD, .count = i ? 0 : pages };
+				ExecMemoryResetPage(&ExecMemoryPages[start + i], i ? MEM_PAGE_TAIL : MEM_PAGE_HEAD, start, i ? 0 : pages);
 			}
 			if(absolute==MEM_INVALID_PAGE)page_hint[region]=start+pages;
 			return start;
@@ -137,7 +146,7 @@ void ExecMemoryReleasePages(uint32_t page)
 void ExecMemoryReleaseClearedPages(uint32_t page)
 {
 	uint32_t count=ExecMemoryPages[page].count;
-	for (uint32_t i = 0; i < count; i++) ExecMemoryPages[page + i] = (MemoryPage){ .state = MEM_PAGE_FREE };
+	for (uint32_t i = 0; i < count; i++) ExecMemoryResetPage(&ExecMemoryPages[page + i], MEM_PAGE_FREE, 0, 0);
 }
 size_t ExecMemoryFreePages(const ExecMemList_t *r)
 {

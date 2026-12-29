@@ -13,6 +13,7 @@
 #define SPICE_VIEW_LAYOUT "_ZN7WebCore27LocalFrameViewLayoutContext6layoutEb"
 #define SPICE_FRAME_FINISH "_ZN7WebCore11FrameLoader15finishedParsingEv"
 #define SPICE_DOCUMENT_FINISH "_ZN7WebCore8Document15finishedParsingEv"
+#define SPICE_FULL_REBUILD "_ZN7WebCore8Document24scheduleFullStyleRebuildEv"
 
 namespace WebCore {
 class RenderTreeUpdater;
@@ -112,6 +113,14 @@ void wrapDocument(WebCore::Document* self)
 {
 	Scope timer(document);
 	realDocument(self);
+}
+
+void realFullRebuild(WebCore::Document*) asm("__real_" SPICE_FULL_REBUILD);
+void wrapFullRebuild(WebCore::Document*) asm("__wrap_" SPICE_FULL_REBUILD);
+void wrapFullRebuild(WebCore::Document* self)
+{
+	printf("WebCore full-rebuild caller=%p base=%p\n", __builtin_return_address(0), (void*)&wrapFullRebuild);
+	realFullRebuild(self);
 }
 
 struct Snapshot {

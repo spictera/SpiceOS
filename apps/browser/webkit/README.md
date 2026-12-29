@@ -44,9 +44,15 @@ Close any guest using the disk before installing.
 
 Revision 9 lets Workbench opt in to progressive image loading. The renderer
 identifies image requests by WebCore's image Accept header. Once only images
-remain, the renderer can paint without waiting for them. If the foreground
-wait budget expires, already accepted jobs may still finish. New requests
-remain subject to the budget. Workbench grants a separate refresh command
+remain, the renderer can paint without waiting for them. After parsing and
+blocking stylesheets finish, a clean, paintable first layout can hand off late
+requests such as fonts along with images. A refresh processes the ready batch
+together so a late reply need not repeat layout before first paint.
+If the foreground
+wait budget expires, already accepted jobs may still finish. The remaining
+queue slots can hold up to 64 additional images per navigation. Workers
+cannot claim these deferred images until the renderer polls the idle page
+after first paint. Workbench grants a separate refresh command
 when replies are ready. The renderer then processes callbacks together,
 updates layout and repaints the viewport. It checks for another batch after
 250 ms. Navigation drops outstanding handles before replacing the page.
@@ -218,9 +224,11 @@ fetch and decompression. The renderer retains each WebCore handle, checks
 completed slots after each writer call, and delivers callbacks there.
 The queue shares the prefetch worker count. Cancellation releases the
 renderer references without joining workers. Late responses are freed
-when the last pool reference goes away. When the resource wait budget
-expires, the queue stops new loads and waits but still delivers replies
-that already completed; only cancellation discards them.
+when the last pool reference goes away. Workers check for pending
+non-image jobs before claiming each image. An in-flight transfer keeps
+its worker. The queue logs the number of images admitted after budget
+expiry in `deferred_images`. Cancellation and explicit resource skipping
+apply to those jobs too.
 
 Workers publish completed slot indices to a per-navigation reply queue.
 The renderer detaches each batch atomically and reverses it for delivery
@@ -242,7 +250,11 @@ the remaining resource wait budget. The queue stays alive through parser
 end and layout: a style resolve can request fonts or stylesheets that the
 parser never saw, and draining those before layout avoids a late font load
 scheduling a full style rebuild after navigation. After the initial layout,
-up to four additional flushes run when callbacks were delivered. At the
+up to four additional flushes run when callbacks were delivered.
+Progressive pages defer image-only updates to Workbench refreshes.
+If the document still reports parsing after writer.end(), the renderer
+allows up to 20 seconds of additional waiting for outstanding loads.
+That wait ends when only progressive images remain. At the
 deadline each round also collects replies published during earlier
 callbacks without waiting for more network traffic. Draining pending work
 (`settle()`) keeps the enqueue hook active; `drain()` and `finish()`
@@ -310,8 +322,9 @@ records. Workbench displays them with LVGL and requests more as you
 scroll, without downloading the document again. Revision 3 uses a
 simplified WebCore document instead. Both paths skip scripts, images and
 external stylesheets. Pages that generate content in JavaScript may have
-little readable text. Full mode stops starting new subresource requests
-after spending 45 seconds in those fetches. This budget excludes the main
+little readable text. Full mode stops accepting new foreground subresource
+requests after 45 seconds of tracked waits. Progressive images can still
+queue for background loading as described above. This budget excludes the main
 document, CPU work and the time by which the last request exceeds the
 budget. The status line reports the current stage and elapsed seconds.
 

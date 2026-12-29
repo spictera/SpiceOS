@@ -2899,3 +2899,42 @@ run was stopped after 95 seconds in the spin loop. Host load varied and
 some earlier tests ran concurrently. This fixture has a 459-byte document
 and deliberate server barriers. It measures worker scheduling and cannot
 predict a full news page load time.
+
+### GP queue and registry measurements, December 29
+
+On four-hart single-threaded TCG, two live GP navigations returned
+971,932 HTML bytes and 968,651 characters. Both used the same kernel.
+The first run included request prioritization. The second added sleeping
+pthread registry gates, deferred image admission after the foreground wait
+budget, and the current parser-end stylesheet wait.
+
+| Seconds | First run | Second run |
+| --- | ---: | ---: |
+| Main fetch | 24.9 | 14.1 |
+| Frame setup | 16.6 | 5.5 |
+| Parsing and scripts | 286.3 | 136.7 |
+| Layout | 27.6 | 65.8 |
+| Navigation to paint | 357.4 | 225.4 |
+
+During the first run two groups of hart 0 register samples roughly 30
+seconds apart showed the PC or saved PC at 0x8666f260. The profiled
+renderer loaded with a slide of 0x82240000. ELF address 0x442f260 was
+the atomic exchange in ConditionWait, reacquiring the registry gate.
+Render-tree work during parser completion measured 104.6 s in that run
+and 10.8 s in the second. Host CPU pressure and network timing varied.
+These single observations cannot isolate a speedup for any one change.
+The second screenshot showed GP's navigation and headlines. Background
+loads were still pending when the test stopped at paint.
+
+The subsequent Exec task-storage cache is separate from those timings.
+Run `make test-newlib-locks-host test-navigation-budget test-exec-deadlines`
+to exercise wake handoff, priority, image deferral, and storage isolation.
+
+With the task-storage cache, the installed desktop snapshot returned
+972,715 bytes of GP HTML. It published a preview at 4.1 s, article links
+at 11.9 s and the WebCore viewport at 201.3 s. Parsing and scripts took
+119.3 s including resource waits. Layout took 62.8 s, including a 23.6 s
+follow-up after eight callbacks. The final screenshot showed the masthead,
+navigation and headlines. Background jobs remained pending. The separate
+local delayed-image test painted at 9.3 s, then showed both GIF and WebP
+pixels without reload. These are individual timings on a shared host.

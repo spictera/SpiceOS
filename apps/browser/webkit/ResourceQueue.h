@@ -5,7 +5,13 @@
 // native response buffers. A worker can finish after the page is discarded.
 class ResourceQueue {
 	static constexpr unsigned capacity = 64;
-	enum : unsigned { Empty, Pending, Loading };
+	enum : unsigned { 
+		Empty, 
+		Pending, 
+		PendingImage, 
+		Loading, 
+		DeferredImage 
+	};
 	struct Slot {
 		unsigned state = Empty, next = 0;
 		char url[HTTP_URL_SIZE];
@@ -30,7 +36,8 @@ class ResourceQueue {
 		{
 			unsigned head = __atomic_exchange_n(&replies, 0, __ATOMIC_ACQUIRE);
 			unsigned first = 0;
-			while (head) {
+			while (head) 
+			{
 				auto& slot = slots[head - 1];
 				unsigned next = slot.next;
 				slot.next = first;
@@ -48,27 +55,35 @@ class ResourceQueue {
 				spiceOSFetchFree(slot.body);
 			delete this;
 		}
+		// Prefer scripts and stylesheets over queued images. Recheck
+		// priority after every fetch, including when a slot is reused.
+		Slot* claim()
+		{
+			for (unsigned kind = Pending; kind <= PendingImage; ++kind) 
+			{
+				for (auto& slot : slots) 
+				{
+					if (__atomic_load_n(&slot.state, __ATOMIC_RELAXED) != kind)
+						continue;
+					unsigned expected = kind;
+					if (__atomic_compare_exchange_n(&slot.state, &expected, Loading, false,
+						__ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+						return &slot;
+				}
+			}
+			return nullptr;
+		}
 		static void* run(void* context)
 		{
 			auto& pool = *static_cast<Pool*>(context);
-			for (;;) 
+			while (!__atomic_load_n(&pool.stopped, __ATOMIC_ACQUIRE)) 
 			{
-				bool claimed = false;
-				for (auto& slot : pool.slots) 
-
-				{
-					if (__atomic_load_n(&pool.stopped, __ATOMIC_ACQUIRE))
-						break;
-					unsigned expected = Pending;
-					if (!__atomic_compare_exchange_n(&slot.state, &expected, Loading, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
-						continue;
-					claimed = true;
-					__atomic_fetch_add(&pool.started, 1, __ATOMIC_RELAXED);
-					slot.status = __real_spiceOSFetchURL(slot.url, &slot.body, &slot.result);
-					pool.publish(slot);
-				}
-				if (!claimed)
+				auto* slot = pool.claim();
+				if (!slot || __atomic_load_n(&pool.stopped, __ATOMIC_ACQUIRE))
 					break;
+				__atomic_fetch_add(&pool.started, 1, __ATOMIC_RELAXED);
+				slot->status = __real_spiceOSFetchURL(slot->url, &slot->body, &slot->result);
+				pool.publish(*slot);
 			}
 			__atomic_fetch_sub(&NavigationBudget::running, 1, __ATOMIC_RELEASE);
 			pool.release();
@@ -85,7 +100,8 @@ class ResourceQueue {
 	NavigationBudget& budget;
 	unsigned pending = 0, submitted = 0, completed = 0, reported = 0;
 	unsigned long waitedTotal = 0;
-	unsigned pendingImages = 0;
+	bool viewportReady = false;
+	unsigned pendingImages = 0, deferredImages = 0;
 	unsigned images = 0, failed = 0, unsupported = 0, timedOut = 0;
 	unsigned limit;
 	static inline ResourceQueue* active = nullptr;
@@ -112,10 +128,15 @@ class ResourceQueue {
 	// An exiting worker may miss a publication. Each checkpoint retries it.
 	bool schedule()
 	{
+		if (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE) >= limit)
+			return true;
 		unsigned waiting = 0;
-		for (auto& slot : pool->slots)
-			waiting += __atomic_load_n(&slot.state, __ATOMIC_ACQUIRE) == Pending;
-		if (!waiting || __atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE) >= limit)
+		for (auto& slot : pool->slots) 
+		{
+			unsigned state = __atomic_load_n(&slot.state, __ATOMIC_ACQUIRE);
+			waiting += state == Pending || state == PendingImage;
+		}
+		if (!waiting)
 			return true;
 		pthread_attr_t attr;
 		if (pthread_attr_init(&attr))
@@ -140,10 +161,16 @@ class ResourceQueue {
 
 	bool submit(const char* url, void* handle, SpiceFetchComplete finish, bool image)
 	{
-		if (stopped() || pending == capacity || strlen(url) >= HTTP_URL_SIZE)
+		// Expiring the foreground budget must not discard pictures that
+		// the parser discovers later. Keep one bounded batch unpublished
+		// until the initial viewport has been handed back to Workbench.
+		bool defer = budget.spent >= NavigationBudget::resourceLimitMs;
+		if (cancelled() || pending == capacity || strlen(url) >= HTTP_URL_SIZE
+			|| (defer && (!image || !budget.session->progressive || deferredImages >= capacity)))
 			return false;
 		// Preserve the prefetch claim, validation and single-use rules.
-		for (unsigned i = 0; i < budget.queued; ++i) {
+		for (unsigned i = 0; i < budget.queued; ++i) 
+		{
 			auto& job = budget.batch->jobs[i];
 			if (!job.consumed && !strcmp(job.url, url))
 				return false;
@@ -162,8 +189,16 @@ class ResourceQueue {
 			pendingImages += image;
 			++pending;
 			++submitted;
-			__atomic_store_n(&slot.state, Pending, __ATOMIC_RELEASE);
-			schedule();
+			if (defer) 
+			{
+				++deferredImages;
+				__atomic_store_n(&slot.state, DeferredImage, __ATOMIC_RELEASE);
+			} 
+			else 
+			{
+				__atomic_store_n(&slot.state, image ? PendingImage : Pending, __ATOMIC_RELEASE);
+				schedule();
+			}
 			return true;
 		}
 		return false;
@@ -183,8 +218,8 @@ class ResourceQueue {
 			receiver = { };
 		}
 		if (submitted)
-			printf("WebCore async submitted=%u completed=%u wait_ms=%lu images=%u failed=%u unsupported=%u timeout=%u discarded=%u\n",
-				submitted, completed, waitedTotal, images, failed, unsupported, timedOut, pending);
+			printf("WebCore async submitted=%u completed=%u wait_ms=%lu images=%u failed=%u unsupported=%u timeout=%u discarded=%u deferred_images=%u\n",
+				submitted, completed, waitedTotal, images, failed, unsupported, timedOut, pending, deferredImages);
 		pending = 0;
 		pool->release();
 		pool = nullptr;
@@ -205,10 +240,14 @@ public:
 	ResourceQueue& operator=(const ResourceQueue&) = delete;
 
 	bool hasPending() const { return pending != 0; }
+	bool onlyImages() const
+	{
+		return budget.session->progressive && pending && pending == pendingImages;
+	}
 	bool canDefer() const
 	{
 		return budget.session->progressive && pending && !cancelled()
-			&& (pending == pendingImages || stopped());
+			&& (viewportReady || pending == pendingImages || stopped());
 	}
 	bool repliesReady() const
 	{
@@ -219,9 +258,21 @@ public:
 	bool needsRefresh()
 	{
 		if (!pending) return false;
-		if (cancelled() || repliesReady()) return true;
+		if (cancelled()) return true;
+		if (deferredImages) 
+		{
+			for (auto& slot : pool->slots) 
+			{
+				if (__atomic_load_n(&slot.state, __ATOMIC_RELAXED) == DeferredImage)
+					__atomic_store_n(&slot.state, PendingImage, __ATOMIC_RELEASE);
+			}
+		}
+		if (repliesReady()) return true;
 		return !schedule() && !__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE);
 	}
+	// Only called after parsing, blocking sheets and layout are complete.
+	// Keep the entire batch together for one background layout and paint.
+	void viewportLaidOut() { viewportReady = true; }
 	unsigned refresh()
 	{
 		unsigned before = completed;
@@ -249,11 +300,13 @@ public:
 			// until the callback has consumed the response metadata.
 			// Count HTTP responses here. Only WebCore knows whether the
 			// client still wants the image and whether decoding succeeds.
-			if (slot.status || slot.result.status < 200 || slot.result.status >= 300) {
+			if (slot.status || slot.result.status < 200 || slot.result.status >= 300) 
+			{
 				++failed;
 				unsupported += slot.status == HTTP_ECONTENT;
 				timedOut += slot.status == HTTP_ETIMEOUT;
-			} else if (!strncasecmp(slot.result.content_type, "image/", 6))
+			} 
+			else if (!strncasecmp(slot.result.content_type, "image/", 6))
 				++images;
 			auto* body = slot.body;
 			slot.body = nullptr;
@@ -298,6 +351,7 @@ public:
 	// style resolve) that later phases must still be able to submit.
 	unsigned settle()
 	{
+		if (viewportReady && canDefer()) return 0;
 		unsigned before = completed;
 		wait();
 		// At the deadline, callbacks can run long enough for more replies
@@ -305,6 +359,31 @@ public:
 		// closed budget prevents new submissions, bounding this drain.
 		while (pending && !cancelled() && stopped()
 			&& __atomic_load_n(&pool->replies, __ATOMIC_ACQUIRE))
+			pump();
+		return completed - before;
+	}
+
+	// Wait for the queue past the resource budget, capped by its own deadline.
+	// A parser delayed on a pending stylesheet cannot finish until the sheet
+	// arrives: without this the document is styled by a layout rebuild.
+	unsigned settleForced(unsigned long limitMs)
+	{
+		unsigned before = completed;
+		auto stage = budget.stage;
+		auto start = NavigationBudget::now();
+		while (pending && !onlyImages() && !cancelled())
+		{
+			pump();
+			if (!pending || onlyImages() || cancelled() || NavigationBudget::now() - start >= limitMs)
+				break;
+			budget.phase(WC_RESOURCE);
+			auto tick = NavigationBudget::now();
+			timespec delay { 0, 1000000 };
+			nanosleep(&delay, nullptr);
+			waitedTotal += NavigationBudget::now() - tick;
+			budget.phase(stage);
+		}
+		if (pending)
 			pump();
 		return completed - before;
 	}

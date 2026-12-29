@@ -10,6 +10,7 @@
 #include <exec/execbase.h>
 #include <exec/wait_word.h>
 #include <proto/exec.h>
+#include "exec_registry_gate.h"
 
 #define DEFAULT_STACK 65536
 #define MAX_STACK (16*1024*1024)
@@ -32,12 +33,12 @@ static char worker_key;
 
 static void Gate(void)
 {
-	while(__atomic_exchange_n(&gate,1,__ATOMIC_ACQUIRE)) {}
+	RegistryEnter(&gate);
 }
 
 static void Ungate(void)
 {
-	__atomic_store_n(&gate,0,__ATOMIC_RELEASE);
+	RegistryLeave(&gate);
 }
 
 static pthread_t NewID(void)

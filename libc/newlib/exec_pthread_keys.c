@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <exec/execbase.h>
 #include <proto/exec.h>
+#include "exec_registry_gate.h"
 
 struct Key {
 	struct Key *next;
@@ -35,19 +36,12 @@ static uint64_t live_keys;
 
 static void Gate(void)
 {
-	uint32_t expected = 0;
-	if (__atomic_compare_exchange_n(&gate,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED))
-		return;
-	/* A preempted owner may share our hart. Sleep until it releases
-	 * the gate, preserving the contended state for other sleepers. */
-	while (__atomic_exchange_n(&gate,2,__ATOMIC_ACQUIRE))
-		WaitWord(&gate,2);
+	RegistryEnter(&gate);
 }
 
 static void Ungate(void)
 {
-	if (__atomic_exchange_n(&gate,0,__ATOMIC_RELEASE) == 2)
-		WakeWord(&gate,1);
+	RegistryLeave(&gate);
 }
 
 static struct Key **FindKey(pthread_key_t id)

@@ -10,6 +10,7 @@
 #include <exec/execbase.h>
 #include <exec/wait_word.h>
 #include <proto/exec.h>
+#include "exec_registry_gate.h"
 
 struct Mutex {
 	struct Mutex *next;
@@ -39,12 +40,12 @@ static uint32_t registry_gate,mutex_id,condition_id;
 
 static void Gate(void)
 {
-	while(__atomic_exchange_n(&registry_gate,1,__ATOMIC_ACQUIRE)) {}
+	RegistryEnter(&registry_gate);
 }
 
 static void Ungate(void)
 {
-	__atomic_store_n(&registry_gate,0,__ATOMIC_RELEASE);
+	RegistryLeave(&registry_gate);
 }
 
 static struct Mutex **FindMutex(uint32_t id)

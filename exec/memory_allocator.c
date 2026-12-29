@@ -15,8 +15,21 @@ void *ExecMemoryAllocate(size_t bytes, uint32_t flags, uint8_t kind)
 		return NULL;
 	void *result = NULL;
 	uint32_t initializing=MEM_INVALID_PAGE;
-	for (ExecMemList_t *r = ExecMemoryLists; r && !result; r = r->next) 
+	uint32_t single = __atomic_load_n(&ExecMemorySingleRegion, __ATOMIC_ACQUIRE);
+	uint8_t regions[EXEC_MEMORY_MAX_REGIONS];
+	unsigned count = 0;
+	if (single)
+		regions[count++] = single - 1;
+	else
 	{
+		uint64_t state = ExecMemoryEnter();
+		for (ExecMemList_t *r = ExecMemoryLists; r; r = r->next)
+			regions[count++] = (uint8_t)(r - ExecMemoryRegions);
+		ExecMemoryLeave(state);
+	}
+	for (unsigned i = 0; i < count && !result; ++i)
+	{
+		ExecMemList_t *r = &ExecMemoryRegions[regions[i]];
 		if (!ExecMemoryMatches(r, flags)) continue;
 		if (bounded <= ExecMemoryClasses[MEM_CLASS_COUNT - 1]) 
 		{
@@ -27,6 +40,11 @@ void *ExecMemoryAllocate(size_t bytes, uint32_t flags, uint8_t kind)
 			 * hide otherwise allocatable pages. Fall back to a page run. */
 		}
 		uint64_t state = ExecMemoryEnter();
+		if (!r->attached)
+		{
+			ExecMemoryLeave(state);
+			continue;
+		}
 		uint32_t pages = (bounded + EXEC_MEMORY_PAGE_SIZE - 1) / EXEC_MEMORY_PAGE_SIZE;
 		uint32_t page = ExecMemoryClaimPages(r, pages, MemAlignmentMask(bounded), MEM_INVALID_PAGE);
 		if (page == MEM_INVALID_PAGE) 
@@ -64,48 +82,39 @@ int ExecMemoryFree(void *p, size_t bytes, uint8_t kind)
 	if (!p) return 1;
 	if (!MemTagged(p)) return 0;
 	uint64_t address = MemAddress(p);
-	ExecMemList_t *r = ExecMemoryFindRegion(address);
-	if (!r) return 0;
+	if (address < ExecMemoryBase || address - ExecMemoryBase >= ExecMemoryBytes) return 0;
 	uint32_t page = (address - ExecMemoryBase) / EXEC_MEMORY_PAGE_SIZE;
 	MemoryPage *meta = &ExecMemoryPages[page];
-	uint8_t state = meta->state;
-	if (state == MEM_PAGE_TAIL) 
-	{ 
-		page = meta->head; 
-		meta = &ExecMemoryPages[page]; 
-		state = meta->state;
-	}
+	uint32_t route = __atomic_load_n(&meta->slab_route, __ATOMIC_ACQUIRE);
 	void *whole = NULL;
-	if (state == MEM_PAGE_SLAB) 
+	size_t span = 0;
+	if (route)
 	{
-		/* Slab frees use only the size-class lock; an emptied slab hands
-		 * its whole span back for scrubbing outside every lock. */
-		int result = ExecSlabFree(r, page, p, bytes, kind, &whole);
+		int result = ExecSlabFree(page, route, p, bytes, kind, &whole, &span);
 		if (!whole) return result;
+		page -= route & 3u;
 	}
 	else
 	{
+		/* Validation and reservation must be one transaction. A second
+		 * free must see RECLAIMING before zeroing can begin. */
 		uint64_t lock = ExecMemoryEnter();
 		if (meta->state == MEM_PAGE_HEAD &&
 			(meta->kind == kind || (kind == MEM_KIND_MEM && meta->kind == MEM_KIND_ABS)) &&
 			(kind == MEM_KIND_VEC || meta->requested == bytes) &&
 			address == ExecMemoryBase + (uint64_t)page * EXEC_MEMORY_PAGE_SIZE &&
-			MemAllocationCap(p, meta->bounded)) 
+			MemAllocationCap(p, meta->bounded))
 		{
-			whole = ExecMemoryMapPhysical(r, page, meta->count, (size_t)meta->count * EXEC_MEMORY_PAGE_SIZE);
+			span = (size_t)meta->count * EXEC_MEMORY_PAGE_SIZE;
+			whole = ExecMemoryMapPhysical(ExecMemoryFindRegion(address), page, meta->count, span);
+			if (whole) meta->state = MEM_PAGE_RECLAIMING;
 		}
 		ExecMemoryLeave(lock);
 		if (!whole) return 0;
 	}
-	{
-		uint64_t lock = ExecMemoryEnter();
-		size_t span = (size_t)meta->count * EXEC_MEMORY_PAGE_SIZE;
-		meta->state = MEM_PAGE_RECLAIMING;
-		ExecMemoryLeave(lock);
-		ExecMemoryZero(whole, span);
-		lock = ExecMemoryEnter();
-		ExecMemoryReleaseClearedPages(page);
-		ExecMemoryLeave(lock);
-	}
+	ExecMemoryZero(whole, span);
+	uint64_t lock = ExecMemoryEnter();
+	ExecMemoryReleaseClearedPages(page);
+	ExecMemoryLeave(lock);
 	return 1;
 }
