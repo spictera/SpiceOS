@@ -51,7 +51,10 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
         move(335, 95)
         command('mouse_button 1', .25)
         command('mouse_button 0', .25)
-        command('sendkey end')
+        # A click can leave the caret mid-URL until LVGL processes focus.
+        # Repeat End after its key-up so Backspace also clears the suffix.
+        command('sendkey end 40', .35)
+        command('sendkey end 40', .35)
         for _ in previous:
             command('sendkey backspace 20', .12)
         for char in url:
@@ -652,6 +655,11 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             frame = (work / 'containers.ppm').read_bytes().split(b'\n', 3)[-1]
             if bytes.fromhex('9c4cba') * 160 not in frame or bytes.fromhex('139374') * 320 not in frame:
                 raise AssertionError('Narrow and wide CSS containers did not paint their expected colors')
+            for color in ('de7524', '2168c3'):
+                pixel = bytes.fromhex(color)
+                if pixel * 200 not in frame or pixel * 201 in frame:
+                    raise AssertionError(f'Nested CSS rule failed to paint its 200px strip in {color}')
+            print('PASS: sibling nested CSS rules kept distinct declarations and parent width')
             final = containers
             print('PASS: container query selected different styles at 180px and 340px')
         plain_path = '/page/index.html'

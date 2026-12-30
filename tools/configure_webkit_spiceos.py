@@ -230,6 +230,10 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
                                cwd=staging, check=True)
                 webcore_inputs.extend((script_scope_patch, webcore/'dom/ScriptDisallowedScope.h',
                                        webcore/'dom/ContainerNode.cpp'))
+                nesting_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-css-nesting.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', nesting_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((nesting_patch, webcore/'css/parser/CSSParser.h'))
                 parser_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-parser-resume.patch'
                 subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', parser_patch],
                                cwd=staging, check=True)

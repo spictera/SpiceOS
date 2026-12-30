@@ -253,9 +253,13 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
     routes['/containers'] = ('text/html; charset=utf-8',
                              b'<!doctype html><style>body{margin:0}section{container-type:inline-size}'
                              b'div{height:60px;background:#9c4cba}'
-                             b'@container (min-width:250px){div{background:#139374}}</style>'
+                             b'@container (min-width:250px){div{background:#139374}}'
+                             b'aside{width:200px;& > span{display:block;height:20px;'
+                             b'background:#de7524}& > b{display:block;height:20px;'
+                             b'background:#2168c3}}</style>'
                              b'<section style="width:180px"><div></div></section>'
-                             b'<section style="width:340px"><div></div></section>')
+                             b'<section style="width:340px"><div></div></section>'
+                             b'<aside><span></span><b></b></aside>')
     routes['/feed'] = ('text/html; charset=utf-8',
                        b'<!doctype html><style>body{margin:0}article{height:320px}'
                        b'article div{height:160px;background:#18ad76}'
