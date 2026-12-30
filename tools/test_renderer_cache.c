@@ -6,6 +6,24 @@
 #include <string.h>
 #include "../apps/browser/webkit/RendererFill.h"
 
+#include "../apps/browser/webkit/RendererCopy.h"
+
+static void TestRendererCopy(void)
+{
+	_Alignas(16) unsigned char src[288], actual[288], expected[288];
+	for (size_t i = 0; i < sizeof src; ++i)
+		src[i] = (unsigned char)(i * 73);
+	for (size_t from = 0; from < 16; ++from)
+		for (size_t to = 0; to < 16; ++to)
+			for (size_t n = 0; n <= 256; ++n) {
+				memset(actual, 0x5a, sizeof actual);
+				memset(expected, 0x5a, sizeof expected);
+				memcpy(expected + to, src + from, n);
+				assert(RendererCopy(actual + to, src + from, n) == actual + to);
+				assert(!memcmp(actual, expected, sizeof actual));
+			}
+}
+
 static void TestRendererFill(void)
 {
 	_Alignas(16) unsigned char actual[1056], expected[1056];
@@ -67,6 +85,7 @@ static void *Worker(void *unused)
 
 int main(void)
 {
+	TestRendererCopy();
 	TestRendererFill();
 	// No two request sizes may share a bin, even on the sparse tail.
 	unsigned bins = 0;

@@ -4,6 +4,20 @@ import time
 import threading
 
 
+def check_parallel_sharing(trace):
+    # This fixture delivers only small CSS and script bodies. Compare the
+    # queue's payload total with bytes adopted by WebCore for this page.
+    lines = trace.splitlines()
+    deliveries = [dict(item.split('=', 1) for item in line.split()[3:])
+                  for line in lines if line.startswith('WebCore delivery ')]
+    profiles = [line for line in lines if line.startswith('WebCore profile ') and 'shared_bytes=' in line]
+    if deliveries and profiles:
+        received = sum(int(row['bytes']) for row in deliveries)
+        shared = sum(int(line.split('shared_bytes=')[1].split()[0]) for line in profiles)
+        if not received or shared != received:
+            raise AssertionError(f'WebCore shared {shared} of {received} parallel response bytes')
+
+
 def check_live_frame(path):
     # Inspect the content area in the 640x480 guest, excluding the chrome
     # and scrollbar. A successful paint marker alone can cover a blank page.
@@ -327,6 +341,7 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             if (int(counts['submitted']) != expected or int(counts['completed']) != expected
                     or int(counts['failed']) or int(counts['discarded'])):
                 raise AssertionError(f'Expected two demand completions plus joined prefetches: {counts}')
+            check_parallel_sharing(trace)
             if 'WebCore speculative started=7 reused=7 ' not in trace:
                 raise AssertionError(f'Parallel resources were not all reused: {trace[-800:]}')
             time.sleep(1)
