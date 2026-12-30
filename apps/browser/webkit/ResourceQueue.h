@@ -29,8 +29,7 @@ class ResourceQueue {
 		{
 			unsigned index = static_cast<unsigned>(&slot - slots) + 1;
 			slot.next = __atomic_load_n(&replies, __ATOMIC_RELAXED);
-			while (!__atomic_compare_exchange_n(&replies, &slot.next, index, true,
-				__ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) { }
+			while (!__atomic_compare_exchange_n(&replies, &slot.next, index, true, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) { }
 		}
 
 		unsigned takeReplies()
@@ -94,6 +93,7 @@ class ResourceQueue {
 		void* handle = nullptr;
 		SpiceFetchComplete finish = nullptr;
 		bool image = false;
+		unsigned order = 0;
 		NavigationBudget::Fetch* prefetch = nullptr;
 	};
 	Receiver receivers[capacity];
@@ -104,11 +104,10 @@ class ResourceQueue {
 	struct Waiting {
 		Receiver receiver;
 		char url[HTTP_URL_SIZE];
-		unsigned order;
 		bool deferred;
 	};
 	std::unique_ptr<Waiting[]> backlog;
-	unsigned waitingCount = 0, queuedTotal = 0, overflow = 0;
+	unsigned waitingCount = 0, queuedTotal = 0, overflow = 0, promoted = 0;
 
 	// Only the renderer touches receivers. NavigationBudget retains the
 	// speculative batch until after this queue has released its handles.
@@ -119,6 +118,10 @@ class ResourceQueue {
 	NavigationBudget& budget;
 	unsigned pending = 0, submitted = 0, completed = 0, reported = 0;
 	unsigned long waitedTotal = 0;
+#ifdef SPICEOS_COMPLETION_PROFILE
+	unsigned long deliveryMs = 0, slowestMs = 0;
+	unsigned slowestStatus = 0;
+#endif
 	bool viewportReady = false;
 	unsigned pendingImages = 0, deferredImages = 0;
 	unsigned images = 0, failed = 0, unsupported = 0, timedOut = 0;
@@ -241,6 +244,30 @@ class ResourceQueue {
 		}
 	}
 
+	// Workers can only prioritize requests already in the response pool.
+	// Reclaim an unclaimed image from the end of their scan, keeping its
+	// original queue order. A worker that won the claim keeps its transfer.
+	bool promote(Waiting& displaced, const char* url, Receiver receiver)
+	{
+		for (unsigned i = capacity; i--;) 
+		{
+			auto& slot = pool->slots[i];
+			if (__atomic_load_n(&slot.state, __ATOMIC_RELAXED) != PendingImage)
+				continue;
+			unsigned expected = PendingImage;
+			if (!__atomic_compare_exchange_n(&slot.state, &expected, Empty, false,
+				__ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+				continue;
+			displaced.receiver = receivers[i];
+			strcpy(displaced.url, slot.url);
+			displaced.deferred = false;
+			activate(i, url, receiver, false);
+			++promoted;
+			return true;
+		}
+		return false;
+	}
+
 	void refill(unsigned i)
 	{
 		if (!waitingCount || cancelled())
@@ -252,7 +279,7 @@ class ResourceQueue {
 			auto& item = backlog[j];
 			if (!item.receiver.finish) continue;
 			if (!next || (next->receiver.image && !item.receiver.image)
-				|| (next->receiver.image == item.receiver.image && item.order < next->order))
+				|| (next->receiver.image == item.receiver.image && item.receiver.order < next->receiver.order))
 				next = &item;
 		}
 		activate(i, next->url, next->receiver, next->deferred);
@@ -286,7 +313,7 @@ class ResourceQueue {
 			pool = new (std::nothrow) Pool;
 		if (!pool)
 			return false;
-		Receiver receiver { handle, finish, image, prefetch };
+		Receiver receiver { handle, finish, image, submitted, prefetch };
 		if (pending >= capacity) 
 		{
 			if (!backlog)
@@ -299,10 +326,14 @@ class ResourceQueue {
 			unsigned i = 0;
 			while (backlog[i].receiver.finish) ++i;
 			auto& item = backlog[i];
-			item.receiver = receiver;
-			strcpy(item.url, url);
-			item.order = submitted;
-			item.deferred = defer;
+			if (image || !pendingImages || !promote(item, url, receiver)) 
+			{
+				item.receiver = receiver;
+				strcpy(item.url, url);
+				item.deferred = defer;
+			} 
+			else if (!prefetch)
+				schedule();
 			++waitingCount;
 			++queuedTotal;
 		} 
@@ -367,10 +398,17 @@ public:
 	ResourceQueue(const ResourceQueue&) = delete;
 	ResourceQueue& operator=(const ResourceQueue&) = delete;
 
+#ifdef SPICEOS_COMPLETION_PROFILE
+	void reportDelivery() const
+	{
+		printf("WebCore parser replies=%u delivery_ms=%lu slowest_ms=%lu slowest_http=%u\n",
+			completed, deliveryMs, slowestMs, slowestStatus);
+	}
+#endif
 	void reportBacklog() const
 	{
-		printf("WebCore queue pending=%u waiting=%u queued=%u overflow=%u joined=%u images=%u\n",
-			pending, waitingCount, queuedTotal, overflow, joined, pendingImages);
+		printf("WebCore queue pending=%u waiting=%u queued=%u overflow=%u joined=%u images=%u promoted=%u\n",
+			pending, waitingCount, queuedTotal, overflow, joined, pendingImages, promoted);
 	}
 	bool hasPending() const { return pending != 0; }
 	bool onlyImages() const
@@ -452,7 +490,18 @@ public:
 				++images;
 			auto* body = slot.body;
 			slot.body = nullptr;
+#ifdef SPICEOS_COMPLETION_PROFILE
+			auto start = NavigationBudget::now();
+#endif
 			receivers[i].finish(receivers[i].handle, body, slot.status ? nullptr : &slot.result, false);
+#ifdef SPICEOS_COMPLETION_PROFILE
+			auto elapsed = NavigationBudget::now() - start;
+			deliveryMs += elapsed;
+			if (elapsed > slowestMs) {
+				slowestMs = elapsed;
+				slowestStatus = slot.status ? 0 : slot.result.status;
+			}
+#endif
 			pendingImages -= receivers[i].image;
 			receivers[i] = { };
 			__atomic_store_n(&slot.state, Empty, __ATOMIC_RELEASE);
