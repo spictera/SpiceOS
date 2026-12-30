@@ -277,6 +277,11 @@ static int DropDestination(int x,int y,char destination[64])
 
 		return 2;
 	}
+	if(dock && ContainsObject(under,dock))
+	{
+		drop_item = NULL;
+		return 3;
+	}
 	if(!ContainsObject(under,file_list))return 0;
 
 	int cx,cy;
@@ -434,7 +439,7 @@ static void DragAdvance(int x,int y)
 			lv_label_set_text_fmt(drag_count_label,"Move %u item(s)",(unsigned)count);
 			preview_count = count;
 		}
-		const char *label = !target ? "Drop onto a drawer or Trash" : target == 1 ? "Arrange in this drawer" : destination;
+		const char *label = !target ? "Drop onto a drawer or Trash" : target == 1 ? "Arrange in this drawer" : target == 3 ? "Add to toolbar" : destination;
 
 		if(strcmp(lv_label_get_text(drag_target_label),label))
 			lv_label_set_text(drag_target_label,label);
@@ -490,6 +495,15 @@ static void FinishDrag(int x,int y)
 		wb_drag_diagnostics[6] = target;
 
 		if(target == 1) ArrangeSelected(x,y);
+		else if(target == 3)
+		{
+			for(size_t i = 0;i < directory_count;i++)
+				if(directory_items[i]->selected)
+				{
+					char full[128];
+					if(FileJoin(full,path,directory_items[i]->info.name)) DockAddFile(full);
+				}
+		}
 		else if(target == 2 && strcmp(path,destination))
 		{
 			FileJob *job = SelectedOperation(FILE_OP_MOVE);

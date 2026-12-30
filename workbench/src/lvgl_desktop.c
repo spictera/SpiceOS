@@ -1696,6 +1696,7 @@ static const lv_image_dsc_t *FileIcon(const SpiceFSFileInfo_t *entry)
 	return default_file_icons[0];
 }
 
+static void DockAddFile(const char *fullpath);
 #include "async_drawer.inc"
 #include "spice_shell.inc"
 
@@ -3188,60 +3189,71 @@ typedef struct DesktopIconAction
 } DesktopIconAction;
 
 static lv_obj_t *desktop_drag_ghost;
-static void DockDragUpdate(lv_event_t *event)
+static DesktopIconAction *desktop_drag_candidate;
+static int desk_drag_x, desk_drag_y;
+
+static void DesktopDragFinish(int dock)
 {
-	DesktopIconAction *action = lv_event_get_user_data(event);
-	lv_event_code_t code = lv_event_get_code(event);
+	DesktopIconAction *action = desktop_drag_candidate;
+	if (action && action->dragging && dock)
+		DockAddTile(action->name, action->icon, action->callback,
+			ScreenWidth() >= 1000 && ScreenHeight() >= 600);
+	if (desktop_drag_ghost)
+	{
+		lv_obj_delete(desktop_drag_ghost);
+		desktop_drag_ghost = NULL;
+	}
+	if (action) action->dragging = 0;
+	desktop_drag_candidate = NULL;
+	if (dock) WB_LVGLRequestFrame();
+}
+
+static void DesktopDragPoll(lv_timer_t *timer)
+{
+	(void)timer;
+	DesktopIconAction *action = desktop_drag_candidate;
+	if (!action) return;
 	int x, y, down;
 	WB_LVGLPointer(&x, &y, &down);
-	if (code == LV_EVENT_PRESSED)
+	if (!down)
 	{
-		action->drag_start_x = x;
-		action->drag_start_y = y;
-		action->dragging = 0;
+		DesktopDragFinish(action->dragging && DockIndexUnder(x, y) >= 0);
+		return;
 	}
-	else if (code == LV_EVENT_PRESSING)
+	if (!action->dragging)
 	{
-		if (!action->dragging && (x - action->drag_start_x) * (x - action->drag_start_x)
-			+ (y - action->drag_start_y) * (y - action->drag_start_y) > 100)
-		{
-			action->dragging = 1;
-			if (!desktop_drag_ghost)
-			{
-				desktop_drag_ghost = Box(lv_layer_top(), 64, 64, 0x26304a);
-				lv_obj_set_style_radius(desktop_drag_ghost, 8, 0);
-				lv_obj_set_style_opa(desktop_drag_ghost, LV_OPA_70, 0);
-				lv_obj_remove_flag(desktop_drag_ghost, LV_OBJ_FLAG_CLICKABLE);
-				lv_obj_t *img = lv_image_create(desktop_drag_ghost);
-				lv_image_set_src(img, action->icon);
-				lv_image_set_scale(img, 224);
-				lv_obj_center(img);
-			}
-		}
-		if (action->dragging && desktop_drag_ghost)
-		{
-			lv_obj_set_pos(desktop_drag_ghost, x - 32, y - 32);
-			lv_obj_move_foreground(desktop_drag_ghost);
-			if (DockIndexUnder(x, y) >= 0)
-				lv_obj_set_style_bg_color(desktop_drag_ghost, lv_color_hex(0x287c38), 0);
-			else
-				lv_obj_set_style_bg_color(desktop_drag_ghost, lv_color_hex(0x26304a), 0);
-			WB_LVGLRequestFrame();
-		}
+		int dx = x - desk_drag_x, dy = y - desk_drag_y;
+		if (dx * dx + dy * dy < 100) return;
+		action->dragging = 1;
+		desktop_drag_ghost = Box(lv_layer_top(), 64, 64, 0x26304a);
+		lv_obj_set_style_radius(desktop_drag_ghost, 8, 0);
+		lv_obj_set_style_opa(desktop_drag_ghost, LV_OPA_70, 0);
+		lv_obj_remove_flag(desktop_drag_ghost, LV_OBJ_FLAG_CLICKABLE);
+		lv_obj_t *img = lv_image_create(desktop_drag_ghost);
+		lv_image_set_src(img, action->icon);
+		lv_image_set_scale(img, 224);
+		lv_obj_center(img);
 	}
-	else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST)
+	if (desktop_drag_ghost)
 	{
-		int dock = action->dragging && code == LV_EVENT_RELEASED && DockIndexUnder(x, y) >= 0;
-		if (dock)
-			DockAddTile(action->name, action->icon, action->callback, ScreenWidth() >= 1000 && ScreenHeight() >= 600);
-		if (desktop_drag_ghost)
-		{
-			lv_obj_delete(desktop_drag_ghost);
-			desktop_drag_ghost = NULL;
-		}
-		action->dragging = 0;
-		if (dock) WB_LVGLRequestFrame();
+		lv_obj_set_pos(desktop_drag_ghost, x - 32, y - 32);
+		lv_obj_move_foreground(desktop_drag_ghost);
+		lv_obj_set_style_bg_color(desktop_drag_ghost,
+			lv_color_hex(DockIndexUnder(x, y) >= 0 ? 0x287c38 : 0x26304a), 0);
+		WB_LVGLRequestFrame();
 	}
+}
+
+static void DesktopDragStart(lv_event_t *event)
+{
+	DesktopIconAction *action = lv_event_get_user_data(event);
+	int x, y, down;
+	WB_LVGLPointer(&x, &y, &down);
+	if (!down) return;
+	desktop_drag_candidate = action;
+	desk_drag_x = x;
+	desk_drag_y = y;
+	action->dragging = 0;
 }
 
 static void DesktopIconClick(lv_event_t *event)
@@ -3282,10 +3294,7 @@ static lv_obj_t *DesktopIcon(const char *text, const lv_image_dsc_t *source, int
 	{
 		*action = (DesktopIconAction) {.callback = callback, .name = text, .icon = source};
 		lv_obj_add_event_cb(o,DesktopIconClick,LV_EVENT_CLICKED,action);
-		lv_obj_add_event_cb(o,DockDragUpdate,LV_EVENT_PRESSED,action);
-		lv_obj_add_event_cb(o,DockDragUpdate,LV_EVENT_PRESSING,action);
-		lv_obj_add_event_cb(o,DockDragUpdate,LV_EVENT_RELEASED,action);
-		lv_obj_add_event_cb(o,DockDragUpdate,LV_EVENT_PRESS_LOST,action);
+		lv_obj_add_event_cb(o,DesktopDragStart,LV_EVENT_PRESSED,action);
 	}
 	return o;
 }
@@ -3439,6 +3448,25 @@ static void DockHoverTick(lv_timer_t *timer)
 	else DockHoverClear();
 }
 
+static void DockRelayout(void)
+{
+	if (!dock || !dock_count) return;
+	int total = lv_obj_get_width(dock) - 12 - 4 * (int)(dock_count - 1);
+	if (total <= 0) return;
+	int width = total / (int)dock_count;
+	if (width > 92) width = 92;
+	if (width < 40) width = 40;
+	for (unsigned i = 0; i < dock_count; i++)
+	{
+		lv_obj_t *tile = dock_entries[i].obj;
+		if (!tile) continue;
+		lv_obj_set_width(tile, width);
+		lv_obj_t *label = lv_obj_get_child(tile, 0);
+		if (label) lv_obj_set_width(label, width - 6);
+	}
+	WB_LVGLRequestFrame();
+}
+
 static void DockRemoveAt(unsigned index)
 {
 	if (index >= dock_count) return;
@@ -3448,6 +3476,7 @@ static void DockRemoveAt(unsigned index)
 		dock_entries[i] = dock_entries[i + 1];
 	dock_count--;
 	if (obj) lv_obj_delete(obj);
+	DockRelayout();
 }
 
 static void DockMenuRemove(lv_event_t *event)
@@ -3521,6 +3550,7 @@ static void DockTile(const char *text, int width, const lv_image_dsc_t *icon, lv
 	entry->icon = icon;
 	entry->action = action;
 	lv_snprintf(entry->label, sizeof(entry->label), "%s", text);
+	DockRelayout();
 }
 
 static void DockAddTile(const char *text, const lv_image_dsc_t *icon, lv_event_cb_t action, bool wide)
@@ -3529,6 +3559,58 @@ static void DockAddTile(const char *text, const lv_image_dsc_t *icon, lv_event_c
 		if (dock_entries[i].action == action && !strcmp(dock_entries[i].label, text))
 			return; /* already in the toolbar */
 	DockTile(text, wide ? 92 : 60, icon, action, wide);
+}
+
+#define DOCK_MAX_FILE_TILES 6
+static char dock_file_paths[DOCK_MAX_FILE_TILES][64];
+static unsigned dock_file_count;
+static SpiceFSFileInfo_t dock_file_top_info;
+
+static void DockFileOpen(lv_event_t *event)
+{
+	lv_obj_t *button = lv_event_get_current_target(event);
+	const char *label = lv_label_get_text(lv_obj_get_child(button, 0));
+	for (unsigned i = 0; i < dock_file_count; i++)
+	{
+		if (strcmp(dock_file_paths[i], label)) continue;
+		char saved[64];
+		lv_strlcpy(saved, path, sizeof(saved));
+		const char *slash = strrchr(dock_file_paths[i], '/');
+		if (slash)
+		{
+			size_t n = (size_t)(slash - dock_file_paths[i]);
+			if (!n) lv_strlcpy(path, "/", sizeof(path));
+			else
+			{
+				if (n >= sizeof(path)) n = sizeof(path) - 1;
+				memcpy(path, dock_file_paths[i], n);
+				path[n] = 0;
+			}
+			memset(&dock_file_top_info, 0, sizeof(dock_file_top_info));
+			lv_strlcpy(dock_file_top_info.name, slash + 1, sizeof(dock_file_top_info.name));
+			dock_file_top_info.is_directory = 0;
+			OpenEntry(&dock_file_top_info);
+		}
+		lv_strlcpy(path, saved, sizeof(path));
+		return;
+	}
+}
+
+static void DockAddFile(const char *fullpath)
+{
+	if (!fullpath || !fullpath[0]) return;
+	for (unsigned i = 0; i < dock_file_count; i++)
+		if (!strcmp(dock_file_paths[i], fullpath)) return;
+	if (dock_file_count >= DOCK_MAX_FILE_TILES) return;
+	lv_strlcpy(dock_file_paths[dock_file_count++], fullpath, sizeof(dock_file_paths[0]));
+	const char *slash = strrchr(fullpath, '/');
+	const char *name = slash ? slash + 1 : fullpath;
+	SpiceFSFileInfo_t info;
+	memset(&info, 0, sizeof(info));
+	lv_strlcpy(info.name, name, sizeof(info.name));
+	info.is_directory = 0;
+	bool wide = ScreenWidth() >= 1000 && ScreenHeight() >= 600;
+	DockTile(name, wide ? 92 : 86, FileIcon(&info), DockFileOpen, wide);
 }
 
 static int DockIndexUnder(int32_t x, int32_t y)
@@ -3647,6 +3729,7 @@ void WB_DesktopCreate(void)
 	lv_obj_set_flex_align(dock, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_add_flag(dock, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
 	lv_timer_create(DockHoverTick, 60, NULL);
+	lv_timer_create(DesktopDragPoll, 40, NULL);
 	const char *preferences = compact_dock ? "Prefs" : "Preferences";
 	int files_width = wide ? 92 : compact_dock ? 52 : 86;
 	int notes_width = wide ? 92 : compact_dock ? 52 : 86;
