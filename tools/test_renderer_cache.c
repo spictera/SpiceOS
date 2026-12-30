@@ -4,6 +4,24 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../apps/browser/webkit/RendererFill.h"
+
+static void TestRendererFill(void)
+{
+	_Alignas(16) unsigned char actual[1056], expected[1056];
+	const int values[] = {0, 0x7f, -1, 0x1234, -257};
+	for (size_t i = 0; i < sizeof values / sizeof *values; ++i) {
+		for (size_t offset = 0; offset < 16; ++offset) {
+			for (size_t length = 0; length <= 1024; ++length) {
+				memset(actual, 0x5a, sizeof actual);
+				memset(expected, 0x5a, sizeof expected);
+				memset(expected + offset, values[i], length);
+				assert(RendererFill(actual + offset, values[i], length) == actual + offset);
+				assert(!memcmp(actual, expected, sizeof actual));
+			}
+		}
+	}
+}
 
 static _Atomic unsigned live;
 static unsigned limit = 10000;
@@ -49,6 +67,7 @@ static void *Worker(void *unused)
 
 int main(void)
 {
+	TestRendererFill();
 	// No two request sizes may share a bin, even on the sparse tail.
 	unsigned bins = 0;
 	for (size_t size = 0; size <= 2048; ++size) {

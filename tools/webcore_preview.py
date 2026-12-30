@@ -192,21 +192,28 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
                     raise AssertionError('No visible page content while the WebP request was blocked')
                 if expired.is_set() or bytes.fromhex('e42a96') * 50 in pixels:
                     raise AssertionError('WebP was released before the initial content appeared')
+                # This solid strip sits above both images and never moves.
+                # A replacement frame must retain it at the same position.
+                strip = bytes.fromhex('43a054') * 120
+                strip_offset = pixels.index(strip)
             finally:
                 release.set()
             until = min(deadline, time.monotonic() + 60)
             while time.monotonic() < until:
                 command(f'screendump "{work}/updated.ppm"', 1)
                 pixels = (work / 'updated.ppm').read_bytes().split(b'\n', 3)[-1]
-                if all(bytes.fromhex(rgb) * 50 in pixels for rgb in ('e42a96', '178dba')):
+                if not pixels.startswith(strip, strip_offset):
+                    raise AssertionError('Static content disappeared during the image repaint')
+                if all(bytes.fromhex(rgb) * 50 in pixels for rgb in ('e42a96', '178dba', 'edaa27')):
                     break
             else:
                 raise AssertionError(f'Late image repaint failed, requests={requests}')
-            if requests.count('/pink.webp') != 1 or requests.count('/blue.gif') != 1:
+            images = ['/pink.webp', '/blue.gif', '/amber.gif'] + [f'/small{i}.gif' for i in range(1, 5)]
+            if any(requests.count(path) != 1 for path in images):
                 raise AssertionError(f'Unexpected image requests={requests}')
             if '/unsupported.woff' in requests or 'reason=unsupported transport' not in serial.read_text(errors='replace'):
                 raise AssertionError(f'Expected font fallback without an unsupported fetch, requests={requests}')
-            print('PASS: first paint before WebP reply, then WebP and GIF visible without reload')
+            print('PASS: first paint before WebP reply, then WebP and seventh image visible without reload')
         return
     if early_frame:
         wait_for('networking.service: DHCP address acquired')

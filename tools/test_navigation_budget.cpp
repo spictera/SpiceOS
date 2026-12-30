@@ -34,6 +34,7 @@ extern "C" void spiceOSFetchFree(void* body)
 SpiceFetchEnqueue spiceOSFetchEnqueue;
 static std::atomic<bool> slowStarted, releaseSlow;
 static std::atomic<unsigned> priorityOrder;
+static std::atomic<unsigned> displacedFetches;
 static pthread_t renderer;
 static unsigned demand, callbacks, discarded;
 static unsigned prefetched;
@@ -81,6 +82,8 @@ extern "C" int __real_spiceOSFetchURL(const char* url, char** body, HttpResult* 
 			assert(priorityOrder.fetch_add(1) == 0);
 		if (strstr(url, "fast-image"))
 			assert(priorityOrder.fetch_add(1) == 1);
+		if (strstr(url, "fast-displaced"))
+			++displacedFetches;
 		result->status = 200;
 		*body = strdup("fast");
 		return HTTP_OK;
@@ -434,4 +437,43 @@ int main()
 		assert(budget.spent == NavigationBudget::resourceLimitMs);
 	}
 
+	// Even when every slot is an image, the next worker must see a
+	// blocking sheet before starting another image. Keep the first
+	// transfer in flight and verify that the displaced image survives.
+	for (bool progressive : {false, true}) {
+		while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE)) usleep(1000);
+		session.progressive = progressive;
+		displacedFetches = 0;
+		NavigationBudget budget(&session);
+		ResourceQueue queue(budget, false);
+		constexpr unsigned reserved = NavigationBudget::maxFetches - 1;
+		unsigned before = callbacks;
+		priorityOrder = 0;
+		slowStarted = releaseSlow = false;
+		__atomic_store_n(&NavigationBudget::running, reserved, __ATOMIC_RELEASE);
+		assert(spiceOSFetchEnqueue("http://example.test/async-slow", &session, received, 1));
+		while (!slowStarted) usleep(1000);
+		assert(spiceOSFetchEnqueue("http://example.test/fast-image", &session, received, 1));
+		for (unsigned i = 2; i < 63; ++i)
+			assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received, 1));
+		assert(spiceOSFetchEnqueue("http://example.test/fast-displaced", &session, received, 1));
+		assert(spiceOSFetchEnqueue("http://example.test/fast-sheet", &session, received, 0));
+		releaseSlow = true;
+		while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE) != reserved) usleep(1000);
+		__atomic_store_n(&NavigationBudget::running, 0, __ATOMIC_RELEASE);
+		assert(priorityOrder == 2);
+		if (progressive) {
+			// The promoted stylesheet and 63 original images have replied.
+			// The displaced image takes the first newly available slot.
+			queue.pump();
+			assert(callbacks == before + 64 && queue.onlyImages());
+			while (queue.hasPending()) {
+				while (!queue.needsRefresh()) usleep(1000);
+				queue.refresh();
+			}
+		} else
+			assert(queue.settle() == 65);
+		assert(callbacks == before + 65 && !queue.hasPending());
+		assert(displacedFetches == 1);
+	}
 }

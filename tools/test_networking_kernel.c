@@ -1,5 +1,7 @@
 #include "libraries/network_library.h"
 #include "libraries/device_library.h"
+#include "services/service_internal.h"
+#include "services/notification.h"
 #include <devices/virtio.block/block.h>
 #include <exec/execbase.h>
 #include <proto/exec.h>
@@ -83,8 +85,33 @@ static int DriverMappings(void)
     uart_puts("NETWORK TEST: automatic driver bindings and canonical/legacy/physical block I/O passed\r\n");
     return 1;
 }
+static int CheckServiceLookups(void)
+{
+    Service_t *fs = FindService("filesystem.service");
+    Service_t *net = FindService("networking.service");
+    Service_t *notifications = FindService(NOTIFICATION_SERVICE_NAME);
+    CHECK(fs && net && notifications && fs != net && net != notifications && fs != notifications);
+    CHECK(fs->port && net->port && notifications->port);
+    for (unsigned i = 0; i < 4096; ++i) {
+        CHECK(FindService("filesystem.service") == fs);
+        CHECK(FindService("networking.service") == net);
+        CHECK(FindService(NOTIFICATION_SERVICE_NAME) == notifications);
+    }
+    return 1;
+}
+
 static int Run(void)
 {
+    static Service_t temporary = { .name = "registry-test.service" };
+    static Service_t duplicate = { .name = "filesystem.service" };
+    CHECK(CheckServiceLookups());
+    CHECK(!FindService(NULL) && !FindService(temporary.name));
+    CHECK(ServiceRegistryAdd(&duplicate) == SERVICE_EEXIST);
+    CHECK(ServiceRegistryAdd(&temporary) == SERVICE_OK);
+    CHECK(FindService(temporary.name) == &temporary);
+    ServiceRegistryRemove(&temporary);
+    CHECK(!FindService(temporary.name));
+    uart_puts("NETWORK TEST: service lookups and startup rollback passed\r\n");
     CHECK(DriverMappings());
     network=(NetworkLibrary_t *)OpenLibrary(NETWORK_LIBRARY_NAME,NETWORK_LIBRARY_VERSION);
     CHECK(network);
@@ -160,6 +187,7 @@ void NetworkSelfTestTask(void)
 
 static int OtherClient(void)
 {
+    CHECK(CheckServiceLookups());
     while(__atomic_load_n(&other_stage,__ATOMIC_ACQUIRE)==0)WaitWord(&other_stage,0);
     __asm__ volatile("fence rw,rw":::"memory");
     NetworkLibrary_t *lib=(NetworkLibrary_t *)OpenLibrary(NETWORK_LIBRARY_NAME,NETWORK_LIBRARY_VERSION);

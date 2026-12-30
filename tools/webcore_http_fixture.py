@@ -267,11 +267,21 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
         b'body{font-family:Remote,sans-serif}</style><body>'
         b'<div style="width:240px;height:20px;background:#43a054"></div>'
         b'<img width="120" height="80" src="/pink.webp">'
-        b'<img width="120" height="80" src="/blue.gif"><p>Font fallback</p>')
+        b'<img width="120" height="80" src="/blue.gif">'
+        b'<img width="8" height="8" src="/small1.gif">'
+        b'<img width="8" height="8" src="/small2.gif">'
+        b'<img width="8" height="8" src="/small3.gif">'
+        b'<img width="8" height="8" src="/small4.gif">'
+        b'<img width="80" height="80" src="/amber.gif"><p>Font fallback</p>')
     routes['/pink.webp'] = ('image/webp', bytes.fromhex(
         '524946461e000000574542505650384c110000002f07c0010007509592d7b2ff8188e87f0000'))
     routes['/blue.gif'] = ('image/gif', bytes.fromhex(
         '47494638376108000800810000178dba0000000000000000002c000000000800080000080f0001081c48b0a0c18308132a4c1810003b'))
+    # A seventh distinct image exceeds the six HTTP workers.
+    for i in range(1, 5):
+        routes[f'/small{i}.gif'] = routes['/blue.gif']
+    routes['/amber.gif'] = ('image/gif', routes['/blue.gif'][1].replace(
+        bytes.fromhex('178dba'), bytes.fromhex('edaa27'), 1))
     routes['/page/style.css'] = routes['/probe/style.css']
     routes['/page/image.png'] = routes['/probe/image.png']
 
