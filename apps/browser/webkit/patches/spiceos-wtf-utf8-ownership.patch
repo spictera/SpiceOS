@@ -1,0 +1,62 @@
+--- a/Source/WTF/wtf/text/StringImpl.cpp
++++ b/Source/WTF/wtf/text/StringImpl.cpp
+@@ -281,8 +281,24 @@
+     // We are observing some clients changing the string content while converting!
+     // This makes it impossible to use utf16_length_from_utf8 & convert_valid_utf8_to_utf16le
+     // because of TOCTOU issue. For now, we use pre-allocated Vector (with maximally possible length)
+     // and use convert_utf8_to_utf16 instead.
++    // Keep the inline path for short strings. For larger inputs the
++    // validated result can take ownership of the conversion buffer.
++    if (inputLength > 1024 && isValidLength<char16_t>(inputLength)) {
++        StringBuffer<char16_t> output(static_cast<unsigned>(inputLength));
++        size_t written = simdutf::convert_utf8_to_utf16(codeUnits, output.span());
++        if (!written)
++            return nullptr;
++        RELEASE_ASSERT_WITH_SECURITY_IMPLICATION(written <= inputLength);
++        output.shrink(static_cast<unsigned>(written));
++        // shrink changes the logical length only. Compact unusually
++        // multibyte-heavy strings instead of retaining excess storage.
++        if (inputLength - written > inputLength / 4)
++            return create(output.span());
++        return adopt(WTF::move(output));
++    }
++
+     Vector<char16_t, 1024> buffer(inputLength);
+     size_t written = simdutf::convert_utf8_to_utf16(codeUnits, buffer.mutableSpan());
+     if (!written)
+         return nullptr;
+--- a/Source/WTF/wtf/simdutf/simdutf_impl.h
++++ b/Source/WTF/wtf/simdutf/simdutf_impl.h
+@@ -4228,8 +4228,22 @@
+                                    char16_t *utf16_output) {
+   size_t pos = 0;
+   char16_t *start{utf16_output};
+   while (pos < len) {
++#if defined(__SPICEOS__)
++    // With -fno-builtin each 16-byte probe calls memcpy twice and
++    // rereads the input. Widen ASCII directly, including short tails.
++    while (pos < len) {
++      uint8_t byte = data[pos];
++      if (byte >= 0x80)
++        break;
++      *utf16_output++ = match_system(big_endian) ? char16_t(byte)
++                                                : char16_t(u16_swap_bytes(byte));
++      ++pos;
++    }
++    if (pos == len)
++      break;
++#else
+ #if SIMDUTF_CPLUSPLUS23
+     if !consteval
+ #endif
+     // try to convert the next block of 16 ASCII bytes
+@@ -4253,8 +4267,9 @@
+         }
+       }
+     }
+ 
++#endif
+     uint8_t leading_byte = data[pos]; // leading byte
+     if (leading_byte < 0b10000000) {
+       // converting one ASCII byte !!!
+       *utf16_output++ = !match_system(big_endian)
