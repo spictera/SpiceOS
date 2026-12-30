@@ -811,7 +811,7 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 		r.io = &stream;
 		e = BrowserGzipStream(&stream,ReadCompressed,&cursor,&body,&cap,&result->length);
 		if(e)return e;
-		if(memchr(body,0,result->length))return HTTP_ECONTENT;
+		if(!script && !binary && !io->image && !io->font && memchr(body,0,result->length))return HTTP_ECONTENT;
 		if(persistent && cursor.finished && r.pos == r.end)
 			io->recycle(io->context,url);
 		return HTTP_OK;
@@ -842,16 +842,12 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 				(void)Reserve(io,0,&body,&cap,hint);
 		}
 		size_t decoded = 0;
-		for(;;)
+		e = BrowserGzipDecode(received,result->length,body,cap,&decoded);
+		if(e == HTTP_ELIMIT && io->reserve && cap < SIZE_MAX-1)
 		{
-			e = BrowserGzipDecode(received,result->length,body,cap,&decoded);
-
-			if(e != HTTP_ELIMIT) break;
-			if(cap == SIZE_MAX-1) return HTTP_ELIMIT;
-
 			e = Reserve(io,0,&body,&cap,cap+1);
-
-			if(e)return e;
+			if(!e)
+				e = BrowserGzipDecodeGrow(io,received,result->length,&body,&cap,&decoded);
 		}
 		if(e)return e;
 

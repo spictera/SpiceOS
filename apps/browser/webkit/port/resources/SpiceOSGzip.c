@@ -17,7 +17,7 @@ typedef struct {
  * read error (stored in source.error). */
 static int Refill(z_streamp strm, Source *source)
 {
-	if (!source)
+	if (!source || !source->read)
 		return 0;
 	int n = source->read(source->context);
 	if (n <= 0)
@@ -132,6 +132,23 @@ int BrowserGzipDecode(const void *input, size_t length, void *output, size_t lim
 	strm.avail_in = (uInt)length;
 	char *body = output;
 	int e = Decode(&strm, NULL, &body, &limit, written);
+	inflateEnd(&strm);
+	return e;
+}
+
+int BrowserGzipDecodeGrow(const HttpTransport *io, const void *input, size_t length, char **body, size_t *limit, size_t *written)
+{
+	*written = 0;
+	if (!input || length < 18)
+		return HTTP_EGZIP;
+	Source source = {io, NULL, NULL, 0};
+	z_stream strm;
+	memset(&strm, 0, sizeof(strm));
+	if (inflateInit2(&strm, 16 + MAX_WBITS) != Z_OK)
+		return HTTP_EGZIP;
+	strm.next_in = (Bytef *)input;
+	strm.avail_in = (uInt)length;
+	int e = Decode(&strm, io && io->reserve ? &source : NULL, body, limit, written);
 	inflateEnd(&strm);
 	return e;
 }

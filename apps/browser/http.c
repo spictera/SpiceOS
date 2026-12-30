@@ -114,13 +114,28 @@ static int ReadBody(Reader *r,char *out,size_t bytes)
 {
 	while(bytes)
 	{
-		if(!Buffered(r)) return r->error ? r->error : HTTP_EPROTOCOL;
-		size_t n = r->end - r->pos;
-		if(n > bytes)n = bytes;
-		memcpy(out,r->bytes + r->pos,n);
-		r->pos += n;
-		out += n;
-		bytes -= n;
+		/* Read large body ranges straight into their reserved destination.
+		 * Keep the 2 KiB buffer for headers and small chunk boundaries. */
+		if(r->pos == r->end && bytes >= sizeof(r->bytes))
+		{
+			size_t request = bytes < 16384 ? bytes : 16384;
+			int n = r->io->read(r->io->context,out,request);
+			if(n < 0)return n;
+			if(!n)return HTTP_EPROTOCOL;
+			if((size_t)n > request)return HTTP_EIO;
+			out += n;
+			bytes -= n;
+		}
+		else
+		{
+			if(!Buffered(r)) return r->error ? r->error : HTTP_EPROTOCOL;
+			size_t n = r->end - r->pos;
+			if(n > bytes)n = bytes;
+			memcpy(out,r->bytes + r->pos,n);
+			r->pos += n;
+			out += n;
+			bytes -= n;
+		}
 	}
 	return 0;
 }

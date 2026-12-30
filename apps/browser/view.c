@@ -1390,18 +1390,16 @@ static void WebCoreInlineStylesheet(const char *css,size_t css_length)
 	size_t suffix = strlen(end + 1);
 	const char open[] = "<style>";
 	const char close[] = "</style>";
-	size_t total = prefix + sizeof(open) - 1 + css_length + sizeof(close) - 1 + suffix;
+	size_t inserted = sizeof(open) - 1 + css_length + sizeof(close) - 1;
+	size_t total = prefix + inserted + suffix;
 
-	if(total >= sizeof(source))return;
+	if(total >= sizeof(source) || total >= sizeof(session->html))return;
 
-	size_t used = 0;
-	memcpy(source,html,prefix);used+=prefix;
-	memcpy(source+used,open,sizeof(open)-1);used+=sizeof(open)-1;
-	memcpy(source+used,css,css_length);used+=css_length;
-	memcpy(source+used,close,sizeof(close)-1);used+=sizeof(close)-1;
-	memcpy(source+used,end+1,suffix+1);used+=suffix+1;
-
-	if(used <= sizeof(session->html))memcpy(session->html,source,used);
+	char *target = session->html + prefix;
+	memmove(target + inserted,end + 1,suffix + 1);
+	memcpy(target,open,sizeof(open) - 1);
+	memcpy(target + sizeof(open) - 1,css,css_length);
+	memcpy(target + sizeof(open) - 1 + css_length,close,sizeof(close) - 1);
 }
 
 static int WebCoreFindScript(const char *html,char resolved[HTTP_URL_SIZE])
@@ -1467,18 +1465,16 @@ static void WebCoreInlineScript(const char *javascript,size_t javascript_length)
 		const char close[] = "</script>";
 		size_t prefix = (size_t)(script-session->html);
 		size_t suffix = strlen(closing);
-		size_t total = prefix+sizeof(open)-1+javascript_length+sizeof(close)-1+suffix;
+		size_t inserted = sizeof(open) - 1 + javascript_length + sizeof(close) - 1;
+		size_t total = prefix + inserted + suffix;
 
-		if(total >= sizeof(source))return;
+		if(total >= sizeof(source) || total >= sizeof(session->html))return;
 
-		size_t used = 0;
-		memcpy(source,session->html,prefix);used+=prefix;
-		memcpy(source+used,open,sizeof(open)-1);used+=sizeof(open)-1;
-		memcpy(source+used,javascript,javascript_length);used+=javascript_length;
-		memcpy(source+used,close,sizeof(close)-1);used+=sizeof(close)-1;
-		memcpy(source+used,closing,suffix+1);used+=suffix+1;
-
-		if(used<=sizeof(session->html))memcpy(session->html,source,used);
+		char *target = session->html + prefix;
+		memmove(target + inserted,closing,suffix + 1);
+		memcpy(target,open,sizeof(open) - 1);
+		memcpy(target + sizeof(open) - 1,javascript,javascript_length);
+		memcpy(target + sizeof(open) - 1 + javascript_length,close,sizeof(close) - 1);
 
 		return;
 	}
