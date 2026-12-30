@@ -141,8 +141,9 @@ the renderer reserves a reply slot and returns to parsing. Parser checkpoints
 and idle polls transfer the validated body exactly once. Workers retain
 only the native batch, so navigating away can release WebCore handles
 while a fetch is still running. A ready hit can still complete immediately.
-Explicit synchronous API calls and a full reply queue retain the bounded
-fallback path. The parser can also wait for blocking resources at completion.
+Explicit synchronous API calls and requests that exhaust both the response
+pool and waiting list retain the fallback path. The parser can also wait
+for blocking resources at completion.
 
 The `joined` field in `WebCore async` counts prefetched responses delivered
 through the reply queue. These are included in both queue completions and
@@ -238,7 +239,7 @@ caller waits for the matching reply before reusing the request. TCP still
 copies from its receive ring, and TLS and gzip process the bytes. The
 renderer's gzip decoder uses zlib's table-driven inflate; uzlib's
 bit-by-bit decoder dominated subresource CPU on the emulated guest. Up to
-six workers fetch speculative resources while WebCore initializes its
+six workers fetch speculative resources after WebCore initializes its
 frame. WebCore takes ownership of each response after its worker publishes completion. DOM,
 style, layout and Cairo painting stay on the renderer task.
 
@@ -246,6 +247,12 @@ During HTML insertion, ResourceHandle submits ordinary HTTP(S) loads to
 a 64-slot queue. Workers claim slots atomically and perform the native
 fetch and decompression. The renderer retains each WebCore handle, checks
 completed slots after each writer call, and delivers callbacks there.
+When the pool fills, a renderer-owned list can hold 128 more requests.
+It stores URLs and callback metadata without reserving response buffers.
+Each completed slot admits another request, preferring non-image loads
+and preserving arrival order within each priority. The queue logs the
+current waiting count, cumulative admissions (`queued`) and requests that
+could not enter the waiting list (`overflow`).
 The queue shares the prefetch worker count. Cancellation releases the
 renderer references without joining workers. Late responses are freed
 when the last pool reference goes away. Workers check for pending
@@ -269,17 +276,20 @@ arrive. `session_reused` counts checkouts, including stale ones.
 submit closes to a shared reply port. Connect, read and write still
 wait for replies on their own workers.
 
-Before writer.end(), the renderer drains outstanding callbacks within
-the remaining resource wait budget. The queue stays alive through parser
-completion and layout. Once parsing finishes with blocking stylesheets
+In progressive mode the renderer calls `writer.end()` after the last
+HTML chunk. It checks for parser completion and blocking stylesheets
+after each batch of replies, resuming scripts released by stylesheets.
+Other modes drain callbacks within the resource budget before signalling
+end of input. The queue stays alive through parser completion and layout.
+Once parsing finishes with blocking stylesheets
 loaded, a body, a render view and no missing styles, progressive mode
 can go straight to layout using the styles resolved by finishedParsing().
 A clean, paintable viewport can defer further callbacks to Workbench.
 Otherwise the renderer can run up to four additional layout flushes as
 callbacks arrive.
-If the document still reports parsing after writer.end(), the renderer
-allows up to 20 seconds of additional waiting for outstanding loads.
-That wait ends when only progressive images remain. At the
+If parsing or blocking stylesheets remain unfinished after the resource
+budget expires, the renderer allows up to 20 seconds of additional waiting.
+That wait ends when both finish or only progressive images remain. At the
 deadline each round also collects replies published during earlier
 callbacks without waiting for more network traffic. Draining pending work
 (`settle()`) keeps the enqueue hook active; `drain()` and `finish()`

@@ -1,5 +1,6 @@
 #pragma once
 #include "NavigationBudget.h"
+#include <memory>
 
 // Only the renderer owns WebCore references. Workers see copied URLs and
 // native response buffers. A worker can finish after the page is discarded.
@@ -66,8 +67,7 @@ class ResourceQueue {
 					if (__atomic_load_n(&slot.state, __ATOMIC_RELAXED) != kind)
 						continue;
 					unsigned expected = kind;
-					if (__atomic_compare_exchange_n(&slot.state, &expected, Loading, false,
-						__ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+					if (__atomic_compare_exchange_n(&slot.state, &expected, Loading, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
 						return &slot;
 				}
 			}
@@ -97,6 +97,19 @@ class ResourceQueue {
 		NavigationBudget::Fetch* prefetch = nullptr;
 	};
 	Receiver receivers[capacity];
+	// Retain only request metadata when a burst fills the response pool.
+	// This storage is accessed exclusively by the renderer. A worker can
+	// never hold a pointer to a waiting WebCore handle.
+	static constexpr unsigned backlogLimit = 128;
+	struct Waiting {
+		Receiver receiver;
+		char url[HTTP_URL_SIZE];
+		unsigned order;
+		bool deferred;
+	};
+	std::unique_ptr<Waiting[]> backlog;
+	unsigned waitingCount = 0, queuedTotal = 0, overflow = 0;
+
 	// Only the renderer touches receivers. NavigationBudget retains the
 	// speculative batch until after this queue has released its handles.
 	static_assert(capacity <= 64);
@@ -170,14 +183,16 @@ class ResourceQueue {
 	// ordinary reply queue without waiting for any particular worker.
 	void collectPrefetches()
 	{
-		for (auto mask = awaitingPrefetch; mask; mask &= mask - 1) {
+		for (auto mask = awaitingPrefetch; mask; mask &= mask - 1) 
+		{
 			unsigned i = __builtin_ctzll(mask);
 			auto& receiver = receivers[i];
 			auto& job = *receiver.prefetch;
 			unsigned state = __atomic_load_n(&job.state, __ATOMIC_ACQUIRE);
 			if (state == NavigationBudget::Fetching)
 				continue;
-			if (state == NavigationBudget::Queued) {
+			if (state == NavigationBudget::Queued) 
+			{
 				// Worker creation can fail, or the batch can stop at the
 				// deadline. Claim an orphan before retrying on demand.
 				if (__atomic_load_n(&budget.batch->refs, __ATOMIC_ACQUIRE) != 1
@@ -187,7 +202,8 @@ class ResourceQueue {
 			awaitingPrefetch &= ~(UINT64_C(1) << i);
 			receiver.prefetch = nullptr;
 			auto& slot = pool->slots[i];
-			if (state == NavigationBudget::Ready && job.valid()) {
+			if (state == NavigationBudget::Ready && job.valid()) 
+			{
 				slot.result = job.response;
 				slot.status = HTTP_OK;
 				slot.body = job.body;
@@ -195,16 +211,53 @@ class ResourceQueue {
 				++budget.reused;
 				++joined;
 				puts(job.script ? "WebCore speculative script reused" : "WebCore speculative stylesheet reused");
-			} else if (!stopped()) {
+			} 
+			else if (!stopped()) 
+			{
 				// A rejected speculation gets the usual one demand retry.
 				__atomic_store_n(&slot.state, receiver.image ? PendingImage : Pending, __ATOMIC_RELEASE);
 				continue;
-			} else {
+			} 
+			else 
+			{
 				slot.status = HTTP_ETIMEOUT;
 				budget.session->limited |= 1;
 			}
 			pool->publish(slot);
 		}
+	}
+
+	void activate(unsigned i, const char* url, Receiver receiver, bool defer)
+	{
+		auto& slot = pool->slots[i];
+		strcpy(slot.url, url);
+		receivers[i] = receiver;
+		if (receiver.prefetch)
+			awaitingPrefetch |= UINT64_C(1) << i;
+		else 
+		{
+			unsigned state = defer ? DeferredImage : receiver.image ? PendingImage : Pending;
+			__atomic_store_n(&slot.state, state, __ATOMIC_RELEASE);
+		}
+	}
+
+	void refill(unsigned i)
+	{
+		if (!waitingCount || cancelled())
+			return;
+		// Prefer blocking resources. Keep FIFO order within each priority.
+		Waiting* next = nullptr;
+		for (unsigned j = 0; j < backlogLimit; ++j) 
+		{
+			auto& item = backlog[j];
+			if (!item.receiver.finish) continue;
+			if (!next || (next->receiver.image && !item.receiver.image)
+				|| (next->receiver.image == item.receiver.image && item.order < next->order))
+				next = &item;
+		}
+		activate(i, next->url, next->receiver, next->deferred);
+		next->receiver = { };
+		--waitingCount;
 	}
 
 	bool submit(const char* url, void* handle, SpiceFetchComplete finish, bool image)
@@ -213,7 +266,7 @@ class ResourceQueue {
 		// the parser discovers later. Keep one bounded batch unpublished
 		// until the initial viewport has been handed back to Workbench.
 		bool defer = budget.spent >= NavigationBudget::resourceLimitMs;
-		if (cancelled() || pending == capacity || strlen(url) >= HTTP_URL_SIZE
+		if (cancelled() || strlen(url) >= HTTP_URL_SIZE
 			|| (defer && (!image || !budget.session->progressive || deferredImages >= capacity)))
 			return false;
 		NavigationBudget::Fetch* prefetch = nullptr;
@@ -233,34 +286,39 @@ class ResourceQueue {
 			pool = new (std::nothrow) Pool;
 		if (!pool)
 			return false;
-		for (unsigned i = 0; i < capacity; ++i) 
+		Receiver receiver { handle, finish, image, prefetch };
+		if (pending >= capacity) 
 		{
-			if (receivers[i].finish)
-				continue;
-			auto& slot = pool->slots[i];
-			strcpy(slot.url, url);
-			receivers[i] = { handle, finish, image };
-			pendingImages += image;
-			++pending;
-			++submitted;
-			if (prefetch) {
-				prefetch->consumed = true;
-				receivers[i].prefetch = prefetch;
-				awaitingPrefetch |= UINT64_C(1) << i;
-			}
-			else if (defer)
+			if (!backlog)
+				backlog.reset(new (std::nothrow) Waiting[backlogLimit]);
+			if (!backlog || waitingCount == backlogLimit) 
 			{
-				++deferredImages;
-				__atomic_store_n(&slot.state, DeferredImage, __ATOMIC_RELEASE);
-			} 
-			else 
-			{
-				__atomic_store_n(&slot.state, image ? PendingImage : Pending, __ATOMIC_RELEASE);
-				schedule();
+				++overflow;
+				return false;
 			}
-			return true;
+			unsigned i = 0;
+			while (backlog[i].receiver.finish) ++i;
+			auto& item = backlog[i];
+			item.receiver = receiver;
+			strcpy(item.url, url);
+			item.order = submitted;
+			item.deferred = defer;
+			++waitingCount;
+			++queuedTotal;
+		} 
+		else 
+		{
+			unsigned i = 0;
+			while (receivers[i].finish) ++i;
+			activate(i, url, receiver, defer);
+			if (!prefetch && !defer) schedule();
 		}
-		return false;
+		if (prefetch) prefetch->consumed = true;
+		if (defer) ++deferredImages;
+		pendingImages += image;
+		++pending;
+		++submitted;
+		return true;
 	}
 
 	void close(bool abandon)
@@ -276,9 +334,20 @@ class ResourceQueue {
 				receiver.finish(receiver.handle, nullptr, nullptr, abandon);
 			receiver = { };
 		}
+		if (waitingCount) 
+		{
+			for (unsigned i = 0; i < backlogLimit; ++i) 
+			{
+				auto& receiver = backlog[i].receiver;
+				if (receiver.finish)
+					receiver.finish(receiver.handle, nullptr, nullptr, abandon);
+			}
+			backlog.reset();
+			waitingCount = 0;
+		}
 		if (submitted)
-			printf("WebCore async submitted=%u completed=%u wait_ms=%lu images=%u failed=%u unsupported=%u timeout=%u discarded=%u deferred_images=%u joined=%u\n",
-				submitted, completed, waitedTotal, images, failed, unsupported, timedOut, pending, deferredImages, joined);
+			printf("WebCore async submitted=%u completed=%u wait_ms=%lu images=%u failed=%u unsupported=%u timeout=%u discarded=%u deferred_images=%u joined=%u queued=%u overflow=%u\n",
+				submitted, completed, waitedTotal, images, failed, unsupported, timedOut, pending, deferredImages, joined, queuedTotal, overflow);
 		pending = 0;
 		pool->release();
 		pool = nullptr;
@@ -298,6 +367,11 @@ public:
 	ResourceQueue(const ResourceQueue&) = delete;
 	ResourceQueue& operator=(const ResourceQueue&) = delete;
 
+	void reportBacklog() const
+	{
+		printf("WebCore queue pending=%u waiting=%u queued=%u overflow=%u joined=%u images=%u\n",
+			pending, waitingCount, queuedTotal, overflow, joined, pendingImages);
+	}
 	bool hasPending() const { return pending != 0; }
 	bool onlyImages() const
 	{
@@ -319,8 +393,11 @@ public:
 		if (!pending) return false;
 		if (cancelled()) return true;
 		collectPrefetches();
-		if (deferredImages) 
+		if (deferredImages)
 		{
+			if (waitingCount)
+				for (unsigned i = 0; i < backlogLimit; ++i)
+					backlog[i].deferred = false;
 			for (auto& slot : pool->slots) 
 			{
 				if (__atomic_load_n(&slot.state, __ATOMIC_RELAXED) == DeferredImage)
@@ -381,18 +458,27 @@ public:
 			__atomic_store_n(&slot.state, Empty, __ATOMIC_RELEASE);
 			--pending;
 			++completed;
+			refill(i);
 		}
 		if (pending && !stopped() && !schedule() && !__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE))
 			budget.spent = NavigationBudget::resourceLimitMs;
 	}
 
-	unsigned long wait()
+	// Inspect the document only after callbacks return. The predicate may
+	// run unblocked scripts and enqueue more work on this renderer.
+	template<typename Ready> unsigned long waitUntil(Ready ready)
 	{
 		auto stage = budget.stage;
 		unsigned long waited = 0;
 		while (pending && !stopped()) 
 		{
+			unsigned before = completed;
 			pump();
+			if (completed != before && ready()) 
+			{
+				waitedTotal += waited;
+				return waited;
+			}
 			if (!pending || stopped() || canDefer())
 				break;
 			budget.phase(WC_RESOURCE);
@@ -410,6 +496,8 @@ public:
 		waitedTotal += waited;
 		return waited;
 	}
+
+	unsigned long wait() { return waitUntil([] { return false; }); }
 
 	// Wait for pending work within the budget without closing the queue.
 	// Callbacks may enqueue more loads (for example fonts requested by a
@@ -431,14 +519,16 @@ public:
 	// Wait for the queue past the resource budget, capped by its own deadline.
 	// A parser delayed on a pending stylesheet cannot finish until the sheet
 	// arrives: without this the document is styled by a layout rebuild.
-	unsigned settleForced(unsigned long limitMs)
+	template<typename Ready> unsigned settleForced(unsigned long limitMs, Ready ready)
 	{
 		unsigned before = completed;
 		auto stage = budget.stage;
 		auto start = NavigationBudget::now();
 		while (pending && !onlyImages() && !cancelled())
 		{
+			unsigned previous = completed;
 			pump();
+			if (previous != completed && ready()) return completed - before;
 			if (!pending || onlyImages() || cancelled() || NavigationBudget::now() - start >= limitMs)
 				break;
 			budget.phase(WC_RESOURCE);
@@ -451,6 +541,11 @@ public:
 		if (pending)
 			pump();
 		return completed - before;
+	}
+
+	unsigned settleForced(unsigned long limitMs)
+	{
+		return settleForced(limitMs, [] { return false; });
 	}
 
 	void drain()

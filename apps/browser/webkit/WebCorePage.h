@@ -1,13 +1,13 @@
 #pragma once
 #include "session.h"
 #ifdef SPICEOS_LIVE_BROWSER
-#include "NavigationBudget.h"
-#include "ResourceQueue.h"
-#include "ParserSlices.h"
-#include "PlainDocument.h"
-#if defined(SPICEOS_EXPERIMENTAL_FEED)
-#include "ContentVisibilityDocumentState.h"
-#endif
+	#include "NavigationBudget.h"
+	#include "ResourceQueue.h"
+	#include "ParserSlices.h"
+	#include "PlainDocument.h"
+	#if defined(SPICEOS_EXPERIMENTAL_FEED)
+		#include "ContentVisibilityDocumentState.h"
+	#endif
 #endif
 #include "RendererProfile.h"
 #include "Element.h"
@@ -24,7 +24,7 @@
 #include "DocumentView.h"
 #include "DocumentWriter.h"
 #ifdef SPICEOS_LIVE_BROWSER
-#include "ScriptableDocumentParser.h"
+	#include "ScriptableDocumentParser.h"
 #endif
 #include "FrameLoader.h"
 #include "EmptyClients.h"
@@ -383,7 +383,8 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		// zero-delay timer. Run it at a safe checkpoint, never inside the
 		// loader callback. A script can detach the parser or start new loads.
 		unsigned stylesheetResumes = 0;
-		auto resumeAfterSheets = [&] {
+		auto resumeAfterSheets = [&] 
+		{
 			if (cancelled()) return false;
 			RefPtr current = frame->document();
 			if (!current || !current->haveStylesheetsLoaded()) return false;
@@ -438,9 +439,17 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 			}
 			resources->pump();
 		}
-		do {
-			resources->settle();
-		} while (resumeAfterSheets());
+		// In progressive mode signal EOF as soon as the last bytes are
+		// inserted. WebCore knows which outstanding loads block completion.
+		if (session.progressive)
+			resumeAfterSheets();
+		else 
+		{
+			do 
+			{
+				resources->settle();
+			} while (resumeAfterSheets());
+		}
 		auto inserted = NavigationBudget::now();
 		if (cancelled()) 
 		{
@@ -448,20 +457,26 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 				document->cancelParsing();
 			return nullptr;
 		}
+#ifdef SPICEOS_COMPLETION_PROFILE
+		resources->reportBacklog();
+#endif
 		profile.phase("parser-insert");
 		auto endStart = NavigationBudget::now();
 		auto endWait = budget.spent;
 		writer.end();
-		// A parser delayed on a pending stylesheet never finishes: the budget
-		// may have expired before the sheet arrived. Wait for it past the budget
-		// (bounded) so the document finishes parsing normally instead of being
-		// styled by a layout rebuild over a half-built document.
-		if (auto document = frame->document(); document && document->parsing() && resources->hasPending())
-			resources->settleForced(20000);
-		// finishedParsing() has already resolved styles. Delivering late
-		// replies here can immediately invalidate the entire render tree.
-		// Let workers continue through first layout. The paintability check
-		// below still drains blocking work if that layout cannot be shown.
+		auto parserReady = [&] 
+		{
+			resumeAfterSheets();
+			RefPtr current = frame->document();
+			return cancelled() || !current || (!current->parsing() && current->haveStylesheetsLoaded());
+		};
+		// Stop waiting as soon as parsing and blocking CSS finish. Keep
+		// the remaining replies queued for the first paint or idle refresh.
+		if (session.progressive && !parserReady())
+			resources->waitUntil(parserReady);
+		if (!parserReady() && resources->hasPending())
+			resources->settleForced(20000, parserReady);
+
 		RefPtr parsedDocument = frame->document();
 		if (!session.progressive || !parsedDocument || parsedDocument->parsing()
 			|| !parsedDocument->haveStylesheetsLoaded() || !parsedDocument->renderView()
@@ -629,6 +644,9 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 #ifdef SPICEOS_LIVE_BROWSER
 	if (resources && resources->canDefer())
 	{
+#ifdef SPICEOS_COMPLETION_PROFILE
+		resources->reportBacklog();
+#endif
 		pendingLoads.budget = WTF::move(navigation);
 		pendingLoads.queue = WTF::move(resources);
 		puts("WebCore background loads pending");
@@ -834,7 +852,8 @@ static void serve(WebCoreSession& session)
 				__atomic_store_n(&session.state, WC_OFFLINE, __ATOMIC_RELEASE);
 				return;
 #ifdef SPICEOS_LIVE_BROWSER
-			case WC_READ_TEXT: {
+			case WC_READ_TEXT: 
+			{
 				NavigationBudget budget(&session);
 				URL url { String::fromUTF8(session.url) };
 				result = WC_ERROR;
@@ -855,24 +874,28 @@ static void serve(WebCoreSession& session)
 					remainingPlain.reset();
 				break;
 			}
-			case WC_REFRESH: {
+			case WC_REFRESH: 
+			{
 				result = WC_MISS;
 				__atomic_store_n(&session.refresh_ready, 0, __ATOMIC_RELEASE);
 				if (!pendingLoads.queue || !page)
 					break;
 				RefPtr frame = page->localMainFrame();
 				RefPtr document = frame ? frame->document() : nullptr;
-				if (!document || !frame->view()) {
+				if (!document || !frame->view()) 
+				{
 					pendingLoads.clear(session);
 					break;
 				}
 				auto refreshStart = NavigationBudget::now();
 				unsigned delivered = pendingLoads.queue->refresh();
 				auto callbacksDone = NavigationBudget::now();
-				if (delivered && frame->document() == document.get() && frame->view()) {
+				if (delivered && frame->document() == document.get() && frame->view()) 
+				{
 					document->updateLayoutIgnorePendingStylesheets();
 					auto layoutDone = NavigationBudget::now();
-					if (frame->document() == document.get() && frame->view() && paintSession(*frame, session)) {
+					if (frame->document() == document.get() && frame->view() && paintSession(*frame, session)) 
+					{
 						printf("WebCore background repaint callbacks=%u delivery_ms=%lu layout_ms=%lu paint_ms=%lu\n",
 							delivered, callbacksDone - refreshStart, layoutDone - callbacksDone,
 							NavigationBudget::now() - layoutDone);

@@ -197,14 +197,14 @@ int main()
 	{
 		NavigationBudget budget(&session);
 		ResourceQueue queue(budget, false);
-		for (unsigned i = 0; i < 64; ++i)
+		for (unsigned i = 0; i < 192; ++i)
 			assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received, 0));
 		assert(!spiceOSFetchEnqueue("http://example.test/fast", &session, received, 0));
 		while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE))
 			usleep(1000);
 		session.cancel_render = 1;
 		queue.drain();
-		assert(discarded == 65);
+		assert(discarded == 193);
 	}
 	assert(callbacks == 2);
 	session.cancel_render = 0;
@@ -218,7 +218,7 @@ int main()
 		budget.spent = NavigationBudget::resourceLimitMs;
 		assert(queue.settle() == 64 && !queue.settle());
 		queue.drain();
-		assert(callbacks == 66 && discarded == 65);
+		assert(callbacks == 66 && discarded == 193);
 	}
 	{
 		NavigationBudget budget(&session);
@@ -264,7 +264,7 @@ int main()
 		while (!queue.needsRefresh()) usleep(1000);
 		assert(queue.canDefer());
 	}
-	assert(discarded == 66 && callbacks == 70 && !spiceOSFetchEnqueue);
+	assert(discarded == 194 && callbacks == 70 && !spiceOSFetchEnqueue);
 	// Leave just one worker slot and hold it while both jobs queue.
 	// The stylesheet must overtake the earlier image when it is released.
 	while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE)) usleep(1000);
@@ -356,8 +356,59 @@ int main()
 		while (entered == initial) usleep(1000);
 		assert(spiceOSFetchEnqueue("http://example.test/slow.css", &session, received, 0));
 	}
-	assert(discarded == 67);
+	assert(discarded == 195);
 	unblock = true;
+	while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE)) usleep(1000);
+	// One callback unblocks parsing while an unrelated non-image load
+	// is still running. Neither normal nor forced waits should drain it.
+	for (bool forced : {false, true}) {
+		NavigationBudget budget(&session);
+		ResourceQueue queue(budget, false);
+		slowStarted = releaseSlow = false;
+		assert(spiceOSFetchEnqueue("http://example.test/async-slow", &session, received, 0));
+		while (!slowStarted) usleep(1000);
+		unsigned before = callbacks;
+		assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received, 0));
+		auto ready = [&] { return callbacks == before + 1; };
+		if (forced) {
+			budget.spent = NavigationBudget::resourceLimitMs;
+			assert(queue.settleForced(1000, ready) == 1);
+		} else
+			queue.waitUntil(ready);
+		assert(ready() && queue.hasPending() && !queue.onlyImages());
+		queue.viewportLaidOut();
+		releaseSlow = true;
+		while (!queue.needsRefresh()) usleep(1000);
+		assert(queue.refresh() == 1 && callbacks == before + 2 && !queue.hasPending());
+	}
+	// Only the first 64 replies can own response buffers. Two rounds
+	// of refill must complete the remaining handles without a sync fetch.
+	{
+		NavigationBudget budget(&session);
+		ResourceQueue queue(budget, false);
+		unsigned before = callbacks;
+		for (unsigned i = 0; i < 192; ++i)
+			assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received, 0));
+		while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE)) usleep(1000);
+		assert(callbacks == before);
+		assert(queue.settle() == 192 && !queue.hasPending());
+		assert(callbacks == before + 192);
+	}
+	// Accepted deferred images waiting behind a full pool must survive
+	// the budget boundary, without starting until the idle poll.
+	{
+		NavigationBudget budget(&session);
+		ResourceQueue queue(budget, false);
+		for (unsigned i = 0; i < 64; ++i)
+			assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received, 0));
+		while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE)) usleep(1000);
+		budget.spent = NavigationBudget::resourceLimitMs;
+		assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received, 1));
+		assert(queue.settle() == 64 && queue.onlyImages() && !queue.repliesReady());
+		while (!queue.needsRefresh()) usleep(1000);
+		assert(queue.refresh() == 1 && !queue.hasPending());
+	}
+	// Earlier workers publish before decrementing the global worker count.
 	while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE)) usleep(1000);
 	// Expired budgets admit a bounded image batch only on a progressive
 	// page. No worker may see it before the first idle poll.
