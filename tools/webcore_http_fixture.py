@@ -205,8 +205,13 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
             b'<script src="/hold.js"></script><!--' + b'z' * 48000 + b'-->'),
         '/early': ('text/html; charset=utf-8',
             b'<!doctype html><body><div id="early" style="height:100px;background:#a84336"></div>'
-            b'<script src="/early.js"></script></body>'),
-        '/early.js': ('text/javascript', b'document.getElementById("early").style.background="#318c67";'),
+            b'<script src="/early.js"></script>'
+            # Resume past the scheduler's 4096-token checkpoint. The final
+            # color requires both script execution and parsing the tail.
+            + b'<!--buffered-->' * 4200
+            + b'<script>if(window.earlyReady)document.getElementById("early").style.background="#318c67";'
+            + b' ' * 1100 + b'</script></body>'),
+        '/early.js': ('text/javascript', b'window.earlyReady=true;'),
         '/hold.js': ('text/javascript', b'document.title="done";'),
         '/news/editions/one?x=1&y=2': ('text/html', b'<!doctype html><h1>First story</h1>'),
         '/busy': ('text/html; charset=utf-8',
@@ -232,7 +237,10 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
                            b'<link rel="stylesheet" media="all" href="/demand1.css">'
                            b'<link rel="stylesheet" media="all" href="/demand2.css">'
                            b'<script defer src="/ready.js"></script>'
-                           b'<script defer src="/finish.js"></script></head>'
+                           b'<script defer src="/finish.js"></script>'
+                           # A blocking inline script must resume after the
+                           # sheets arrive, before the body is constructed.
+                           b'<script>window.sheetsReady=true;</script></head>'
                            b'<body><div id="box"></div></body>')
     routes['/first.css'] = ('text/css', gzip.compress(b'#box{height:80px;background:#d34458}', mtime=0))
     routes['/second.css'] = ('text/css', gzip.compress(b'#box.ready{background:#318c67}', mtime=0))
@@ -241,7 +249,7 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
     routes['/demand1.css'] = ('text/css', gzip.compress(b'#box{width:260px}', mtime=0))
     routes['/demand2.css'] = ('text/css', gzip.compress(b'#box{margin:0}', mtime=0))
     routes['/ready.js'] = ('text/javascript', b'window.readyClass="ready";')
-    routes['/finish.js'] = ('text/javascript', b'document.getElementById("box").className=window.readyClass;')
+    routes['/finish.js'] = ('text/javascript', b'if(window.sheetsReady)document.getElementById("box").className=window.readyClass;')
     routes['/containers'] = ('text/html; charset=utf-8',
                              b'<!doctype html><style>body{margin:0}section{container-type:inline-size}'
                              b'div{height:60px;background:#9c4cba}'
@@ -254,10 +262,12 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
                        b'article:first-child div{background:#cb4f82}</style><body>' +
                        b'<article><div><h2>Feed item</h2></div></article>' * 12)
     # Solid 8x8 lossless samples. Check decoded pixels in the guest.
-    routes['/pictures'] = ('text/html', b'<!doctype html><body>'
+    routes['/pictures'] = ('text/html', b'<!doctype html><style>'
+        b'@font-face{font-family:Remote;src:url(/unsupported.woff)}'
+        b'body{font-family:Remote,sans-serif}</style><body>'
         b'<div style="width:240px;height:20px;background:#43a054"></div>'
         b'<img width="120" height="80" src="/pink.webp">'
-        b'<img width="120" height="80" src="/blue.gif">')
+        b'<img width="120" height="80" src="/blue.gif"><p>Font fallback</p>')
     routes['/pink.webp'] = ('image/webp', bytes.fromhex(
         '524946461e000000574542505650384c110000002f07c0010007509592d7b2ff8188e87f0000'))
     routes['/blue.gif'] = ('image/gif', bytes.fromhex(

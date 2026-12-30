@@ -23,6 +23,9 @@
 #include "DocumentLoader.h"
 #include "DocumentView.h"
 #include "DocumentWriter.h"
+#ifdef SPICEOS_LIVE_BROWSER
+#include "ScriptableDocumentParser.h"
+#endif
 #include "FrameLoader.h"
 #include "EmptyClients.h"
 #include "GraphicsContextCairo.h"
@@ -376,6 +379,19 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		// Never tear down the page while WebCore is inside a writer call.
 		ParserSlices slices;
 		resources = std::make_unique<ResourceQueue>(budget, documentURL.protocolIs("https"_s));
+		// WebCore schedules inline scripts unblocked by a stylesheet on a
+		// zero-delay timer. Run it at a safe checkpoint, never inside the
+		// loader callback. A script can detach the parser or start new loads.
+		unsigned stylesheetResumes = 0;
+		auto resumeAfterSheets = [&] {
+			if (cancelled()) return false;
+			RefPtr current = frame->document();
+			if (!current || !current->haveStylesheetsLoaded()) return false;
+			RefPtr parser = current->scriptableDocumentParser();
+			if (!parser || !parser->runScheduledStylesheetScripts()) return false;
+			++stylesheetResumes;
+			return true;
+		};
 		bool snapshot = __atomic_load_n(&session.snapshot_state, __ATOMIC_ACQUIRE) == WC_SNAPSHOT_REQUESTED && session.snapshot_pixels;
 		unsigned bodyStart = 0;
 		for (unsigned pos = 0; pos < html.length();) 
@@ -392,6 +408,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 			auto waiting = budget.spent;
 			writer.insertDataSynchronously(html.substringSharingImpl(pos, count));
 			resources->pump();
+			resumeAfterSheets();
 			budget.reportWorkers();
 			slices.record(pos, NavigationBudget::now() - start, budget.spent - waiting);
 			pos += count;
@@ -421,7 +438,9 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 			}
 			resources->pump();
 		}
-		resources->settle();
+		do {
+			resources->settle();
+		} while (resumeAfterSheets());
 		auto inserted = NavigationBudget::now();
 		if (cancelled()) 
 		{
@@ -439,10 +458,19 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		// styled by a layout rebuild over a half-built document.
 		if (auto document = frame->document(); document && document->parsing() && resources->hasPending())
 			resources->settleForced(20000);
-		// The parser-end style resolve can request fonts and stylesheets that
-		// were not seen during parse. Keep the queue alive so those finish
-		// before layout instead of being abandoned and re-requested later.
-		resources->settle();
+		// finishedParsing() has already resolved styles. Delivering late
+		// replies here can immediately invalidate the entire render tree.
+		// Let workers continue through first layout. The paintability check
+		// below still drains blocking work if that layout cannot be shown.
+		RefPtr parsedDocument = frame->document();
+		if (!session.progressive || !parsedDocument || parsedDocument->parsing()
+			|| !parsedDocument->haveStylesheetsLoaded() || !parsedDocument->renderView()
+			|| !parsedDocument->body() || parsedDocument->hasNodesWithMissingStyle())
+			resources->settle();
+		while (resumeAfterSheets())
+			resources->settle();
+		if (stylesheetResumes)
+			printf("WebCore parser stylesheet resumes=%u\n", stylesheetResumes);
 		auto endTime = NavigationBudget::now() - endStart;
 		profile.phase("parser-end");
 		printf("WebCore parser ms insert=%lu end=%lu slowest_without_fetch=%lu offset=%u\n",
@@ -575,7 +603,8 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	if (fetchDocument && !plain) 
 	{
 		if (budget.declinedFonts)
-			printf("WebCore skipped remote font sources=%u after resource timeout\n", budget.declinedFonts);
+			printf("WebCore skipped remote font sources=%u reason=%s\n", budget.declinedFonts,
+				SpiceOSFetchSupportsRemoteFonts ? "timeout" : "unsupported transport");
 		unsigned reused, retries;
 		spiceOSPoolStats(&reused, &retries);
 		printf("WebCore connections session_reused=%u stale_retries=%u\n", reused, retries);
@@ -837,11 +866,16 @@ static void serve(WebCoreSession& session)
 					pendingLoads.clear(session);
 					break;
 				}
+				auto refreshStart = NavigationBudget::now();
 				unsigned delivered = pendingLoads.queue->refresh();
+				auto callbacksDone = NavigationBudget::now();
 				if (delivered && frame->document() == document.get() && frame->view()) {
 					document->updateLayoutIgnorePendingStylesheets();
+					auto layoutDone = NavigationBudget::now();
 					if (frame->document() == document.get() && frame->view() && paintSession(*frame, session)) {
-						printf("WebCore background repaint callbacks=%u\n", delivered);
+						printf("WebCore background repaint callbacks=%u delivery_ms=%lu layout_ms=%lu paint_ms=%lu\n",
+							delivered, callbacksDone - refreshStart, layoutDone - callbacksDone,
+							NavigationBudget::now() - layoutDone);
 						result = WC_PAINTED;
 					}
 				}

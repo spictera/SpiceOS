@@ -94,8 +94,14 @@ class ResourceQueue {
 		void* handle = nullptr;
 		SpiceFetchComplete finish = nullptr;
 		bool image = false;
+		NavigationBudget::Fetch* prefetch = nullptr;
 	};
 	Receiver receivers[capacity];
+	// Only the renderer touches receivers. NavigationBudget retains the
+	// speculative batch until after this queue has released its handles.
+	static_assert(capacity <= 64);
+	uint64_t awaitingPrefetch = 0;
+	unsigned joined = 0;
 	Pool* pool = nullptr;
 	NavigationBudget& budget;
 	unsigned pending = 0, submitted = 0, completed = 0, reported = 0;
@@ -159,6 +165,48 @@ class ResourceQueue {
 		return ok;
 	}
 
+	// Workers never receive a pointer to a WebCore handle. At parser and
+	// idle checkpoints, transfer completed speculative bodies into the
+	// ordinary reply queue without waiting for any particular worker.
+	void collectPrefetches()
+	{
+		for (auto mask = awaitingPrefetch; mask; mask &= mask - 1) {
+			unsigned i = __builtin_ctzll(mask);
+			auto& receiver = receivers[i];
+			auto& job = *receiver.prefetch;
+			unsigned state = __atomic_load_n(&job.state, __ATOMIC_ACQUIRE);
+			if (state == NavigationBudget::Fetching)
+				continue;
+			if (state == NavigationBudget::Queued) {
+				// Worker creation can fail, or the batch can stop at the
+				// deadline. Claim an orphan before retrying on demand.
+				if (__atomic_load_n(&budget.batch->refs, __ATOMIC_ACQUIRE) != 1
+					|| !job.claim(NavigationBudget::Demand))
+					continue;
+			}
+			awaitingPrefetch &= ~(UINT64_C(1) << i);
+			receiver.prefetch = nullptr;
+			auto& slot = pool->slots[i];
+			if (state == NavigationBudget::Ready && job.valid()) {
+				slot.result = job.response;
+				slot.status = HTTP_OK;
+				slot.body = job.body;
+				job.body = nullptr;
+				++budget.reused;
+				++joined;
+				puts(job.script ? "WebCore speculative script reused" : "WebCore speculative stylesheet reused");
+			} else if (!stopped()) {
+				// A rejected speculation gets the usual one demand retry.
+				__atomic_store_n(&slot.state, receiver.image ? PendingImage : Pending, __ATOMIC_RELEASE);
+				continue;
+			} else {
+				slot.status = HTTP_ETIMEOUT;
+				budget.session->limited |= 1;
+			}
+			pool->publish(slot);
+		}
+	}
+
 	bool submit(const char* url, void* handle, SpiceFetchComplete finish, bool image)
 	{
 		// Expiring the foreground budget must not discard pictures that
@@ -168,12 +216,18 @@ class ResourceQueue {
 		if (cancelled() || pending == capacity || strlen(url) >= HTTP_URL_SIZE
 			|| (defer && (!image || !budget.session->progressive || deferredImages >= capacity)))
 			return false;
-		// Preserve the prefetch claim, validation and single-use rules.
+		NavigationBudget::Fetch* prefetch = nullptr;
 		for (unsigned i = 0; i < budget.queued; ++i) 
 		{
 			auto& job = budget.batch->jobs[i];
-			if (!job.consumed && !strcmp(job.url, url))
+			if (job.consumed || strcmp(job.url, url))
+				continue;
+			// A ready hit can be consumed immediately by fetchWithBudget.
+			// An unfinished hit must not send the parser into its wait loop.
+			if (defer || (__atomic_load_n(&job.state, __ATOMIC_ACQUIRE) == NavigationBudget::Ready && job.valid()))
 				return false;
+			prefetch = &job;
+			break;
 		}
 		if (!pool)
 			pool = new (std::nothrow) Pool;
@@ -189,7 +243,12 @@ class ResourceQueue {
 			pendingImages += image;
 			++pending;
 			++submitted;
-			if (defer) 
+			if (prefetch) {
+				prefetch->consumed = true;
+				receivers[i].prefetch = prefetch;
+				awaitingPrefetch |= UINT64_C(1) << i;
+			}
+			else if (defer)
 			{
 				++deferredImages;
 				__atomic_store_n(&slot.state, DeferredImage, __ATOMIC_RELEASE);
@@ -218,8 +277,8 @@ class ResourceQueue {
 			receiver = { };
 		}
 		if (submitted)
-			printf("WebCore async submitted=%u completed=%u wait_ms=%lu images=%u failed=%u unsupported=%u timeout=%u discarded=%u deferred_images=%u\n",
-				submitted, completed, waitedTotal, images, failed, unsupported, timedOut, pending, deferredImages);
+			printf("WebCore async submitted=%u completed=%u wait_ms=%lu images=%u failed=%u unsupported=%u timeout=%u discarded=%u deferred_images=%u joined=%u\n",
+				submitted, completed, waitedTotal, images, failed, unsupported, timedOut, pending, deferredImages, joined);
 		pending = 0;
 		pool->release();
 		pool = nullptr;
@@ -259,6 +318,7 @@ public:
 	{
 		if (!pending) return false;
 		if (cancelled()) return true;
+		collectPrefetches();
 		if (deferredImages) 
 		{
 			for (auto& slot : pool->slots) 
@@ -277,6 +337,10 @@ public:
 	{
 		unsigned before = completed;
 		if (!cancelled()) pump();
+		// Image decoding can take longer than a fetch. Collect replies that
+		// arrived during delivery before paying for another layout and paint.
+		// One extra detach bounds the batch even if callbacks enqueue work.
+		if (!cancelled() && repliesReady()) pump();
 		if (cancelled() || (pending && !repliesReady() && !schedule()
 			&& !__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE)))
 			finish();
@@ -287,6 +351,7 @@ public:
 	{
 		if (!pending)
 			return;
+		if (!cancelled()) collectPrefetches();
 		unsigned started = __atomic_load_n(&pool->started, __ATOMIC_RELAXED);
 		__atomic_fetch_add(&budget.session->requests, started - reported, __ATOMIC_RELAXED);
 		reported = started;

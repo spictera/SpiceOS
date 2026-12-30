@@ -46,10 +46,10 @@ Revision 9 lets Workbench opt in to progressive image loading. The renderer
 identifies image requests by WebCore's image Accept header. Once only images
 remain, the renderer can paint without waiting for them. After parsing and
 blocking stylesheets finish, a clean, paintable first layout can hand off late
-requests such as fonts along with images. A refresh processes the ready batch
-together so a late reply need not repeat layout before first paint.
-If the foreground
-wait budget expires, already accepted jobs may still finish. The remaining
+requests along with images. Each refresh takes the ready replies and then
+one more batch if workers finished during callback delivery. Both batches
+share one layout update and repaint.
+If the foreground wait budget expires, already accepted jobs may still finish. The remaining
 queue slots can hold up to 64 additional images per navigation. Workers
 cannot claim these deferred images until the renderer polls the idle page
 after first paint. Workbench grants a separate refresh command
@@ -125,8 +125,8 @@ as they arrive, appending up to 24 rows. The preview ignores CSS and
 script changes. In revision 6 links only work on the full page.
 The serial log reports each update with `article_ms` and the row count.
 
-After verifying the HTML, the renderer can start up to six concurrent
-HTTP or three HTTPS requests while setting up the WebCore frame. The
+After frame initialization, the renderer can start up to six concurrent
+HTTP or three HTTPS requests alongside parsing. The
 preview scanner considers the first sixteen stylesheet candidates and
 sixteen deferred or async classic scripts in the head. The queue holds
 sixteen same-origin URLs, with stylesheets first. A base URL or a detected CSP meta tag disables speculation. Workers only fetch
@@ -134,7 +134,19 @@ bytes. WebCore still controls script execution and CSS application.
 HTTPS prefetch has a 24-second deadline and HTTP has six seconds. Each request
 has a 1 MiB limit per buffer and does not follow redirects. Reuse requires an exact URL match,
 a 200 response and an expected MIME type. Failed speculation falls back
-to normal loading within the remaining resource budget. The serial line
+to normal loading within the remaining resource budget.
+
+When an asynchronous ResourceHandle matches an unfinished prefetch,
+the renderer reserves a reply slot and returns to parsing. Parser checkpoints
+and idle polls transfer the validated body exactly once. Workers retain
+only the native batch, so navigating away can release WebCore handles
+while a fetch is still running. A ready hit can still complete immediately.
+Explicit synchronous API calls and a full reply queue retain the bounded
+fallback path. The parser can also wait for blocking resources at completion.
+
+The `joined` field in `WebCore async` counts prefetched responses delivered
+through the reply queue. These are included in both queue completions and
+speculative reuse. The serial line
 `WebCore speculative` reports starts, reused responses and renderer time
 waiting for requested workers. Detached workers release their own batch references on exit.
 
@@ -158,8 +170,15 @@ The first call takes up to 1,024 UTF-16 units. Subsequent chunks double
 after less than 50 ms of work and halve above 100 ms, within 512–16,384
 units, shortened at surrogate boundaries and the document end. Tracked
 network waits are excluded from that decision. An individual writer call
-or document completion can still block for longer. WebKit's timer-based
-parser resumption requires a running event loop.
+or document completion can still block for longer. The SpiceOS parser
+patch resumes buffered input synchronously after a blocking script.
+Otherwise the tokenizer can schedule a continuation timer that never
+fires on this port. When a stylesheet unblocks a script, the renderer
+also services its zero-delay timer after the resource callback returns.
+The `WebCore parser stylesheet resumes` line counts these checkpoints.
+Rebuild WebCore when updating the patch. The
+`--early-frame` test holds a script during provisional paint and checks
+that a second script past the 4,096-token yield checkpoint also runs.
 
 The `WebCore slices` line reports calls, calls over the target, first-call
 work and tracked waits in insertion and completion. A profiling build
@@ -192,6 +211,9 @@ The profile also reports the following measurements.
 * `WebCore layout-replies` measures servicing resources between rounds.
   `wait_ms` is part of this interval. Callback execution can consume
   additional time.
+* `WebCore background repaint` reports the number of callbacks and
+  separate milliseconds for delivery, layout and paint. These costs occur
+  after the navigation paint marker.
 * `WebCore heap` reports cumulative elapsed microseconds inside the
   renderer's newlib backend allocation and free calls, including lock
   contention and preemption. The guest timebase is 10 MHz. Concurrent
@@ -201,10 +223,12 @@ The profile also reports the following measurements.
 The probes wrap calls crossing object-file boundaries. Recheck the symbols
 in `CompletionProfile.h` when upgrading WebCore or libc++.
 The renderer also wraps WebCore's font request entry point in
-`renderer.cpp`. Once tracked resource waits reach 45 seconds, it declines
-new HTTP(S) font sources before creating a request that the transport
-would reject. Local sources, data URLs and recognized cache hits continue
-through WebCore. This avoids late fallback-font changes after timeout.
+`renderer.cpp`. The current WebCore HTTP subresource transport rejects
+binary font MIME types. The renderer declines uncached HTTP(S) font
+sources before scheduling network work. Local sources, data URLs and
+recognized cache hits continue through WebCore. When the transport gains
+font support, enable `SpiceOSFetchSupportsRemoteFonts` and update the
+fallback check in the image fixture. The 45-second wait limit still applies.
 
 ### Shared storage and scheduling
 
@@ -247,11 +271,12 @@ wait for replies on their own workers.
 
 Before writer.end(), the renderer drains outstanding callbacks within
 the remaining resource wait budget. The queue stays alive through parser
-end and layout: a style resolve can request fonts or stylesheets that the
-parser never saw, and draining those before layout avoids a late font load
-scheduling a full style rebuild after navigation. After the initial layout,
-up to four additional flushes run when callbacks were delivered.
-Progressive pages defer image-only updates to Workbench refreshes.
+completion and layout. Once parsing finishes with blocking stylesheets
+loaded, a body, a render view and no missing styles, progressive mode
+can go straight to layout using the styles resolved by finishedParsing().
+A clean, paintable viewport can defer further callbacks to Workbench.
+Otherwise the renderer can run up to four additional layout flushes as
+callbacks arrive.
 If the document still reports parsing after writer.end(), the renderer
 allows up to 20 seconds of additional waiting for outstanding loads.
 That wait ends when only progressive images remain. At the

@@ -36,6 +36,14 @@ static std::atomic<bool> slowStarted, releaseSlow;
 static std::atomic<unsigned> priorityOrder;
 static pthread_t renderer;
 static unsigned demand, callbacks, discarded;
+static unsigned prefetched;
+static void receivePrefetch(void* handle, char* body, const HttpResult* result, int abandon)
+{
+	assert(pthread_equal(renderer, pthread_self()) && handle == &session);
+	assert(!abandon && result && !strcmp(body, "http://example.test/slow.css"));
+	++prefetched;
+	spiceOSFetchFree(body);
+}
 static void received(void* handle, char* body, const HttpResult* result, int abandon)
 {
 	assert(pthread_equal(renderer, pthread_self()));
@@ -60,7 +68,7 @@ static void releaseDuringCallback(void* handle, char* body, const HttpResult* re
 		usleep(1000);
 }
 
-extern "C" int __real_spiceOSFetchURL(const char* url, char** body, HttpResult*)
+extern "C" int __real_spiceOSFetchURL(const char* url, char** body, HttpResult* result)
 {
 	if (strstr(url, "/async-slow") || strstr(url, "/fast")) {
 		assert(!pthread_equal(renderer, pthread_self()));
@@ -73,6 +81,7 @@ extern "C" int __real_spiceOSFetchURL(const char* url, char** body, HttpResult*)
 			assert(priorityOrder.fetch_add(1) == 0);
 		if (strstr(url, "fast-image"))
 			assert(priorityOrder.fetch_add(1) == 1);
+		result->status = 200;
 		*body = strdup("fast");
 		return HTTP_OK;
 	}
@@ -281,6 +290,75 @@ int main()
 		assert(!queue.settle() && queue.needsRefresh());
 		assert(queue.refresh() == 3 && !queue.hasPending() && !queue.needsRefresh());
 	}
+	// A second reply arriving inside a background callback should join
+	// the same repaint without waiting for another refresh command.
+	{
+		NavigationBudget budget(&session);
+		ResourceQueue queue(budget, false);
+		slowStarted = releaseSlow = false;
+		assert(spiceOSFetchEnqueue("http://example.test/async-slow", &session, received, 1));
+		while (!slowStarted) usleep(1000);
+		assert(spiceOSFetchEnqueue("http://example.test/fast", &session, releaseDuringCallback, 1));
+		while (!queue.repliesReady()) usleep(1000);
+		queue.viewportLaidOut();
+		assert(queue.refresh() == 2 && !queue.hasPending());
+		assert(!queue.needsRefresh() && !budget.spent);
+	}
+	// A stalled speculative request cannot block delivery of another
+	// response. Once ready, its body is transferred exactly once.
+	{
+		NavigationBudget budget(&session);
+		ResourceQueue queue(budget, false);
+		auto initial = entered.load();
+		unblock = false;
+		budget.speculate("http://example.test/", "/slow.css", false);
+		budget.startWorkers();
+		while (entered == initial) usleep(1000);
+		assert(spiceOSFetchEnqueue("http://example.test/slow.css", &session, receivePrefetch, 0));
+		assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received, 0));
+		while (!queue.repliesReady()) usleep(1000);
+		assert(queue.refresh() == 1 && !prefetched && queue.hasPending());
+		unblock = true;
+		while (!queue.needsRefresh()) usleep(1000);
+		assert(queue.refresh() == 1 && prefetched == 1 && !queue.hasPending());
+		assert(budget.reused == 1 && !budget.waitMs && !budget.spent);
+	}
+	// An unstarted batch has no worker left to publish the URL.
+	{
+		NavigationBudget budget(&session);
+		ResourceQueue queue(budget, false);
+		budget.speculate("http://example.test/", "/fast", false);
+		assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received, 0));
+		assert(queue.settle() == 1 && !queue.hasPending());
+		assert(budget.batch->jobs[0].state == NavigationBudget::Demand);
+	}
+	// Wrong MIME on an in-flight script triggers one normal demand load.
+	{
+		NavigationBudget budget(&session);
+		ResourceQueue queue(budget, false);
+		auto initial = entered.load();
+		unblock = false;
+		budget.speculate("http://example.test/", "/fast-slow", true);
+		budget.startWorkers();
+		while (entered == initial) usleep(1000);
+		assert(spiceOSFetchEnqueue("http://example.test/fast-slow", &session, received, 0));
+		unblock = true;
+		assert(queue.settle() == 1 && !budget.reused && !queue.hasPending());
+	}
+	// The renderer can drop the handle while the worker still owns the job.
+	{
+		NavigationBudget budget(&session);
+		ResourceQueue queue(budget, false);
+		auto initial = entered.load();
+		unblock = false;
+		budget.speculate("http://example.test/", "/slow.css", false);
+		budget.startWorkers();
+		while (entered == initial) usleep(1000);
+		assert(spiceOSFetchEnqueue("http://example.test/slow.css", &session, received, 0));
+	}
+	assert(discarded == 67);
+	unblock = true;
+	while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE)) usleep(1000);
 	// Expired budgets admit a bounded image batch only on a progressive
 	// page. No worker may see it before the first idle poll.
 	{

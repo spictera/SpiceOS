@@ -2938,3 +2938,64 @@ follow-up after eight callbacks. The final screenshot showed the masthead,
 navigation and headlines. Background jobs remained pending. The separate
 local delayed-image test painted at 9.3 s, then showed both GIF and WebP
 pixels without reload. These are individual timings on a shared host.
+
+### Progressive layout and remote font fallback (December 29)
+
+The renderer now checks parser completion and blocking stylesheet readiness
+before waiting for more callbacks at parser end. The first layout can reuse
+styles from Document::finishedParsing(). Each background refresh also takes
+one additional batch if replies arrive during the first batch. The current
+HTTP transport rejects binary font MIME types, so uncached remote font
+sources fall back before a request is queued.
+
+Two-hart CHERI guest measurements on www.gp.se, in seconds
+
+| Measurement | Previous renderer | Deferred callbacks | With font fallback |
+| --- | ---: | ---: | ---: |
+| Document characters | 977952 | 960348 | 976995 |
+| Parser and scripts | 91.507 | 102.869 | 139.581 |
+| Tracked resource waits, overlapping | 27.642 | 36.473 | 50.735 |
+| Style resolution during initial layout | 7.871 | 0.169 | 0.354 |
+| Initial layout phase | 33.593 | 23.017 | 35.581 |
+| Navigation to paint | 145.896 | 142.656 | 200.663 |
+| First background layout | unmeasured | 17.808 | 0.306 |
+
+The two revised runs reached layout without a pending full style rebuild.
+Both updated 76 entries in the first layout style pass. The previous run
+updated 2110. The final run declined 24 font sources and timed out on some
+resources. The initial capture showed rectangles over the masthead that
+cleared on refresh. The earlier capture had the reverse sequence. These
+live pages, batches and host timings differ. Overall speedup and complete
+visual correctness remain unverified.
+
+The full local browser suite passed, along with the delayed WebP and GIF
+fixture, the unsupported remote font check and the navigation budget tests.
+Logs are under build/spicenet/viewport/installed, build/spicenet/pass1/gp
+and build/spicenet/pass2/{gp,pictures,suite}.
+
+### Joining speculative downloads at renderer checkpoints
+
+The two-hart parallel fixture issued seven speculative requests and two
+demand requests. The previous renderer waited 1,743 ms directly for
+prefetches and took 5,402 ms to paint. With asynchronous handoff the same
+fixture joined all seven replies, waited 312 ms in the queue, spent zero
+time waiting directly on an individual prefetch and painted in 2,152 ms.
+The strengthened fixture adds a stylesheet-blocked inline script. It
+exercised one stylesheet resume, delivered all nine replies in the queue,
+waited 215 ms and painted in 1,435 ms. Host scheduling varies between runs.
+
+The intermediate queue-only and tokenizer-only builds reported successful
+paint for a blank 480-pixel GP document. The timer for scripts waiting on
+stylesheets had no event loop to service it. Both parser changes are needed.
+The guest with both fixes logged one stylesheet resume and a 29,416-pixel
+page. Initial and refreshed viewport captures were identical and showed
+the GP masthead and headlines. The navigation took 171.119 s including
+122.748 s parsing and executing scripts, with 52.287 s of overlapping
+resource waits. Some resources exceeded the budget. The preceding complete
+run took 200.663 s with a slightly different document and host load.
+
+The live screenshot check rejects a uniformly colored content region.
+It cannot establish that all offscreen pictures loaded. The local
+`--early-frame` fixture checks a blocked external script followed by
+4,200 buffered comment tokens and a second script that changes a visible
+color. See build/spicenet/pass4/early and build/spicenet/pass5/{gp,general}.

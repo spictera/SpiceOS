@@ -6,9 +6,9 @@
 #include "CachedResourceRequest.h"
 #include "MemoryCache.h"
 
-// After the transport budget expires, starting a doomed remote font can
-// invalidate every computed style when the synchronous request fails.
-// Keep local/data sources and cache hits on the normal WebCore path.
+// A late font failure invalidates styles across the document. Decline an
+// unsupported transport before registering a pending face so WebCore can
+// select the next source immediately. Preserve data, local and cache hits.
 #define SPICE_FONT_REQUEST "_ZN7WebCore20CachedResourceLoader11requestFontEONS_21CachedResourceRequestEb"
 using FontResult = ResourceErrorOr<Ref<CachedFont>>;
 FontResult realFontRequest(CachedResourceLoader*, CachedResourceRequest&&, bool) asm("__real_" SPICE_FONT_REQUEST);
@@ -17,7 +17,8 @@ FontResult wrapFontRequest(CachedResourceLoader* loader, CachedResourceRequest&&
 {
 	auto* budget = NavigationBudget::active;
 	auto& resource = request.resourceRequest();
-	if (budget && budget->spent >= NavigationBudget::resourceLimitMs && resource.url().protocolIsInHTTPFamily()
+	bool expired = budget && budget->spent >= NavigationBudget::resourceLimitMs;
+	if (budget && (!SpiceOSFetchSupportsRemoteFonts || expired) && resource.url().protocolIsInHTTPFamily()
 		&& !loader->cachedResource(MemoryCache::removeFragmentIdentifierIfNeeded(resource.url()))) 
 	{
 		RefPtr document = loader->document();
@@ -25,7 +26,8 @@ FontResult wrapFontRequest(CachedResourceLoader* loader, CachedResourceRequest&&
 		if (session && !MemoryCache::singleton().resourceForRequest(resource, *session)) 
 		{
 			++budget->declinedFonts;
-			budget->session->limited |= 1;
+			if (expired)
+				budget->session->limited |= 1;
 			return std::unexpected(ResourceError { });
 		}
 	}

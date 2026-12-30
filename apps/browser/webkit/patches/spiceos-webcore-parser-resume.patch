@@ -1,0 +1,29 @@
+--- a/Source/WebCore/html/parser/HTMLDocumentParser.cpp
++++ b/Source/WebCore/html/parser/HTMLDocumentParser.cpp
+@@ -565,3 +565,6 @@
+     m_insertionPreloadScanner = nullptr;
+-    pumpTokenizerIfPossible(SynchronousMode::AllowYield);
++    // SpiceOS pumps parser slices from the renderer task. There is no
++    // WebCore run loop to fire HTMLParserScheduler's continuation timer.
++    // Consume buffered tokens until the next blocking script or input end.
++    pumpTokenizerIfPossible(SynchronousMode::ForceSynchronous);
+     endIfDelayed();
+--- a/Source/WebCore/dom/ScriptableDocumentParser.h
++++ b/Source/WebCore/dom/ScriptableDocumentParser.h
+@@ -44,6 +44,16 @@
+ 
+     void executeScriptsWaitingForStylesheetsSoon();
+ 
++    // Called by the SpiceOS renderer after leaving the resource callback.
++    bool runScheduledStylesheetScripts()
++    {
++        if (!m_scriptsWaitingForStylesheetsExecutionTimer.isActive() || isExecutingScript())
++            return false;
++        m_scriptsWaitingForStylesheetsExecutionTimer.stop();
++        scriptsWaitingForStylesheetsExecutionTimerFired();
++        return true;
++    }
++
+     // Returns true if the parser didn't yield or pause or synchronously execute a script,
+     // so calls to FrameConsoleClient should be associated with the parser's text position.
+     virtual bool shouldAssociateConsoleMessagesWithTextPosition() const = 0;

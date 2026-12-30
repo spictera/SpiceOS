@@ -2,6 +2,10 @@
 
 #include "SpiceOSHttp.h"
 
+/* Fetch() uses HttpTransport.subresource, whose MIME allowlist excludes
+ * binary fonts. The separate native font transport is not used by WebCore. */
+enum { SpiceOSFetchSupportsRemoteFonts = 0 };
+
 /* On success result contains the final URL after redirects. The caller owns
  * the response body and releases it with spiceOSFetchFree. */
 int spiceOSFetchURL(const char* url, char** body, HttpResult* result);

@@ -4,6 +4,18 @@ import time
 import threading
 
 
+def check_live_frame(path):
+    # Inspect the content area in the 640x480 guest, excluding the chrome
+    # and scrollbar. A successful paint marker alone can cover a blank page.
+    pixels = path.read_bytes().split(b'\n', 3)[-1]
+    if len(pixels) != 640 * 480 * 3:
+        raise AssertionError(f'Unexpected screenshot dimensions in {path}')
+    first = (150 * 640 + 100) * 3
+    solid_row = pixels[first:first + 3] * 480
+    if all(pixels[(y * 640 + 100) * 3:(y * 640 + 580) * 3] == solid_row for y in range(150, 360)):
+        raise AssertionError(f'Live viewport is a single solid color in {path}')
+
+
 def verify_preview(process, work, serial, deadline, *, standalone=False, builtin=False, installed=False, frontend=None, parallel_only=False, image_formats=False, early_frame=False, live_host=None, rejected_script=False):
     cursor = [320, 240]
 
@@ -144,6 +156,8 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
                         if 'WebCore async submitted=' in log:
                             break
                         time.sleep(.5)
+                if live_host:
+                    check_live_frame(work / ('updated.ppm' if (work / 'updated.ppm').exists() else 'painted.ppm'))
                 return
             time.sleep(.5)
         if process.poll() is None:
@@ -190,6 +204,8 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
                 raise AssertionError(f'Late image repaint failed, requests={requests}')
             if requests.count('/pink.webp') != 1 or requests.count('/blue.gif') != 1:
                 raise AssertionError(f'Unexpected image requests={requests}')
+            if '/unsupported.woff' in requests or 'reason=unsupported transport' not in serial.read_text(errors='replace'):
+                raise AssertionError(f'Expected font fallback without an unsupported fetch, requests={requests}')
             print('PASS: first paint before WebP reply, then WebP and GIF visible without reload')
         return
     if early_frame:
@@ -292,8 +308,15 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
                 raise AssertionError(f'Demand stylesheets did not overlap exactly once: {request_log}')
             if len(set(peers)) >= len(peers):
                 raise AssertionError(f'No persistent HTTP socket was reused: {peers}')
-            if 'WebCore async submitted=2 completed=2 ' not in trace:
-                raise AssertionError(f'Expected two renderer completions: {trace[-900:]}')
+            queues = [dict(item.split('=', 1) for item in line.split()[2:])
+                      for line in trace.splitlines() if line.startswith('WebCore async submitted=')]
+            if len(queues) != 1:
+                raise AssertionError(f'Expected one renderer queue: {trace[-900:]}')
+            counts = queues[0]
+            expected = 2 + int(counts.get('joined', 0))
+            if (int(counts['submitted']) != expected or int(counts['completed']) != expected
+                    or int(counts['failed']) or int(counts['discarded'])):
+                raise AssertionError(f'Expected two demand completions plus joined prefetches: {counts}')
             if 'WebCore speculative started=7 reused=7 ' not in trace:
                 raise AssertionError(f'Parallel resources were not all reused: {trace[-800:]}')
             time.sleep(1)
@@ -457,6 +480,17 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             samples = [dict(item.split('=', 1) for item in line.split()[3:])
                        for line in phases.splitlines() if line.startswith('WebCore profile ')]
             requests = sum(int(sample['requests']) for sample in samples)
+            # Pool workers call __real_spiceOSFetchURL directly. Only the
+            # renderer's synchronous calls enter the phase counter.
+            for line in phases.splitlines():
+                if line.startswith('WebCore async submitted='):
+                    counts = dict(item.split('=', 1) for item in line.split()[2:])
+                    if int(counts['failed']) or int(counts['discarded']):
+                        raise AssertionError(f'Incomplete asynchronous fixture loads: {line}')
+                    requests += int(counts['completed'])
+            for path in ('/page/index.html', '/page/style.css', '/page/image.png', '/page/toggle.js'):
+                if request_log.count(path) != 1:
+                    raise AssertionError(f'Expected exactly one request for {path}: {request_log}')
             inflates = sum(int(sample['gzip_calls']) for sample in samples)
             if (requests, inflates) != (4, 1):
                 raise AssertionError(f'Unexpected HTTP profile: {requests} fetches, {inflates} gzip calls')
@@ -564,7 +598,14 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             click(142 - cursor[0], 184 - cursor[1])
             wait_for('Browser: WebCore painted ' + story)
             trace = serial.read_text(errors='replace')
-            if 'Browser: WebCore painted ' + source in trace or 'WebCore superseded at offset=' not in trace:
+            # Selection can interrupt a writer slice or the queue wait
+            # immediately after the final slice, with hold.js still pending.
+            selection = trace.rsplit('Browser: WebCore article selected', 1)
+            after_click = selection[-1].split('Browser: WebCore painted ' + story, 1)[0]
+            dropped_script = any(line.startswith('WebCore async submitted=1 completed=0 ')
+                                 and 'discarded=1' in line.split() for line in after_click.splitlines())
+            if (len(selection) != 2 or 'Browser: WebCore painted ' + source in trace
+                    or ('WebCore superseded at offset=' not in after_click and not dropped_script)):
                 raise AssertionError('Selected link did not supersede the loading page')
             if request_log.count('/news/editions/one?x=1&y=2') != 1:
                 raise AssertionError('Wrong number of article requests')
