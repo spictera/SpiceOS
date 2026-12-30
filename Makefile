@@ -688,7 +688,7 @@ build/tests/network-entry.o: exec.c $(EXEC_H) services/networking_service.h
 	mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DEXEC_NETWORK_SELF_TEST -c $< -o $@
 
-build/tests/network-cases.o: tools/test_networking_kernel.c build/tests/network_fixture.h networking/service.h libraries/network_library.h
+build/tests/network-cases.o: tools/test_networking_kernel.c build/tests/network_fixture.h networking/service.h libraries/network_library.h services/service_internal.h services/notification.h
 	$(CC) $(CFLAGS) -Ibuild/tests -c $< -o $@
 
 kernel-network-test.elf: kernel.elf build/tests/network-entry.o build/tests/network-cases.o
