@@ -5,8 +5,14 @@
 /* Cache only exact-size newlib backend allocations in the resident renderer.
  * The original Exec capability, including its bounds, survives every reuse.
  * Ordinary newlib allocations add a 48-byte header and 15 alignment
- * bytes. Keep small requests and larger word-sized payloads in 112 bins. */
-enum { RendererBinCount = 112 };
+ * bytes. Cover every payload through 192 bytes, then multiples of eight
+ * through 1024. Never round up a request or change its bounds. */
+enum {
+	RendererDenseEnd = 256,
+	RendererSparseEnd = 1088,
+	RendererDenseCount = RendererDenseEnd - 64,
+	RendererBinCount = RendererDenseCount + (RendererSparseEnd - RendererDenseEnd) / 8
+};
 static CacheBin rendererBins[RendererBinCount];
 #ifdef SPICEOS_WEBCORE_PROFILE
 unsigned rendererCacheHits, rendererCacheMisses, rendererExecFrees;
@@ -25,10 +31,10 @@ static unsigned long RendererTicks(void)
 
 static CacheBin *RendererBin(size_t bytes)
 {
-	if(bytes >= 64 && bytes < 128)
+	if(bytes >= 64 && bytes < RendererDenseEnd)
 		return &rendererBins[bytes - 64];
-	if(bytes >= 128 && bytes < 512 && (bytes & 7) == 7)
-		return &rendererBins[64 + (bytes - 128) / 8];
+	if(bytes >= RendererDenseEnd && bytes < RendererSparseEnd && (bytes & 7) == 7)
+		return &rendererBins[RendererDenseCount + (bytes - RendererDenseEnd) / 8];
 	return NULL;
 }
 

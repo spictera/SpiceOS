@@ -32,8 +32,9 @@ void __real_SpiceOSNewlibFreeVec(void *block)
 static void *Worker(void *unused)
 {
 	(void)unused;
+	static const size_t sizes[] = {64, 70, 128, 191, 255, 263, 575, 1087, 1088};
 	for (unsigned i = 0; i < 4096; ++i) {
-		size_t bytes = 64 + (i % 7);
+		size_t bytes = sizes[i % (sizeof sizes / sizeof *sizes)];
 		unsigned char *block = __wrap_SpiceOSNewlibAllocVec(bytes);
 		assert(block && RendererTestLength(block) == bytes);
 		for (size_t j = 0; j < bytes; ++j)
@@ -50,8 +51,9 @@ int main(void)
 {
 	// No two request sizes may share a bin, even on the sparse tail.
 	unsigned bins = 0;
-	for (size_t size = 0; size <= 1024; ++size) {
+	for (size_t size = 0; size <= 2048; ++size) {
 		CacheBin *bin = RendererBin(size);
+		assert(!!bin == (size >= 64 && (size <= 255 || (size <= 1087 && size % 8 == 7))));
 		if (bin)
 			assert(bin == &rendererBins[bins++]);
 	}
@@ -69,6 +71,29 @@ int main(void)
 	p = __wrap_SpiceOSNewlibAllocVec(513);
 	assert(p && live == 1);
 	__wrap_SpiceOSNewlibFreeVec(p);
+	assert(!live);
+	// Every bin must return its own exact capability after a mixed burst.
+	limit = 10000;
+	void *samples[RendererBinCount];
+	for (size_t size = 64; size < RendererSparseEnd; ++size) {
+		CacheBin *bin = RendererBin(size);
+		if (bin) {
+			void *block = __wrap_SpiceOSNewlibAllocVec(size);
+			assert(block);
+			samples[bin - rendererBins] = block;
+			__wrap_SpiceOSNewlibFreeVec(block);
+		}
+	}
+	assert(live == RendererBinCount);
+	for (size_t size = RendererSparseEnd; size-- > 64;) {
+		CacheBin *bin = RendererBin(size);
+		if (bin) {
+			void *block = __wrap_SpiceOSNewlibAllocVec(size);
+			assert(block == samples[bin - rendererBins] && RendererTestLength(block) == size);
+			__wrap_SpiceOSNewlibFreeVec(block);
+		}
+	}
+	TrimRendererCache();
 	assert(!live);
 	limit = 0;
 	assert(!__wrap_SpiceOSNewlibAllocVec(70));

@@ -221,6 +221,13 @@ The profile also reports the following measurements.
   calls overlap. Cache hits and direct allocations outside those wrappers
   are excluded.
 
+The renderer caches up to eight zeroed blocks per exact backend size.
+With newlib's 63 bytes of overhead, the bins cover payloads of 1 through
+192 bytes and multiples of eight through 1024 bytes. Reuse preserves
+the original Exec capability and bounds. All 296 bins together can retain
+806,592 requested bytes plus allocator overhead. The renderer trims the
+cache on allocation failure and at shutdown.
+
 The probes wrap calls crossing object-file boundaries. Recheck the symbols
 in `CompletionProfile.h` when upgrading WebCore or libc++.
 The renderer also wraps WebCore's font request entry point in
