@@ -6,8 +6,11 @@ audio gain. Open adds `.mpg` and `.mpeg` files to the playlist. Files also opens
 these extensions in Video Player. Closing the window stops playback. At EOF,
 playback advances to the next clip in the playlist.
 
-Supported files are MPEG-1 program streams with MPEG-1 video and optional MP2
-audio (32, 44.1 or 48 kHz). Input dimensions are limited to 720x576, at 20–60 fps;
+Supported files are MPEG-1 program streams with MPEG-1 video and optional
+MP2 audio (32, 44.1 or 48 kHz) or MPEG-1 Layer III (MP3) audio. Layer III
+audio packets are demuxed by pl_mpeg and decoded with the vendored dr_mp3
+decoder (`apps/videoplayer/mp3.c`, shared with MP3Player's vendor copy).
+Input dimensions are limited to 720x576, at 20–60 fps;
 output is a 256x144 preview with aspect-preserving letterboxing. Presentation
 follows decoded frames through a 16 ms GUI poll, subject to the available CPU
 budget; there is no fixed 10 fps cap. SpiceFS limits

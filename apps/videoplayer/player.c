@@ -1,5 +1,6 @@
 #include "player.h"
 #include "decoder.h"
+#include "mp3.h"
 #include "apps/common/runtime.h"
 #include "libraries/dos_library.h"
 #include "devices/platform.audio/audio.h"
@@ -54,6 +55,7 @@ static _Alignas(4096) uint32_t pictures[FRAME_SLOTS][VIDEO_WIDTH*VIDEO_HEIGHT];
 static Task_t video_task={.tc_Name="VideoPlayer.decode"};
 static _Alignas(65536) uint8_t video_stack[65536];
 static plm_t *decoder, *audio_decoder;
+static VideoMp3 *mp3_decoder;
 static uint8_t *encoded;
 static IORequest_t audio;
 static unsigned opened,worker_serial,audio_error,audio_eof,source_rate,phase,have_sample;
@@ -101,6 +103,11 @@ static void Close(bool keep_picture)
 	{
 		plm_destroy(audio_decoder);
 		audio_decoder = NULL;
+	}
+	if (mp3_decoder)
+	{
+		VideoMp3Destroy(mp3_decoder);
+		mp3_decoder = NULL;
 	}
 	if(encoded)
 	{
@@ -281,11 +288,22 @@ static unsigned Load(const char *path)
 
 	if(plm_get_num_audio_streams(decoder))
 	{
-		/* Separate demux cursors permit video to skip to an intra frame
-		 * after a scheduling stall without discarding any queued audio. */
-		audio_decoder = plm_create_with_memory(encoded,size,0);
-		if (!audio_decoder) return VIDEO_ERROR_FORMAT;
-		plm_set_video_enabled(audio_decoder,0);
+		/* MPEG-1 Layer III audio is not handled by pl_mpeg: decode those
+		 * packets with dr_mp3 instead of pl_mpeg's Layer II decoder. */
+		mp3_decoder = VideoMp3Create(encoded,size);
+		if (!mp3_decoder)
+		{
+			/* Separate demux cursors permit video to skip to an intra frame
+			 * after a scheduling stall without discarding any queued audio. */
+			audio_decoder = plm_create_with_memory(encoded,size,0);
+			if (!audio_decoder) return VIDEO_ERROR_FORMAT;
+			plm_set_video_enabled(audio_decoder,0);
+		}
+		else
+		{
+			unsigned rate = VideoMp3SampleRate(mp3_decoder);
+			if (rate) { source_rate = rate; atomic_store(&sample_rate, source_rate); }
+		}
 		if(OpenDevice(AUDIO_DEVICE_NAME,0,&audio,0))
 			return VIDEO_ERROR_AUDIO;
 
@@ -338,7 +356,7 @@ static void RefillAudio(void)
 			Emit(0,0,1);
 			continue;
 		}
-		plm_samples_t *samples = VideoDecodeAudio(audio_decoder);
+		plm_samples_t *samples = mp3_decoder ? VideoMp3Decode(mp3_decoder) : VideoDecodeAudio(audio_decoder);
 		if(!samples)
 		{
 			audio_eof = 1;
