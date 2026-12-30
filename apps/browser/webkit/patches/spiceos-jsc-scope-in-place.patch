@@ -1,0 +1,20 @@
+--- a/Source/JavaScriptCore/parser/Parser.h
++++ b/Source/JavaScriptCore/parser/Parser.h
+@@ -179,7 +179,7 @@
+         , m_implementationVisibility(implementationVisibility)
+         , m_lexicallyScopedFeatures(lexicallyScopedFeatures)
+     {
+-        m_usedVariables.append(UniquedStringImplPtrSet());
++        m_usedVariables.constructAndAppend();
+     }
+ 
+     Scope(Scope&&) = default;
+@@ -682,7 +682,7 @@
+ 
+     void pushUsedVariableSet()
+     {
+-        m_usedVariables.append(UniquedStringImplPtrSet());
++        m_usedVariables.constructAndAppend();
+         m_lastAddedUsedVariable = nullptr;
+     }
+     size_t currentUsedVariablesSize() { return m_usedVariables.size(); }
