@@ -205,6 +205,8 @@ typedef struct {
 static WebCoreSession *session;
 static int renderer_preview,preview_shown,renderer_article;
 static int renderer_snapshot,snapshot_shown,renderer_refresh;
+static int renderer_target;
+static uint32_t *alternate_frame;
 static unsigned article_shown,article_checked;
 static int renderer_links,article_clicked;
 static int renderer_keyboard,renderer_progress,webcore_plain,renderer_text;
@@ -257,6 +259,7 @@ static int LiveAvailable(void)
 		WebCoreLibrary *lib = OpenLibrary(WEBCORE_SESSION_NAME,1);
 		if(!lib)return 0;
 		// The renderer image remains resident even after it goes offline.
+		renderer_target = lib->library.version >= WEBCORE_TARGET_VERSION;
 		renderer_refresh = lib->library.version >= WEBCORE_REFRESH_VERSION;
 		renderer_snapshot = lib->library.version >= WEBCORE_SNAPSHOT_VERSION;
 		renderer_links = lib->library.version >= WEBCORE_LINK_VERSION;
@@ -473,12 +476,31 @@ static void FreeWebCorePreview(lv_event_t *event)
 	free(preview);
 }
 
+/* LVGL may redraw the current image during any renderer command. Grant
+ * WebCore only the other frame, after LVGL has accepted the last result.
+ * Derive ownership from the displayed descriptor so a failed paint, miss
+ * or cancelled navigation never switches buffers. */
+static void SelectWebCoreTarget(void)
+{
+	if(!renderer_target)return;
+	session->paint_target = NULL;
+	if(!live_preview || live_preview->descriptor.data != (const uint8_t *)session->pixels)return;
+	if(!alternate_frame)
+	{
+		alternate_frame = malloc(sizeof(session->pixels));
+		uart_puts(alternate_frame ? "Browser: WebCore double buffering ready\r\n" :
+			"Browser: WebCore low memory, using single buffer\r\n");
+	}
+	session->paint_target = alternate_frame;
+}
+
 static void DescribeWebCore(WebCorePreview *preview,int live)
 {
 	unsigned width = live ? session->width : WEBCORE_FRAME_WIDTH;
 	unsigned height = live ? session->height : WEBCORE_FRAME_HEIGHT;
 	unsigned stride = (live ? WEBCORE_MAX_WIDTH : WEBCORE_FRAME_WIDTH) * sizeof(uint32_t);
 	const uint32_t *pixels = live ? &session->pixels[0][0] : &preview->pixels[0][0];
+	if(live && renderer_target && session->paint_target)pixels = session->paint_target;
 	preview->descriptor = (lv_image_dsc_t){
 		.header = {
 			.magic  = LV_IMAGE_HEADER_MAGIC, 
@@ -1222,8 +1244,9 @@ static void PollWebCore(void)
 			uart_puts(line);
 		}
 	}
-	if(updating_viewport)
+	if(updating_viewport || (state==WC_PAINTED && !pending_preview && !appended && !text_result))
 	{
+		int interaction = !updating_viewport;
 		updating_viewport = 0;
 		if(state==WC_PAINTED && live_image)
 		{
@@ -1232,14 +1255,8 @@ static void PollWebCore(void)
 			lv_image_set_src(live_image,&live_preview->descriptor);
 			PlaceWebCoreImage();
 			lv_obj_invalidate(page);
+			if(interaction)uart_puts("Browser: WebCore interaction repainted\r\n");
 		}
-	}
-	else if(state==WC_PAINTED && !pending_preview && !appended)
-	{
-		/* Click handlers can also change the document height. */
-		if(live_image)PlaceWebCoreImage();
-		lv_obj_invalidate(page);
-		uart_puts("Browser: WebCore interaction repainted\r\n");
 	}
 	else if(state==WC_PAINTED && pending_preview)
 	{
@@ -1282,7 +1299,11 @@ static void PollWebCore(void)
 				link=resolved;
 		}
 	}
-	if(state != WC_OFFLINE)__atomic_store_n(&session->state,WC_IDLE,__ATOMIC_RELEASE);
+	if(state != WC_OFFLINE)
+	{
+		SelectWebCoreTarget();
+		__atomic_store_n(&session->state,WC_IDLE,__ATOMIC_RELEASE);
+	}
 	UpdateHistory();
 	if(queued_url[0])
 	{
@@ -1508,6 +1529,16 @@ static void FetchComplete(lv_timer_t *timer)
 	{
 		PollWebCore();
 		return;
+	}
+	if(alternate_frame && !live_preview)
+	{
+		unsigned state = __atomic_load_n(&session->state,__ATOMIC_ACQUIRE);
+		if(state == WC_IDLE || state == WC_OFFLINE)
+		{
+			session->paint_target = NULL;
+			free(alternate_frame);
+			alternate_frame = NULL;
+		}
 	}
 	if(reader_panel && reader_more && !BrowserFetchBusy() && LiveAvailable() && lv_obj_get_scroll_bottom(page) < lv_obj_get_content_height(page))
 	{
