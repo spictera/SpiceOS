@@ -3,6 +3,14 @@
 #include <proto/exec.h>
 #include "session.h"
 #include "RendererCache.h"
+#include "RendererFill.h"
+
+// Supply the renderer's libc symbol before the static newlib archive.
+// Keep the original capability, including its bounds, as the return value.
+void *memset(void *destination, int value, size_t count)
+{
+	return RendererFill(destination, value, count);
+}
 
 extern int RunWebCoreRenderer(WebCoreSession *);
 
@@ -10,7 +18,7 @@ static WebCoreSession session;
 static WebCoreLibrary renderer = {
 	.library = { 
 		.name    = WEBCORE_SESSION_NAME, 
-		.version = WEBCORE_REFRESH_VERSION
+		.version = WEBCORE_TARGET_VERSION
 	},
 	.session = &session
 };
