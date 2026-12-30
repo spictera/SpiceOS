@@ -201,6 +201,15 @@ dependencies, but other changes can also invalidate styles.
 missing styles and stylesheet readiness before the explicit layout call.
 The profile also reports the following measurements.
 
+* `WebCore writer` times synchronous HTML insertion, the call to
+  `writer.end()` and explicit attempts to resume stylesheet-blocked
+  scripts. These intervals include any WebCore work they trigger.
+* `WebCore parser replies` times the renderer's resource callbacks through
+  parser completion. It reports cumulative delivery time, the slowest
+  callback and its HTTP status (zero for a transport error). A callback
+  can resume parsing and run style resolution. Its time overlaps those
+  stage timers. Worker transfers and sleeping between replies are excluded
+  unless they happen concurrently with a callback.
 * `WebCore frame-layout` counts outer calls to
   `LocalFrameViewLayoutContext::layout(bool)` by phase. This time is
   inclusive and can overlap style work.
@@ -227,6 +236,15 @@ With newlib's 63 bytes of overhead, the bins cover payloads of 1 through
 the original Exec capability and bounds. All 296 bins together can retain
 806,592 requested bytes plus allocator overhead. The renderer trims the
 cache on allocation failure and at shutdown.
+
+The renderer supplies its own `memset` in `renderer_main.c`. The app
+object precedes the static newlib archive. Keep `-ffreestanding -fno-builtin`
+on this translation unit so the compiler cannot replace a fill loop with
+a recursive call. `RendererFill.h` handles unaligned edges with bytes
+and uses aligned 64-bit integer stores inside the requested range.
+This intentionally clears capability tags. Copies that must preserve
+tags still use the purecap memory copy routines. Run
+`make test-browser-runtime` for alignment, value and boundary tests.
 
 The probes wrap calls crossing object-file boundaries. Recheck the symbols
 in `CompletionProfile.h` when upgrading WebCore or libc++.
@@ -256,16 +274,19 @@ fetch and decompression. The renderer retains each WebCore handle, checks
 completed slots after each writer call, and delivers callbacks there.
 When the pool fills, a renderer-owned list can hold 128 more requests.
 It stores URLs and callback metadata without reserving response buffers.
-Each completed slot admits another request, preferring non-image loads
-and preserving arrival order within each priority. The queue logs the
-current waiting count, cumulative admissions (`queued`) and requests that
-could not enter the waiting list (`overflow`).
+When a non-image request arrives at a full pool, the renderer can reclaim
+an unclaimed image slot with an atomic compare-and-exchange. It moves the
+image to the waiting list with its original arrival order. Workers keep
+any transfers they have already claimed. Each completed slot admits another
+waiting request, preferring non-image loads and preserving arrival order
+within each priority. The queue logs the current waiting count, cumulative
+admissions (`queued`), rejected admissions (`overflow`) and image slots
+reassigned to non-image requests (`promoted`).
 The queue shares the prefetch worker count. Cancellation releases the
 renderer references without joining workers. Late responses are freed
 when the last pool reference goes away. Workers check for pending
-non-image jobs before claiming each image. An in-flight transfer keeps
-its worker. The queue logs the number of images admitted after budget
-expiry in `deferred_images`. Cancellation and explicit resource skipping
+non-image jobs before claiming each image. The queue logs the number of
+images admitted after budget expiry in `deferred_images`. Cancellation and explicit resource skipping
 apply to those jobs too.
 
 Workers publish completed slot indices to a per-navigation reply queue.
@@ -322,7 +343,23 @@ Smaller bodies are copied so a tiny cached resource does not retain a
 32 KiB allocation. Profile field `shared_bytes` counts bytes handed off
 without copying at this boundary. It excludes synchronous HTML byte
 vectors, UTF-8 conversion, subsequent decoding and display composition.
-Cairo paints into the session pixels and LVGL references those pixels.
+
+### Live frame ownership
+
+Session revision 10 lets Workbench choose the next Cairo surface with
+`paint_target`. A null pointer selects the inline session pixels. Once
+LVGL displays that surface, Workbench allocates one alternate 1024 × 768
+ARGB buffer (3 MiB). Each successful paint updates the LVGL descriptor
+before Workbench selects the other buffer. Failed commands and clicks
+without a repaint leave the displayed surface in place. The command
+state's release/acquire handoff covers the target pointer and pixels.
+This keeps background drawing off the displayed surface without copying
+the frame or taking a lock. The provisional snapshot has separate storage.
+
+Older clients, older renderers and allocation failure use the inline
+surface alone. The fallback can show partial updates during a redraw.
+The WebP and GIF fixture (`--image-formats`) checks that a delayed image
+reaches the display after the initial paint.
 
 ### Parser tests
 

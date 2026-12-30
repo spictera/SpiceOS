@@ -2999,3 +2999,70 @@ It cannot establish that all offscreen pictures loaded. The local
 `--early-frame` fixture checks a blocked external script followed by
 4,200 buffered comment tokens and a second script that changes a visible
 color. See build/spicenet/pass4/early and build/spicenet/pass5/{gp,general}.
+
+### Live frame ownership during background repaints
+
+Workbench and WebCore revision 10 use two surfaces while displaying a live
+page. The previous descriptor pointed to the same storage Cairo could
+overwrite during a refresh. On the two-hart GP run in build/spicenet/pass9/gp
+the first and refreshed screenshots had identical pixels in the viewport
+rectangle from (80, 140) to (600, 365), excluding the right and bottom
+edges. Both showed the masthead and headlines. The snapshot arrived at
+39.352 s and navigation to paint took 151.396 s. Parsing and scripts
+accounted for 101.858 s, including 22.732 s of tracked waits. Layout took
+28.411 s. The previous run took 156.600 s on a different document. These
+live timings do not establish a performance improvement.
+
+The delayed-image fixture in build/spicenet/pass9/pictures checked that a
+fixed strip remained visible during the sampled updates and that both WebP
+and GIF appeared. It does not cover every frame or offscreen image.
+
+### Full response pool and parser callback timing
+
+The host regression holds one transfer, fills all 64 slots with images
+and then submits a stylesheet. The prior queue started another image
+before the stylesheet. The revised queue lets the stylesheet take an
+unclaimed image slot. Both progressive and synchronous tests received
+all 65 callbacks, including the displaced image exactly once.
+
+The GP run in build/spicenet/pass10/gp reported 23 waiting-list admissions
+and zero promotions. Navigation took 159.388 s. Of 106.054 s in the parser
+phase, direct writer insertion took 23.650 s, writer end took 5.374 s,
+explicit stylesheet script resumes took 0.340 s, 31 reply callbacks took
+41.604 s and tracked waits accounted for 26.033 s. The slowest callback
+took 21.451 s. Document completion took 20.877 s, including 9.634 s in
+style resolution and 8.526 s in render-tree commit. The document and
+JavaScript timers can overlap the writer and callback timings. These
+measurements cannot identify which callback caused document completion.
+
+An experiment in build/spicenet/pass11/gp held 60 of 63 images until
+the first idle poll. Navigation took 168.136 s and the first background
+repaint delivered three replies versus ten in the preceding run. The
+documents and network timings varied. We kept normal image scheduling.
+The seven-image fixture in build/spicenet/pass10/pictures received each
+image once, displayed the seventh image and the delayed WebP, and kept
+the strip above them visible during sampled updates.
+
+### Renderer memory fills and service lookups
+
+The two-hart parallel fixture in build/spicenet/pass10/counted and
+pass12/counted includes renderer startup. A TCG plugin counted guest
+instructions by translated block address. The runtime address of
+`wrapFullRebuild` minus its map address gives the relocation for each
+build. Summing blocks starting in the renderer's `memset` range gave
+1,383,167,577 instructions with the newlib byte loop and 47,243,622 with
+aligned 64-bit stores. Initialization took 32.970 s and 7.400 s
+respectively. Both guests passed the six-fetch parallel fixture.
+These counts apply to a short startup-heavy test.
+
+The first live GP test with the new fill routine stopped progressing at
+105 s. Both harts repeatedly sampled in the service registry spin loop
+from DOS calls. Successful lookups now use the published service table.
+The networking fixture in build/spicenet/pass13/network passed startup
+rollback and service checks from two client tasks. One GP boot failed to
+acquire DHCP and was stopped. The fresh boot in pass13/retry showed
+text at 3.757 s, a snapshot at 33.639 s and full paint at 126.535 s.
+Document completion took 14.871 s including 6.836 s resolving styles
+and 5.737 s committing the tree. Layout took 17.843 s. The previous
+successful pass10 GP navigation took 159.388 s on a different document.
+The comparison includes network and scheduling differences.
