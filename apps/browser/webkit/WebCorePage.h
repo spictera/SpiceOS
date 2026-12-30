@@ -2,7 +2,6 @@
 #include "session.h"
 #ifdef SPICEOS_LIVE_BROWSER
 	#include "NavigationBudget.h"
-	#include "ResourceQueue.h"
 	#include "ParserSlices.h"
 	#include "PlainDocument.h"
 	#if defined(SPICEOS_EXPERIMENTAL_FEED)
@@ -10,6 +9,9 @@
 	#endif
 #endif
 #include "RendererProfile.h"
+#ifdef SPICEOS_LIVE_BROWSER
+	#include "ResourceQueue.h"
+#endif
 #include "Element.h"
 #include "ElementInlines.h"
 #include "HTMLNames.h"
@@ -88,20 +90,8 @@ static bool paint(LocalFrame& frame, uint32_t* pixels, int height, int width = W
 	return status == CAIRO_STATUS_SUCCESS;
 }
 
-static String fetchHTML(URL& url)
-{
-	if (!url.protocolIsInHTTPFamily())
-		return { };
-	ResourceError error;
-	ResourceResponse response;
-	Vector<uint8_t> bytes;
-	ResourceHandle::loadResourceSynchronously(nullptr, ResourceRequest { URL { url } },
-		StoredCredentialsPolicy::DoNotUse, nullptr, error, response, bytes);
-	if (!error.isNull() || response.httpStatusCode() != 200
-		|| !equalIgnoringASCIICase(response.mimeType(), "text/html"_s) || bytes.isEmpty())
-		return { };
-	url = response.url();
-	return String::fromUTF8(bytes.span());
+namespace WebCore {
+String spiceOSFetchHTML(URL&);
 }
 
 static bool paintSession(LocalFrame& frame, WebCoreSession& session)
@@ -273,7 +263,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 #endif
 	String html;
 	if (fetchDocument)
-		html = fetchHTML(documentURL);
+		html = spiceOSFetchHTML(documentURL);
 	else 
 	{
 		size_t length = strnlen(session.html, sizeof(session.html));
@@ -881,7 +871,7 @@ static void serve(WebCoreSession& session)
 				result = WC_ERROR;
 				if (!url.isValid())
 					break;
-				auto html = fetchHTML(url);
+				auto html = spiceOSFetchHTML(url);
 				auto finalURL = url.string().utf8();
 				if (html.isNull() || finalURL.length() >= sizeof(session.url))
 					break;

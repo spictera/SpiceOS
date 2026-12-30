@@ -370,7 +370,9 @@ static int ReserveBuffer(void* context, int compressed, char** buffer, size_t* c
 	FetchTransport* transport = context;
 	if (transport->speculative && minimum > 1024 * 1024)
 		return HTTP_ELIMIT;
-	size_t next = *capacity ? *capacity : (compressed ? HTTP_ENCODED_LIMIT : HTTP_BODY_LIMIT);
+	// Size the first allocation from the HTTP range or gzip size hint.
+	// Keep a small floor for fragmented and unknown-length responses.
+	size_t next = *capacity ? *capacity : (minimum < 1024 ? 1024 : minimum);
 	while (next < minimum)
 	{
 		if (next > (SIZE_MAX - 1) / 2)
@@ -385,7 +387,7 @@ static int ReserveBuffer(void* context, int compressed, char** buffer, size_t* c
 	char* copy = AllocVec(next + 1, MEMF_ANY);
 	if (!copy)
 		return HTTP_ELIMIT;
-	if (*buffer)
+	if (*capacity)
 	{
 		memcpy(copy, *buffer, *capacity);
 		FreeVec(*buffer);
@@ -430,7 +432,11 @@ static int Fetch(const char* url, char** body, HttpResult* result, HttpPrefix pr
 	transport.deadline = Now() + timeout;
 
 	size_t capacity = 0;
-	int e = ReserveBuffer(&transport, 0, &transport.body, &capacity, HTTP_BODY_LIMIT);
+	// HttpFetch requires a non-null destination and one overflow byte
+	// even at capacity zero. The first reserve replaces this borrowed
+	// byte without copying or freeing it. Keep a window for HTML previews.
+	char empty = 0;
+	int e = prefix ? ReserveBuffer(&transport, 0, &transport.body, &capacity, HTTP_BODY_LIMIT) : 0;
 	if (!e)
 	{
 		HttpTransport io = {
@@ -446,7 +452,10 @@ static int Fetch(const char* url, char** body, HttpResult* result, HttpPrefix pr
 			.recycle          = __atomic_load_n(&enabled, __ATOMIC_SEQ_CST) ? Recycle : NULL,
 			.retry_stale      = RetryStale,
 		};
-		e = HttpFetch(&io, url, transport.body, capacity, result);
+		e = HttpFetch(&io, url, transport.body ? transport.body : &empty, capacity, result);
+		// Empty responses (including 204) still need an owned terminator.
+		if (!e && !transport.body)
+			e = ReserveBuffer(&transport, 0, &transport.body, &capacity, 1);
 		if (!e)
 			transport.body[result->length] = 0;
 	}

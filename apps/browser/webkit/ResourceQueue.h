@@ -121,6 +121,28 @@ class ResourceQueue {
 #ifdef SPICEOS_COMPLETION_PROFILE
 	unsigned long deliveryMs = 0, slowestMs = 0;
 	unsigned slowestStatus = 0;
+	struct Delivery {
+		unsigned count = 0;
+		size_t bytes = 0;
+		unsigned long total = 0, longest = 0;
+		unsigned long document = 0, style = 0, tree = 0, layout = 0, script = 0;
+	};
+	enum Kind { Sheet, Script, Image, Other, Error, KindCount };
+	Delivery deliveries[KindCount];
+
+	static Kind responseKind(const Slot& slot)
+	{
+		if (slot.status || slot.result.status < 200 || slot.result.status >= 300)
+			return Error;
+		auto* type = slot.result.content_type;
+		if (!strcasecmp(type, "text/css")) return Sheet;
+		if (!strncasecmp(type, "image/", 6)) return Image;
+		if (!strcasecmp(type, "text/javascript") || !strcasecmp(type, "application/javascript")
+			|| !strcasecmp(type, "text/ecmascript") || !strcasecmp(type, "application/ecmascript")
+			|| !strcasecmp(type, "application/x-javascript"))
+			return Script;
+		return Other;
+	}
 #endif
 	bool viewportReady = false;
 	unsigned pendingImages = 0, deferredImages = 0;
@@ -403,6 +425,14 @@ public:
 	{
 		printf("WebCore parser replies=%u delivery_ms=%lu slowest_ms=%lu slowest_http=%u\n",
 			completed, deliveryMs, slowestMs, slowestStatus);
+		constexpr const char* names[] = { "css", "script", "image", "other", "error" };
+		static_assert(sizeof(names) / sizeof(*names) == KindCount);
+		for (unsigned i = 0; i < KindCount; ++i) {
+			auto& d = deliveries[i];
+			if (!d.count) continue;
+			printf("WebCore delivery %s count=%u bytes=%zu total_ms=%lu longest_ms=%lu document_ms=%lu style_ms=%lu tree_ms=%lu layout_ms=%lu script_ms=%lu\n",
+				names[i], d.count, d.bytes, d.total, d.longest, d.document, d.style, d.tree, d.layout, d.script);
+		}
 	}
 #endif
 	void reportBacklog() const
@@ -491,11 +521,25 @@ public:
 			auto* body = slot.body;
 			slot.body = nullptr;
 #ifdef SPICEOS_COMPLETION_PROFILE
+			// Snapshot inclusive WebCore timers outside the callback. A
+			// single response can finish parsing and build the render tree.
+			auto& delivery = deliveries[responseKind(slot)];
+			++delivery.count;
+			if (!slot.status) delivery.bytes += slot.result.length;
+			CompletionProfile::Snapshot before;
+			auto scriptBefore = budget.scriptSpent;
 			auto start = NavigationBudget::now();
 #endif
 			receivers[i].finish(receivers[i].handle, body, slot.status ? nullptr : &slot.result, false);
 #ifdef SPICEOS_COMPLETION_PROFILE
 			auto elapsed = NavigationBudget::now() - start;
+			delivery.total += elapsed;
+			if (elapsed > delivery.longest) delivery.longest = elapsed;
+			delivery.document += CompletionProfile::document.ms - before.doc.ms;
+			delivery.style += CompletionProfile::resolve.ms - before.style.ms;
+			delivery.tree += CompletionProfile::commit.ms - before.tree.ms;
+			delivery.layout += CompletionProfile::viewLayout.ms - before.view.ms;
+			delivery.script += budget.scriptSpent - scriptBefore;
 			deliveryMs += elapsed;
 			if (elapsed > slowestMs) {
 				slowestMs = elapsed;

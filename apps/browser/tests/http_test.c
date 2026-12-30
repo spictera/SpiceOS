@@ -183,7 +183,7 @@ static int Grow(void *context,int compressed,char **buffer,size_t *capacity,size
 
 	if(next < minimum) next = minimum;
 
-	char *p = realloc(*buffer,next+1);
+	char *p = realloc(*capacity ? *buffer : NULL,next+1);
 
 	if(!p)return HTTP_ELIMIT;
 
@@ -384,6 +384,19 @@ static void TestGrowth(void)
 		assert(result.length == 32769 && grown[0][32768] == 'x');
 		assert(body_growths == 1);
 #ifdef TEST_WEBCORE_HTTP
+		/* The native fetcher lends a single detection byte until the
+		 * first reserve. The gzip hint should allocate output once. */
+		free(grown[0]);
+		free(grown[1]);
+		grown[0] = grown[1] = NULL;
+		io.encoded = NULL;
+		io.encoded_capacity = 0;
+		char empty = 0;
+		calls = closes = body_growths = 0;
+		sent[0] = 0;
+		assert(!HttpFetch(&io,"http://example.com/",&empty,0,&result));
+		assert(body_growths == 1 && grown[0] && grown[1]);
+		assert(result.length == 32769 && grown[0][32768] == 'x');
 		for(int lazy = 0; lazy <= 1; ++lazy)
 		{
 			free(grown[0]);

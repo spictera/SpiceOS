@@ -105,14 +105,67 @@ double VideoAudioStartOffset(const uint8_t *data, size_t size)
 	return video == PLM_PACKET_INVALID_TS || audio == PLM_PACKET_INVALID_TS ? 0 : audio - video;
 }
 
+/* Bit reader over a payload that follows a 00 00 01 B5 extension start code. */
+typedef struct { const uint8_t *p; size_t size; size_t bit; } BitReader;
+static unsigned Bits(BitReader *b, unsigned n)
+{
+	unsigned v = 0;
+	for (unsigned i = 0; i < n; i++) {
+		size_t byte = b->bit >> 3;
+		unsigned value = byte < b->size ? b->p[byte] : 0;
+		v = (v << 1) | ((value >> (7 - (b->bit & 7))) & 1);
+		b->bit++;
+	}
+	return v;
+}
+
+/* MPEG-2 sequence extension (extension_start_code_identifier 1) and picture
+ * coding extension (8). pl_mpeg decodes MPEG-1 bitstreams with MPEG-1 tables;
+ * MPEG-2 frames that select the MPEG-2-only tables or field pictures are
+ * rejected. Defaults (linear quantiser scale, MPEG-2 Table B-14, zigzag scan,
+ * 8-bit DC, progressive frame) match pl_mpeg's MPEG-1 decode path. */
+static int Mpeg2Compatible(const uint8_t *data, size_t size)
+{
+	int saw_sequence_extension = 0;
+	for (size_t i = 4; i + 4 < size; i++)
+	{
+		if (data[i] || data[i + 1] || data[i + 2] != 1 || data[i + 3] != 0xb5) continue;
+		size_t start = i + 4;
+		if (start + 2 > size) return 0;
+		BitReader b = { data + start, size - start, 0 };
+		unsigned id = Bits(&b, 4);
+		if (id == 1) /* sequence extension */
+		{
+			saw_sequence_extension = 1;
+			Bits(&b, 8);                    /* profile_and_level_indication */
+			unsigned progressive = Bits(&b, 1);
+			unsigned chroma = Bits(&b, 2);
+			if (!progressive || chroma != 1) return 0; /* progressive 4:2:0 only */
+			Bits(&b, 2 + 2 + 12 + 1 + 8 + 1 + 2 + 5); /* size ext, bitrate, vbv, frame rate ext */
+		}
+		else if (id == 8) /* picture coding extension */
+		{
+			Bits(&b, 16);                   /* f_code[2][2] */
+			unsigned dc_precision = Bits(&b, 2);
+			unsigned structure = Bits(&b, 2);
+			Bits(&b, 1);                    /* top_field_first */
+			Bits(&b, 1);                    /* frame_pred_frame_dct */
+			Bits(&b, 1);                    /* concealment_motion_vectors */
+			unsigned q_scale_type = Bits(&b, 1);
+			unsigned intra_vlc_format = Bits(&b, 1);
+			unsigned alternate_scan = Bits(&b, 1);
+			if (dc_precision || structure != 3 || q_scale_type || intra_vlc_format || alternate_scan)
+				return 0;
+		}
+	}
+	return saw_sequence_extension ? 2 : 1; /* 2 = accepted MPEG-2 subset, 1 = MPEG-1 */
+}
+
 plm_t *VideoDecoderCreate(uint8_t *data,size_t size)
 {
 	if(!data||size<16||size>VIDEO_FILE_LIMIT||memcmp(data,"\0\0\1\xba",4))return NULL;
 
-	/* Reject MPEG-2 sequence extensions before passing frames to MPEG-1. */
-
-	for(size_t i=4;i+4<size;i++)
-		if(!data[i] && !data[i+1] && data[i+2] == 1 && data[i+3] == 0xb5)return NULL;
+	if (!Mpeg2Compatible(data, size)) return NULL;
 
 	plm_t *d = plm_create_with_memory(data,size,0);
 

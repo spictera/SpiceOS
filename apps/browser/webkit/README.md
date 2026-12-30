@@ -210,6 +210,11 @@ The profile also reports the following measurements.
   can resume parsing and run style resolution. Its time overlaps those
   stage timers. Worker transfers and sleeping between replies are excluded
   unless they happen concurrently with a callback.
+* `WebCore delivery` groups those replies by response MIME type and
+  separates transport and HTTP errors. Each row gives the byte count,
+  total and longest callback times, plus inclusive document completion,
+  style, tree, layout and script times. These stages can nest. Do not
+  add them together or infer CPU time from elapsed callback time.
 * `WebCore frame-layout` counts outer calls to
   `LocalFrameViewLayoutContext::layout(bool)` by phase. This time is
   inclusive and can overlap style work.
@@ -237,13 +242,14 @@ the original Exec capability and bounds. All 296 bins together can retain
 806,592 requested bytes plus allocator overhead. The renderer trims the
 cache on allocation failure and at shutdown.
 
-The renderer supplies its own `memset` in `renderer_main.c`. The app
+The renderer supplies its own `memset` and `memcpy` in `renderer_main.c`. The app
 object precedes the static newlib archive. Keep `-ffreestanding -fno-builtin`
-on this translation unit so the compiler cannot replace a fill loop with
+on this translation unit so the compiler cannot replace a fill or copy loop with
 a recursive call. `RendererFill.h` handles unaligned edges with bytes
 and uses aligned 64-bit integer stores inside the requested range.
-This intentionally clears capability tags. Copies that must preserve
-tags still use the purecap memory copy routines. Run
+This intentionally clears capability tags. `RendererCopy.h` copies aligned
+whole words with capability loads and stores to preserve tags. Partial
+words and copies with differing alignment use byte operations. Run
 `make test-browser-runtime` for alignment, value and boundary tests.
 
 The probes wrap calls crossing object-file boundaries. Recheck the symbols
@@ -337,10 +343,12 @@ Run `make test-navigation-budget` for the worker lifetime test. The
 to overlap without prefetch, in addition to the seven prefetched URLs.
 Rebuild both the WebCore port and renderer when changing these hooks.
 
-For asynchronous subresource delivery, bodies of at least 16 KiB are
-owned by a WebCore data segment until its last reference is released.
-Smaller bodies are copied so a tiny cached resource does not retain a
-32 KiB allocation. Profile field `shared_bytes` counts bytes handed off
+For asynchronous subresource delivery, a WebCore data segment owns each
+nonempty response body until its last reference is released. The fetcher
+sizes the first allocation from the HTTP range or gzip size hint with a
+1 KiB minimum. Chunked and unknown-length responses may still grow and
+copy their accumulated bytes. Streaming HTML previews start with a 32 KiB
+window. Profile field `shared_bytes` counts bytes handed off
 without copying at this boundary. It excludes synchronous HTML byte
 vectors, UTF-8 conversion, subsequent decoding and display composition.
 

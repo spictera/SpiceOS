@@ -37,17 +37,33 @@ static void setResponse(ResourceResponse& response, const HttpResult& result)
 static bool fetchResource(const URL& url, ResourceResponse& response, char*& body, size_t& length)
 {
 	auto utf8 = url.string().utf8();
-	char address[HTTP_URL_SIZE];
-	if (!utf8.length() || utf8.length() >= sizeof(address))
+	if (!utf8.length() || utf8.length() >= HTTP_URL_SIZE)
 		return false;
-	memcpy(address, utf8.data(), utf8.length());
-	address[utf8.length()] = 0;
 	HttpResult result;
-	if (spiceOSFetchURL(address, &body, &result))
+	if (spiceOSFetchURL(reinterpret_cast<const char*>(utf8.data()), &body, &result))
 		return false;
 	length = result.length;
 	setResponse(response, result);
 	return true;
+}
+
+// The main document needs a decoded String, never an intermediate
+// Vector<uint8_t>. Keep the fetch allocation alive through UTF-8 decoding.
+String spiceOSFetchHTML(URL& url)
+{
+	if (!url.protocolIsInHTTPFamily())
+		return { };
+	ResourceResponse response;
+	char* body = nullptr;
+	size_t length = 0;
+	if (!fetchResource(url, response, body, length))
+		return { };
+	std::unique_ptr<char, decltype(&spiceOSFetchFree)> owner(body, spiceOSFetchFree);
+	if (response.httpStatusCode() != 200 || !length
+		|| !equalIgnoringASCIICase(response.mimeType(), "text/html"_s))
+		return { };
+	url = response.url();
+	return String::fromUTF8(std::span(body, length));
 }
 
 // ResourceHandle runs on the renderer task. The segment may outlive
@@ -61,9 +77,8 @@ extern "C" size_t spiceOSSharedResponseBytes()
 static Ref<SharedBuffer> responseBuffer(char* body, size_t length)
 {
 	std::unique_ptr<char, decltype(&spiceOSFetchFree)> owner(body, spiceOSFetchFree);
-	// Avoid pinning a full initial allocation in cache for tiny resources.
-	if (length < HTTP_BODY_LIMIT / 2)
-		return SharedBuffer::create(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(body), length));
+	if (!length)
+		return SharedBuffer::create();
 	sharedResponseBytes += length;
 	return SharedBuffer::create(DataSegment::Provider 
 	{

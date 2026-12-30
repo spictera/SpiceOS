@@ -787,6 +787,14 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 	if(gzip && ((received != NULL) != (receive_limit != 0) || (!received && !io->reserve)))
 		return HTTP_ELIMIT;
 	persistent = persistent && (chunked || has_length);
+	/* A Content-Length response has a known body size: reserve once instead
+	 * of growing by doubling (each growth copies the whole body so far).
+	 * Streaming gzip preview keeps its reusable window. */
+	if(has_length && !chunked && io->reserve && !(gzip && prefix) && length > 0)
+	{
+		e = Reserve(io,gzip,&received,&receive_limit,length);
+		if(e)return e;
+	}
 	BodyCursor cursor = {&r,length,chunked,has_length,0,0};
 	if(gzip && prefix)
 	{

@@ -4,6 +4,12 @@
 #include "session.h"
 #include "RendererCache.h"
 #include "RendererFill.h"
+#include "RendererCopy.h"
+
+void *memcpy(void *destination, const void *source, size_t count)
+{
+	return RendererCopy(destination, source, count);
+}
 
 // Supply the renderer's libc symbol before the static newlib archive.
 // Keep the original capability, including its bounds, as the return value.

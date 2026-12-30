@@ -10,6 +10,13 @@ Supported files are MPEG-1 program streams with MPEG-1 video and optional
 MP2 audio (32, 44.1 or 48 kHz) or MPEG-1 Layer III (MP3) audio. Layer III
 audio packets are demuxed by pl_mpeg and decoded with the vendored dr_mp3
 decoder (`apps/videoplayer/mp3.c`, shared with MP3Player's vendor copy).
+MPEG-2 video is accepted when it only uses the MPEG-1-compatible coding
+tools: progressive sequence, 4:2:0 chroma, frame pictures, linear quantiser
+scale (`q_scale_type` 0), MPEG-2 Table B-14 (`intra_vlc_format` 0), zigzag
+scan (`alternate_scan` 0) and 8-bit intra DC precision. `VideoDecoderCreate`
+scans the sequence and picture coding extensions for these fields and
+rejects streams that select the MPEG-2-only tables, field pictures,
+interlaced sequences or other chroma formats.
 Input dimensions are limited to 720x576, at 20–60 fps;
 output is a 256x144 preview with aspect-preserving letterboxing. Presentation
 follows decoded frames through a 16 ms GUI poll, subject to the available CPU
