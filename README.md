@@ -41,7 +41,39 @@ Open [SpiceShell](libraries/dos_library.md) from Workbench to browse files,
 run programs and scripts, manage permissions, and install packages.
 
 ## Toolbar
-A small quick toolbar in the bottom of the screen can be used to launch programs
+
+A small quick-launch toolbar (dock) sits along the bottom of the screen. It
+starts with Files, Notes, Preferences, SpiceShell and SpiceNet.
+
+![Workbench dock, smaller icons and toolbar, hover highlight and a dragged tile](assets/screenshots/workbench-dock-before-after.png)
+
+**Hover highlight.** Moving the pointer over a tile highlights it (light blue
+background and border) so you can see which program you are about to click.
+
+![Hover highlight on one tile](assets/screenshots/workbench-dock-zoom.png)
+
+**Add an icon or program.** Hold the left mouse button on a desktop icon or a
+file in a file window, drag it onto the toolbar and release. A ghost follows
+the pointer and turns green over the toolbar; on release the item becomes a new
+tile. Duplicates are skipped, and the tiles shrink so the dock still fits
+(`DockRelayout`).
+
+![Dragging a desktop icon to the toolbar](assets/screenshots/workbench-dock-drag.png)
+
+![The dropped tile added to the toolbar](assets/screenshots/workbench-dock-dropped.png)
+
+**Remove a tile.** Right-click a tile to open a small menu with **Open** and
+**Remove from toolbar**. Removing deletes the tile and the remaining tiles grow
+back. Right-click elsewhere on the desktop opens the normal desktop menu.
+
+![Dock gesture diagram: hover, drag, drop, right-click menu and remove](assets/screenshots/workbench-dock-diagram.svg)
+
+The dock is session-scoped: it is rebuilt from the fixed list at boot, so
+tiles added or removed with drag and right-click last until the next reboot.
+The implementation lives in `workbench/src/lvgl_desktop.c` (`DockTile`,
+`DockRelayout`, `DockHoverTick`, `DockShowMenu`, `DockAddTile`, `DockAddFile`,
+`DesktopDragPoll`) and `workbench/src/icon_drag.inc` (`DropDestination`,
+`FinishDrag`).
 
 ## Info / Icon
 The Window manager is similar to classic Amiga, where one can add an .info file with the graphical representation of the file object.
