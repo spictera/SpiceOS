@@ -93,9 +93,16 @@ typedef struct WebCoreSession {
 	/* Revision 9. Workbench opts in before navigation. The renderer
 	 * signals readiness without writing to pixels while Workbench owns them. */
 	unsigned progressive, refresh_ready;
+	/* Revision 10. Workbench selects an unpublished frame for the next
+	 * command. NULL selects pixels, including for older clients. */
+	uint32_t *paint_target; /* WEBCORE_MAX_HEIGHT rows, stride WEBCORE_MAX_WIDTH */
 } WebCoreSession;
 
-enum WebCoreSnapshotState { WC_SNAPSHOT_OFF, WC_SNAPSHOT_REQUESTED, WC_SNAPSHOT_READY };
+enum WebCoreSnapshotState { 
+	WC_SNAPSHOT_OFF, 
+	WC_SNAPSHOT_REQUESTED, 
+	WC_SNAPSHOT_READY 
+};
 
 #define WEBCORE_KEYBOARD_VERSION 2
 #define WEBCORE_PROGRESS_VERSION 3
@@ -105,6 +112,7 @@ enum WebCoreSnapshotState { WC_SNAPSHOT_OFF, WC_SNAPSHOT_REQUESTED, WC_SNAPSHOT_
 #define WEBCORE_LINK_VERSION 7
 #define WEBCORE_SNAPSHOT_VERSION 8
 #define WEBCORE_REFRESH_VERSION 9
+#define WEBCORE_TARGET_VERSION 10
 typedef char WebCoreV3LayoutCheck[
 	__builtin_offsetof(WebCoreSession, html) == 28 &&
 	__builtin_offsetof(WebCoreSession, pixels) == 33184 &&
