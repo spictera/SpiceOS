@@ -3398,9 +3398,11 @@ typedef struct DockEntry
 	const lv_image_dsc_t *icon;
 	lv_event_cb_t action;
 	char label[DOCK_LABEL_SIZE];
+	char file_path[64];
 } DockEntry;
 static DockEntry dock_entries[DOCK_MAX_TILES];
 static unsigned dock_count;
+static void DockOpenFilePath(const char *fullpath);
 static void DockHoverClear(void)
 {
 	if (!dock_hover) return;
@@ -3491,13 +3493,12 @@ static void DockMenuRemove(lv_event_t *event)
 static void DockMenuOpen(lv_event_t *event)
 {
 	(void)event;
-	if (dock_menu_index >= 0 && dock_entries[dock_menu_index].action)
-	{
-		lv_event_cb_t action = dock_entries[dock_menu_index].action;
-		dock_menu_index = -1;
-		if (dock_menu) lv_obj_add_flag(dock_menu, LV_OBJ_FLAG_HIDDEN);
-		action(NULL);
-	}
+	if (dock_menu_index < 0 || (unsigned)dock_menu_index >= dock_count) return;
+	DockEntry entry = dock_entries[dock_menu_index];
+	dock_menu_index = -1;
+	if (dock_menu) lv_obj_add_flag(dock_menu, LV_OBJ_FLAG_HIDDEN);
+	if (entry.file_path[0]) DockOpenFilePath(entry.file_path);
+	else if (entry.action) entry.action(NULL);
 }
 
 static void DockShowMenu(int32_t x, int32_t y, int index)
@@ -3549,6 +3550,7 @@ static void DockTile(const char *text, int width, const lv_image_dsc_t *icon, lv
 	entry->obj = button;
 	entry->icon = icon;
 	entry->action = action;
+	entry->file_path[0] = 0;
 	lv_snprintf(entry->label, sizeof(entry->label), "%s", text);
 	DockRelayout();
 }
@@ -3561,48 +3563,50 @@ static void DockAddTile(const char *text, const lv_image_dsc_t *icon, lv_event_c
 	DockTile(text, wide ? 92 : 60, icon, action, wide);
 }
 
-#define DOCK_MAX_FILE_TILES 6
-static char dock_file_paths[DOCK_MAX_FILE_TILES][64];
-static unsigned dock_file_count;
-static SpiceFSFileInfo_t dock_file_top_info;
+static void DockOpenFilePath(const char *fullpath)
+{
+	if (!fullpath || !fullpath[0]) return;
+	const char *slash = strrchr(fullpath, '/');
+	if (!slash) return;
+	char saved[64];
+	lv_strlcpy(saved, path, sizeof(saved));
+	size_t n = (size_t)(slash - fullpath);
+	if (!n) lv_strlcpy(path, "/", sizeof(path));
+	else
+	{
+		if (n >= sizeof(path)) n = sizeof(path) - 1;
+		memcpy(path, fullpath, n);
+		path[n] = 0;
+	}
+	SpiceFSFileInfo_t info;
+	memset(&info, 0, sizeof(info));
+	lv_strlcpy(info.name, slash + 1, sizeof(info.name));
+	info.is_directory = 0;
+	OpenEntry(&info);
+	lv_strlcpy(path, saved, sizeof(path));
+}
 
 static void DockFileOpen(lv_event_t *event)
 {
+	if (!event) return;
 	lv_obj_t *button = lv_event_get_current_target(event);
-	const char *label = lv_label_get_text(lv_obj_get_child(button, 0));
-	for (unsigned i = 0; i < dock_file_count; i++)
+	for (unsigned i = 0; i < dock_count; i++)
 	{
-		if (strcmp(dock_file_paths[i], label)) continue;
-		char saved[64];
-		lv_strlcpy(saved, path, sizeof(saved));
-		const char *slash = strrchr(dock_file_paths[i], '/');
-		if (slash)
+		if (dock_entries[i].obj == button)
 		{
-			size_t n = (size_t)(slash - dock_file_paths[i]);
-			if (!n) lv_strlcpy(path, "/", sizeof(path));
-			else
-			{
-				if (n >= sizeof(path)) n = sizeof(path) - 1;
-				memcpy(path, dock_file_paths[i], n);
-				path[n] = 0;
-			}
-			memset(&dock_file_top_info, 0, sizeof(dock_file_top_info));
-			lv_strlcpy(dock_file_top_info.name, slash + 1, sizeof(dock_file_top_info.name));
-			dock_file_top_info.is_directory = 0;
-			OpenEntry(&dock_file_top_info);
+			DockOpenFilePath(dock_entries[i].file_path);
+			return;
 		}
-		lv_strlcpy(path, saved, sizeof(path));
-		return;
 	}
 }
 
 static void DockAddFile(const char *fullpath)
 {
 	if (!fullpath || !fullpath[0]) return;
-	for (unsigned i = 0; i < dock_file_count; i++)
-		if (!strcmp(dock_file_paths[i], fullpath)) return;
-	if (dock_file_count >= DOCK_MAX_FILE_TILES) return;
-	lv_strlcpy(dock_file_paths[dock_file_count++], fullpath, sizeof(dock_file_paths[0]));
+	if (strlen(fullpath) >= sizeof(dock_entries[0].file_path)) return;
+	for (unsigned i = 0; i < dock_count; i++)
+		if (dock_entries[i].file_path[0] && !strcmp(dock_entries[i].file_path, fullpath)) return;
+	if (dock_count >= DOCK_MAX_TILES) return;
 	const char *slash = strrchr(fullpath, '/');
 	const char *name = slash ? slash + 1 : fullpath;
 	SpiceFSFileInfo_t info;
@@ -3610,7 +3614,10 @@ static void DockAddFile(const char *fullpath)
 	lv_strlcpy(info.name, name, sizeof(info.name));
 	info.is_directory = 0;
 	bool wide = ScreenWidth() >= 1000 && ScreenHeight() >= 600;
+	unsigned index = dock_count;
 	DockTile(name, wide ? 92 : 86, FileIcon(&info), DockFileOpen, wide);
+	if (dock_count > index)
+		lv_strlcpy(dock_entries[index].file_path, fullpath, sizeof(dock_entries[index].file_path));
 }
 
 static int DockIndexUnder(int32_t x, int32_t y)
