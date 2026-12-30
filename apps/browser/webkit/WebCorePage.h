@@ -96,15 +96,34 @@ String spiceOSFetchHTML(URL&);
 
 static bool paintSession(LocalFrame& frame, WebCoreSession& session)
 {
-	session.document_height = frame.view()->contentsHeight();
-	session.scroll_y = frame.view()->scrollY();
+	int contentsHeight = frame.view()->contentsHeight();
+	int scrollY = frame.view()->scrollY();
+	session.document_height = contentsHeight;
+	session.scroll_y = scrollY;
+	int paintY = scrollY;
+	int paintHeight = session.height;
+	if (session.overscan && session.height > 0 && session.height < WEBCORE_MAX_HEIGHT)
+	{
+		int maxH = contentsHeight > session.height ? contentsHeight : session.height;
+		if (maxH > WEBCORE_MAX_HEIGHT)
+			maxH = WEBCORE_MAX_HEIGHT;
+		int slack = maxH - session.height;
+		paintY = scrollY - slack / 3;
+		if (paintY < 0)
+			paintY = 0;
+		if (contentsHeight > maxH && paintY + maxH > contentsHeight)
+			paintY = contentsHeight - maxH;
+		paintHeight = maxH;
+		if (paintY != scrollY)
+			frame.view()->setScrollPosition({ 0, paintY });
+	}
 #ifdef SPICEOS_COMPLETION_PROFILE
 	if (auto doc = frame.document()) 
 	{
 		auto* root = doc->documentElement();
 		auto* view = doc->renderView();
 		printf("WebCore paint-state height=%d view=%u root=%u body=%u needs_layout=%u timer=%u paintable=%u\n",
-			frame.view()->contentsHeight(), unsigned(view != nullptr),
+			contentsHeight, unsigned(view != nullptr),
 			unsigned(root != nullptr), unsigned(doc->body() != nullptr),
 			unsigned(frame.view()->layoutContext().needsLayout()),
 			unsigned(frame.view()->layoutContext().isLayoutPending()),
@@ -112,7 +131,15 @@ static bool paintSession(LocalFrame& frame, WebCoreSession& session)
 	}
 #endif
 	auto* target = session.paint_target ? session.paint_target : &session.pixels[0][0];
-	return paint(frame, target, session.height, session.width, WEBCORE_MAX_WIDTH);
+	bool ok = paint(frame, target, paintHeight, session.width, WEBCORE_MAX_WIDTH);
+	if (session.overscan)
+	{
+		if (paintY != scrollY)
+			frame.view()->setScrollPosition({ 0, scrollY });
+		session.paint_y = paintY;
+		session.paint_height = paintHeight;
+	}
+	return ok;
 }
 
 static bool validViewport(const WebCoreSession& session)
@@ -676,6 +703,8 @@ static unsigned activateAtPoint(Page& page, WebCoreSession& session)
 	RefPtr document = frame ? frame->document() : nullptr;
 	if (!document)
 		return WC_MISS;
+	if (session.overscan && frame->view() && frame->view()->scrollY() != session.scroll_y)
+		frame->view()->setScrollPosition({ 0, session.scroll_y });
 	auto element = document->elementFromPoint(session.x, session.y);
 	for (; element; element = element->parentElement()) 
 	{
@@ -961,7 +990,8 @@ static void serve(WebCoreSession& session)
 					frame->view()->resize(session.width, session.height);
 				else
 					frame->view()->setScrollPosition({ 0, session.scroll_y });
-				frame->document()->updateLayoutIgnorePendingStylesheets();
+				if (state == WC_RESIZE || frame->view()->layoutContext().needsLayout())
+					frame->document()->updateLayoutIgnorePendingStylesheets();
 #if defined(SPICEOS_LIVE_BROWSER) && defined(SPICEOS_EXPERIMENTAL_FEED)
 				if (!page->userStyleSheet().isEmpty()) 
 				{

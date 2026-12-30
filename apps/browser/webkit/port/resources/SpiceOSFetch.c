@@ -364,8 +364,8 @@ static void Close(void* context)
 	transport->connection = 0;
 }
 
-/* Grow the body buffer on demand. Returns 0 on success. */
-static int ReserveBuffer(void* context, int compressed, char** buffer, size_t* capacity, size_t minimum)
+/* Grow the body buffer on demand, copying only the valid prefix. Returns 0 on success. */
+static int ReserveBufferUsed(void* context, int compressed, char** buffer, size_t* capacity, size_t used, size_t minimum)
 {
 	FetchTransport* transport = context;
 	if (transport->speculative && minimum > 1024 * 1024)
@@ -389,7 +389,9 @@ static int ReserveBuffer(void* context, int compressed, char** buffer, size_t* c
 		return HTTP_ELIMIT;
 	if (*capacity)
 	{
-		memcpy(copy, *buffer, *capacity);
+		size_t to_copy = used < *capacity ? used : *capacity;
+		if (to_copy)
+			memcpy(copy, *buffer, to_copy);
 		FreeVec(*buffer);
 	}
 	// HttpFetch grows local copies of both pointers. Track the final
@@ -401,6 +403,11 @@ static int ReserveBuffer(void* context, int compressed, char** buffer, size_t* c
 	*buffer = copy;
 	*capacity = next;
 	return 0;
+}
+
+static int ReserveBuffer(void* context, int compressed, char** buffer, size_t* capacity, size_t minimum)
+{
+	return ReserveBufferUsed(context, compressed, buffer, capacity, *capacity, minimum);
 }
 
 /* Fetch one URL. On success returns 0 and fills *body (AllocVec'd, NUL
@@ -436,7 +443,7 @@ static int Fetch(const char* url, char** body, HttpResult* result, HttpPrefix pr
 	// even at capacity zero. The first reserve replaces this borrowed
 	// byte without copying or freeing it. Keep a window for HTML previews.
 	char empty = 0;
-	int e = prefix ? ReserveBuffer(&transport, 0, &transport.body, &capacity, HTTP_BODY_LIMIT) : 0;
+	int e = prefix ? ReserveBufferUsed(&transport, 0, &transport.body, &capacity, 0, HTTP_BODY_LIMIT) : 0;
 	if (!e)
 	{
 		HttpTransport io = {
@@ -447,6 +454,7 @@ static int Fetch(const char* url, char** body, HttpResult* result, HttpPrefix pr
 			.write            = Write,
 			.close            = Close,
 			.reserve          = ReserveBuffer,
+			.reserve_used     = ReserveBufferUsed,
 			.prefix           = prefix,
 			.no_redirect      = speculative,
 			.recycle          = __atomic_load_n(&enabled, __ATOMIC_SEQ_CST) ? Recycle : NULL,
@@ -455,7 +463,7 @@ static int Fetch(const char* url, char** body, HttpResult* result, HttpPrefix pr
 		e = HttpFetch(&io, url, transport.body ? transport.body : &empty, capacity, result);
 		// Empty responses (including 204) still need an owned terminator.
 		if (!e && !transport.body)
-			e = ReserveBuffer(&transport, 0, &transport.body, &capacity, 1);
+			e = ReserveBufferUsed(&transport, 0, &transport.body, &capacity, 0, 1);
 		if (!e)
 			transport.body[result->length] = 0;
 	}

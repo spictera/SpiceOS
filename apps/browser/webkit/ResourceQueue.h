@@ -146,7 +146,7 @@ class ResourceQueue {
 #endif
 	bool viewportReady = false;
 	unsigned pendingImages = 0, deferredImages = 0;
-	unsigned images = 0, failed = 0, unsupported = 0, timedOut = 0;
+	unsigned images = 0, failed = 0, unsupported = 0, timedOut = 0, imageFailureLogs = 0;
 	unsigned limit;
 	static inline ResourceQueue* active = nullptr;
 
@@ -515,6 +515,12 @@ public:
 				++failed;
 				unsupported += slot.status == HTTP_ECONTENT;
 				timedOut += slot.status == HTTP_ETIMEOUT;
+				if (receivers[i].image && imageFailureLogs < 8)
+				{
+					++imageFailureLogs;
+					printf("WebCore image failed err=%d http=%u type=%s url_len=%zu\n",
+						slot.status, slot.result.status, slot.result.content_type, strlen(slot.url));
+				}
 			} 
 			else if (!strncasecmp(slot.result.content_type, "image/", 6))
 				++images;

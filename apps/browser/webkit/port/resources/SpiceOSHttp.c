@@ -10,7 +10,8 @@
 static int ImageType(const char *type)
 {
 	return !strcasecmp(type,"image/png") || !strcasecmp(type,"image/jpeg")
-		|| !strcasecmp(type,"image/webp") || !strcasecmp(type,"image/gif");
+		|| !strcasecmp(type,"image/jpg") || !strcasecmp(type,"image/webp")
+		|| !strcasecmp(type,"image/gif");
 }
 static int Copy(char *out,size_t cap,const char *s,size_t n)
 {
@@ -435,11 +436,13 @@ static int Number(const char *p,size_t *value,unsigned base)
 	return 0;
 }
 
-static int Reserve(const HttpTransport *io,int encoded,char **buffer,size_t *capacity,size_t minimum)
+static int Reserve(const HttpTransport *io,int encoded,char **buffer,size_t *capacity,size_t used,size_t minimum)
 {
 	if(minimum <= *capacity) return 0;
-	if(minimum == SIZE_MAX || !io->reserve) return HTTP_ELIMIT;
+	if(minimum == SIZE_MAX || (!io->reserve && !io->reserve_used)) return HTTP_ELIMIT;
 
+	if(io->reserve_used)
+		return io->reserve_used(io->context,encoded,buffer,capacity,used,minimum);
 	return io->reserve(io->context,encoded,buffer,capacity,minimum);
 }
 
@@ -784,15 +787,15 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 	char *received = gzip ? (char *)io->encoded : body;
 	size_t receive_limit=gzip?io->encoded_capacity:cap;
 
-	if(gzip && ((received != NULL) != (receive_limit != 0) || (!received && !io->reserve)))
+	if(gzip && ((received != NULL) != (receive_limit != 0) || (!received && !io->reserve && !io->reserve_used)))
 		return HTTP_ELIMIT;
 	persistent = persistent && (chunked || has_length);
 	/* A Content-Length response has a known body size: reserve once instead
 	 * of growing by doubling (each growth copies the whole body so far).
 	 * Streaming gzip preview keeps its reusable window. */
-	if(has_length && !chunked && io->reserve && !(gzip && prefix) && length > 0)
+	if(has_length && !chunked && (io->reserve || io->reserve_used) && !(gzip && prefix) && length > 0)
 	{
-		e = Reserve(io,gzip,&received,&receive_limit,length);
+		e = Reserve(io,gzip,&received,&receive_limit,0,length);
 		if(e)return e;
 	}
 	BodyCursor cursor = {&r,length,chunked,has_length,0,0};
@@ -803,7 +806,7 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 		HttpTransport stream = *io;
 		if(!received)
 		{
-			e = Reserve(io,1,&received,&receive_limit,HTTP_ENCODED_LIMIT);
+			e = Reserve(io,1,&received,&receive_limit,0,HTTP_ENCODED_LIMIT);
 			if(e)return e;
 			stream.encoded = (unsigned char *)received;
 			stream.encoded_capacity = receive_limit;
@@ -819,7 +822,7 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 	while((e = NextRange(&cursor)) > 0)
 	{
 		if(cursor.left > SIZE_MAX - result->length)return HTTP_ELIMIT;
-		e = Reserve(io,gzip,&received,&receive_limit,result->length + cursor.left);
+		e = Reserve(io,gzip,&received,&receive_limit,result->length,result->length + cursor.left);
 		if(e)return e;
 		e = ReadBody(&r,received,result->length,cursor.left,&prefix);
 		if(e)return e;
@@ -833,19 +836,19 @@ static int FetchOne(const HttpTransport *io,const HttpURL *url,char *body,size_t
 		/* ISIZE describes only the last gzip member, modulo 2^32. Use
 		 * it as a bounded hint so common responses inflate just once.
 		 * Leave fixed buffers alone and retain growth and CRC checks. */
-		if(io->reserve && result->length >= 18)
+		if((io->reserve || io->reserve_used) && result->length >= 18)
 		{
 			const unsigned char *tail = (const unsigned char *)received + result->length - 4;
 			uint32_t hint = (uint32_t)tail[0] | ((uint32_t)tail[1] << 8)
 				| ((uint32_t)tail[2] << 16) | ((uint32_t)tail[3] << 24);
 			if(hint > cap && hint <= 1024u * 1024u)
-				(void)Reserve(io,0,&body,&cap,hint);
+				(void)Reserve(io,0,&body,&cap,0,hint);
 		}
 		size_t decoded = 0;
 		e = BrowserGzipDecode(received,result->length,body,cap,&decoded);
-		if(e == HTTP_ELIMIT && io->reserve && cap < SIZE_MAX-1)
+		if(e == HTTP_ELIMIT && (io->reserve || io->reserve_used) && cap < SIZE_MAX-1)
 		{
-			e = Reserve(io,0,&body,&cap,cap+1);
+			e = Reserve(io,0,&body,&cap,0,cap+1);
 			if(!e)
 				e = BrowserGzipDecodeGrow(io,received,result->length,&body,&cap,&decoded);
 		}

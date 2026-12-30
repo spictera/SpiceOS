@@ -192,6 +192,21 @@ static int Grow(void *context,int compressed,char **buffer,size_t *capacity,size
 	return 0;
 }
 
+#ifdef TEST_WEBCORE_HTTP
+static size_t last_used, reserve_used_calls;
+static int GrowUsed(void *context,int compressed,char **buffer,size_t *capacity,size_t used,size_t minimum)
+{
+	(void)context;
+	(void)compressed;
+	assert(used <= *capacity);
+	last_used = used;
+	reserve_used_calls++;
+	int e = Grow(context,compressed,buffer,capacity,minimum);
+	if(!e && context)((char **)context)[compressed] = *buffer;
+	return e;
+}
+#endif
+
 static char *grown[2];
 static unsigned body_growths;
 static int GrowTracked(void *context,int compressed,char **buffer,size_t *capacity,size_t minimum)
@@ -435,6 +450,51 @@ static void TestGrowth(void)
 		free(grown[0]);
 		free(grown[1]);
 	}
+#ifdef TEST_WEBCORE_HTTP
+		/* Verify reserve_used passes used==0 on initial Content-Length reserve. */
+		{
+			grown[0] = malloc(33);
+			static const char cl[] = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 64\r\n\r\n"
+				"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+			responses[0] = cl;
+			response_sizes[0] = sizeof(cl) - 1;
+			calls = closes = reserve_used_calls = 0;
+			last_used = 999;
+			sent[0] = 0;
+			HttpTransport io_used = {
+				.context      = grown,
+				.connect      = Connect,
+				.read         = Read,
+				.write        = Write,
+				.close        = Close,
+				.reserve_used = GrowUsed
+			};
+			assert(!HttpFetch(&io_used, "http://example.com/", grown[0], 32, &result));
+			assert(reserve_used_calls == 1 && last_used == 0 && result.length == 64);
+			free(grown[0]);
+		}
+		/* Verify >256-byte image URLs and image/jpg MIME alias are accepted. */
+		{
+			char long_url[400];
+			memset(long_url, 'a', sizeof(long_url));
+			memcpy(long_url, "http://example.com/img/", 23);
+			strcpy(long_url + 340, ".jpg");
+			static const char jpg[] = "HTTP/1.1 200 OK\r\nContent-Type: image/jpg\r\nContent-Length: 4\r\n\r\na\0bc";
+			responses[0] = jpg;
+			response_sizes[0] = sizeof(jpg) - 1;
+			calls = closes = 0;
+			sent[0] = 0;
+			HttpTransport io_img = {
+				.image   = 1,
+				.connect = Connect,
+				.read    = Read,
+				.write   = Write,
+				.close   = Close
+			};
+			assert(!HttpFetch(&io_img, long_url, body, HTTP_BODY_LIMIT, &result));
+			assert(result.length == 4 && !memcmp(body, "a\0bc", 4));
+		}
+#endif
 	puts("PASS: growing Content-Length, chunked, close-delimited and gzip buffers beyond initial capacities");
 }
 

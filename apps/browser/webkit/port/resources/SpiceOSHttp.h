@@ -2,7 +2,7 @@
 #define BROWSER_HTTP_H
 #include <stddef.h>
 #include <stdint.h>
-#define HTTP_URL_SIZE 256
+#define HTTP_URL_SIZE 512
 #define HTTP_BODY_LIMIT 32768 /* Initial capacity; fixed-buffer callers retain this bound. */
 #define HTTP_ENCODED_LIMIT 65536
 #define HTTP_OK 0
@@ -44,6 +44,9 @@ typedef struct HttpTransport {
 	 * Optional growth; preserve existing bytes and reserve capacity+1 bytes.
 	 * The callback owns and tracks the updated buffer; body is passed by value. */
 	int (*reserve)(void *,int encoded,char **buffer,size_t *capacity,size_t minimum);
+	/* Optional growth with exact valid prefix length; skips copying unused
+	 * tail bytes (and skips copying entirely when used == 0). */
+	int (*reserve_used)(void *,int encoded,char **buffer,size_t *capacity,size_t used,size_t minimum);
 	HttpPrefix prefix;
 	int no_redirect;
 	/* Optional ownership transfer after a fully framed HTTP/1.1 GET.

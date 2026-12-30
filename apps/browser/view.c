@@ -205,7 +205,7 @@ typedef struct {
 static WebCoreSession *session;
 static int renderer_preview,preview_shown,renderer_article;
 static int renderer_snapshot,snapshot_shown,renderer_refresh;
-static int renderer_target;
+static int renderer_target,renderer_overscan;
 static uint32_t *alternate_frame;
 static unsigned article_shown,article_checked;
 static int renderer_links,article_clicked;
@@ -259,6 +259,7 @@ static int LiveAvailable(void)
 		WebCoreLibrary *lib = OpenLibrary(WEBCORE_SESSION_NAME,1);
 		if(!lib)return 0;
 		// The renderer image remains resident even after it goes offline.
+		renderer_overscan = lib->library.version >= WEBCORE_OVERSCAN_VERSION;
 		renderer_target = lib->library.version >= WEBCORE_TARGET_VERSION;
 		renderer_refresh = lib->library.version >= WEBCORE_REFRESH_VERSION;
 		renderer_snapshot = lib->library.version >= WEBCORE_SNAPSHOT_VERSION;
@@ -429,8 +430,18 @@ static void WebCoreClick(lv_event_t *event)
 		if(!lv_obj_get_group(live_image))lv_group_add_obj(lv_group_get_default(),live_image);
 		lv_group_focus_obj(live_image);
 	}
+	int y = point.y - bounds.y1;
+	if(renderer_overscan && session->paint_height > 0)
+	{
+		int scroll_y = lv_obj_get_scroll_y(page);
+		int limit = session->document_height - session->height;
+		if(scroll_y > limit)scroll_y = limit;
+		if(scroll_y < 0)scroll_y = 0;
+		session->scroll_y = scroll_y;
+		y += session->paint_y - scroll_y;
+	}
 	session->x = point.x - bounds.x1;
-	session->y = point.y - bounds.y1;
+	session->y = y;
 	webcore_busy = 1;
 	__atomic_store_n(&session->state,WC_HIT,__ATOMIC_RELEASE);
 }
@@ -452,6 +463,15 @@ static int MeasureWebCore(void)
 static void RequestWebCore(unsigned request)
 {
 	MeasureWebCore();
+	if(renderer_overscan)
+	{
+		session->overscan = 1;
+		if(request==WC_NAVIGATE || request==WC_LOAD)
+		{
+			session->paint_y = 0;
+			session->paint_height = 0;
+		}
+	}
 	if(renderer_refresh && request==WC_NAVIGATE)session->progressive = 1;
 	if(renderer_snapshot && request==WC_NAVIGATE)
 	{
@@ -498,6 +518,7 @@ static void DescribeWebCore(WebCorePreview *preview,int live)
 {
 	unsigned width = live ? session->width : WEBCORE_FRAME_WIDTH;
 	unsigned height = live ? session->height : WEBCORE_FRAME_HEIGHT;
+	if(live && renderer_overscan && session->paint_height > 0)height = session->paint_height;
 	unsigned stride = (live ? WEBCORE_MAX_WIDTH : WEBCORE_FRAME_WIDTH) * sizeof(uint32_t);
 	const uint32_t *pixels = live ? &session->pixels[0][0] : &preview->pixels[0][0];
 	if(live && renderer_target && session->paint_target)pixels = session->paint_target;
@@ -521,7 +542,7 @@ static void PlaceWebCoreImage(void)
 	int height = session->document_height;
 	if(height < session->height)height = session->height;
 	lv_obj_set_height(lv_obj_get_parent(live_image),height);
-	lv_obj_set_y(live_image,session->scroll_y);
+	lv_obj_set_y(live_image,renderer_overscan && session->paint_height > 0 ? session->paint_y : session->scroll_y);
 }
 
 static void ShowWebCorePreview(WebCorePreview *preview,int live)
@@ -1550,10 +1571,13 @@ static void FetchComplete(lv_timer_t *timer)
 		if(y > limit)y = limit;
 		if(y < 0)y = 0;
 		int refresh = renderer_refresh && __atomic_load_n(&session->refresh_ready,__ATOMIC_ACQUIRE);
-		if(resize || y != session->scroll_y || refresh)
+		int need_scroll = (renderer_overscan && session->paint_height > 0)
+			? (y < session->paint_y || y + session->height > session->paint_y + session->paint_height)
+			: (y != session->scroll_y);
+		if(resize || need_scroll || refresh)
 		{
-			unsigned request = resize ? WC_RESIZE : y != session->scroll_y ? WC_SCROLL : WC_REFRESH;
-			if(!resize)session->scroll_y = y;
+			unsigned request = resize ? WC_RESIZE : need_scroll ? WC_SCROLL : WC_REFRESH;
+			if(!resize && need_scroll)session->scroll_y = y;
 			updating_viewport = webcore_busy = 1;
 			__atomic_store_n(&session->state,request,__ATOMIC_RELEASE);
 			return;

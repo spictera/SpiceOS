@@ -96,6 +96,10 @@ typedef struct WebCoreSession {
 	/* Revision 10. Workbench selects an unpublished frame for the next
 	 * command. NULL selects pixels, including for older clients. */
 	uint32_t *paint_target; /* WEBCORE_MAX_HEIGHT rows, stride WEBCORE_MAX_WIDTH */
+	/* Revision 11. When opted in, WebCore paints a taller band within
+	 * WEBCORE_MAX_HEIGHT so scrolling inside it avoids IPC and repaints. */
+	unsigned overscan;
+	int paint_y, paint_height;
 } WebCoreSession;
 
 enum WebCoreSnapshotState { 
@@ -113,6 +117,7 @@ enum WebCoreSnapshotState {
 #define WEBCORE_SNAPSHOT_VERSION 8
 #define WEBCORE_REFRESH_VERSION 9
 #define WEBCORE_TARGET_VERSION 10
+#define WEBCORE_OVERSCAN_VERSION 11
 typedef char WebCoreV3LayoutCheck[
 	__builtin_offsetof(WebCoreSession, html) == 28 &&
 	__builtin_offsetof(WebCoreSession, pixels) == 33184 &&

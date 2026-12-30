@@ -52,11 +52,13 @@ static int Decode(z_streamp strm, Source *source, char **out, size_t *limit, siz
 			total = (size_t)((char *)strm->next_out - *out);
 			if (total > *limit)
 			{
-				if (!source || !source->io->reserve)
+				if (!source || (!source->io->reserve && !source->io->reserve_used))
 					return HTTP_ELIMIT;
 				/* The extra detection byte lies beyond reserve's copy range. */
 				char last = (*out)[total - 1];
-				int e = source->io->reserve(source->io->context, 0, out, limit, total);
+				int e = source->io->reserve_used
+					? source->io->reserve_used(source->io->context, 0, out, limit, *limit, total)
+					: source->io->reserve(source->io->context, 0, out, limit, total);
 				if (e)
 					return e;
 				(*out)[total - 1] = last;
@@ -148,7 +150,7 @@ int BrowserGzipDecodeGrow(const HttpTransport *io, const void *input, size_t len
 		return HTTP_EGZIP;
 	strm.next_in = (Bytef *)input;
 	strm.avail_in = (uInt)length;
-	int e = Decode(&strm, io && io->reserve ? &source : NULL, body, limit, written);
+	int e = Decode(&strm, io && (io->reserve || io->reserve_used) ? &source : NULL, body, limit, written);
 	inflateEnd(&strm);
 	return e;
 }

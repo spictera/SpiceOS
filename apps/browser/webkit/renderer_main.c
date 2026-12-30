@@ -24,7 +24,7 @@ static WebCoreSession session;
 static WebCoreLibrary renderer = {
 	.library = { 
 		.name    = WEBCORE_SESSION_NAME, 
-		.version = WEBCORE_TARGET_VERSION
+		.version = WEBCORE_OVERSCAN_VERSION
 	},
 	.session = &session
 };
