@@ -3144,6 +3144,10 @@ static void Menu(lv_event_t *e)
 	else HideMenu();
 }
 
+static int DockIndexUnder(int32_t x, int32_t y);
+static void DockShowMenu(int32_t x, int32_t y, int index);
+static void DockAddTile(const char *text, const lv_image_dsc_t *icon, lv_event_cb_t action, bool wide);
+static void DockHoverClear(void);
 void WB_DesktopContext(int32_t x, int32_t y)
 {
 	lv_point_t point = {x,y};
@@ -3151,6 +3155,8 @@ void WB_DesktopContext(int32_t x, int32_t y)
 	    (!fullscreen_canvas || fullscreen_canvas == application_pointer_canvas) &&
 	    lv_indev_search_obj(fullscreen_canvas == application_pointer_canvas ? media_overlay :
 	                        lv_screen_active(),&point) == application_pointer_canvas) return;
+	int index = DockIndexUnder(x, y);
+	if (index >= 0) { DockShowMenu(x, y, index); return; }
 	if (x > 466) x = 466;
 	if (y > 338) y = 338;
 	lv_obj_set_pos(menu, x, y);
@@ -3158,11 +3164,16 @@ void WB_DesktopContext(int32_t x, int32_t y)
 	lv_obj_move_foreground(menu);
 }
 
+static lv_obj_t *dock_menu;
+static int dock_menu_index = -1;
+static lv_obj_t *dock_hover;
 static void Background(lv_event_t *e)
 {
 	(void)e;
 	if(desktop_selected_icon)lv_obj_set_style_bg_opa(desktop_selected_icon,LV_OPA_TRANSP,0);desktop_selected_icon=NULL;
 	HideMenu();
+	if (dock_menu) lv_obj_add_flag(dock_menu, LV_OBJ_FLAG_HIDDEN);
+	dock_menu_index = -1;
 }
 
 typedef struct DesktopIconAction 
@@ -3170,7 +3181,68 @@ typedef struct DesktopIconAction
 	lv_event_cb_t callback;
 	uint32_t tick;
 	int armed;
+	const char *name;
+	const lv_image_dsc_t *icon;
+	int drag_start_x, drag_start_y;
+	int dragging;
 } DesktopIconAction;
+
+static lv_obj_t *desktop_drag_ghost;
+static void DockDragUpdate(lv_event_t *event)
+{
+	DesktopIconAction *action = lv_event_get_user_data(event);
+	lv_event_code_t code = lv_event_get_code(event);
+	int x, y, down;
+	WB_LVGLPointer(&x, &y, &down);
+	if (code == LV_EVENT_PRESSED)
+	{
+		action->drag_start_x = x;
+		action->drag_start_y = y;
+		action->dragging = 0;
+	}
+	else if (code == LV_EVENT_PRESSING)
+	{
+		if (!action->dragging && (x - action->drag_start_x) * (x - action->drag_start_x)
+			+ (y - action->drag_start_y) * (y - action->drag_start_y) > 100)
+		{
+			action->dragging = 1;
+			if (!desktop_drag_ghost)
+			{
+				desktop_drag_ghost = Box(lv_layer_top(), 64, 64, 0x26304a);
+				lv_obj_set_style_radius(desktop_drag_ghost, 8, 0);
+				lv_obj_set_style_opa(desktop_drag_ghost, LV_OPA_70, 0);
+				lv_obj_remove_flag(desktop_drag_ghost, LV_OBJ_FLAG_CLICKABLE);
+				lv_obj_t *img = lv_image_create(desktop_drag_ghost);
+				lv_image_set_src(img, action->icon);
+				lv_image_set_scale(img, 224);
+				lv_obj_center(img);
+			}
+		}
+		if (action->dragging && desktop_drag_ghost)
+		{
+			lv_obj_set_pos(desktop_drag_ghost, x - 32, y - 32);
+			lv_obj_move_foreground(desktop_drag_ghost);
+			if (DockIndexUnder(x, y) >= 0)
+				lv_obj_set_style_bg_color(desktop_drag_ghost, lv_color_hex(0x287c38), 0);
+			else
+				lv_obj_set_style_bg_color(desktop_drag_ghost, lv_color_hex(0x26304a), 0);
+			WB_LVGLRequestFrame();
+		}
+	}
+	else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST)
+	{
+		int dock = action->dragging && code == LV_EVENT_RELEASED && DockIndexUnder(x, y) >= 0;
+		if (dock)
+			DockAddTile(action->name, action->icon, action->callback, ScreenWidth() >= 1000 && ScreenHeight() >= 600);
+		if (desktop_drag_ghost)
+		{
+			lv_obj_delete(desktop_drag_ghost);
+			desktop_drag_ghost = NULL;
+		}
+		action->dragging = 0;
+		if (dock) WB_LVGLRequestFrame();
+	}
+}
 
 static void DesktopIconClick(lv_event_t *event)
 {
@@ -3208,8 +3280,12 @@ static lv_obj_t *DesktopIcon(const char *text, const lv_image_dsc_t *source, int
 
 	if(action)
 	{
-		*action = (DesktopIconAction) {.callback = callback};
+		*action = (DesktopIconAction) {.callback = callback, .name = text, .icon = source};
 		lv_obj_add_event_cb(o,DesktopIconClick,LV_EVENT_CLICKED,action);
+		lv_obj_add_event_cb(o,DockDragUpdate,LV_EVENT_PRESSED,action);
+		lv_obj_add_event_cb(o,DockDragUpdate,LV_EVENT_PRESSING,action);
+		lv_obj_add_event_cb(o,DockDragUpdate,LV_EVENT_RELEASED,action);
+		lv_obj_add_event_cb(o,DockDragUpdate,LV_EVENT_PRESS_LOST,action);
 	}
 	return o;
 }
@@ -3305,26 +3381,165 @@ static lv_obj_t *SparkSplash(void)
 	return splash;
 }
 
+#define DOCK_MAX_TILES 10
+#define DOCK_LABEL_SIZE 24
+typedef struct DockEntry
+{
+	lv_obj_t *obj;
+	const lv_image_dsc_t *icon;
+	lv_event_cb_t action;
+	char label[DOCK_LABEL_SIZE];
+} DockEntry;
+static DockEntry dock_entries[DOCK_MAX_TILES];
+static unsigned dock_count;
+static void DockHoverClear(void)
+{
+	if (!dock_hover) return;
+	lv_obj_set_style_bg_opa(dock_hover, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_border_width(dock_hover, 0, 0);
+	dock_hover = NULL;
+}
+
+static void DockHoverSet(lv_obj_t *tile)
+{
+	if (tile == dock_hover) return;
+	DockHoverClear();
+	dock_hover = tile;
+	lv_obj_set_style_bg_color(tile, lv_color_hex(0x9fcaff), 0);
+	lv_obj_set_style_bg_opa(tile, LV_OPA_40, 0);
+	lv_obj_set_style_border_color(tile, lv_color_hex(0xd0e6ff), 0);
+	lv_obj_set_style_border_width(tile, 1, 0);
+}
+
+static void DockHoverTick(lv_timer_t *timer)
+{
+	(void)timer;
+	if (!dock || lv_obj_has_flag(dock, LV_OBJ_FLAG_HIDDEN))
+	{
+		DockHoverClear();
+		return;
+	}
+	int x, y, down;
+	WB_LVGLPointer(&x, &y, &down);
+	if (down)
+	{
+		DockHoverClear();
+		return;
+	}
+	lv_point_t point = { x, y };
+	lv_obj_t *under = lv_indev_search_obj(dock, &point);
+	lv_obj_t *tile = NULL;
+	for (lv_obj_t *o = under; o && o != dock; o = lv_obj_get_parent(o))
+	{
+		for (unsigned i = 0; i < dock_count; i++)
+			if (dock_entries[i].obj == o) { tile = o; break; }
+		if (tile) break;
+	}
+	if (tile) DockHoverSet(tile);
+	else DockHoverClear();
+}
+
+static void DockRemoveAt(unsigned index)
+{
+	if (index >= dock_count) return;
+	lv_obj_t *obj = dock_entries[index].obj;
+	if (dock_hover == obj) dock_hover = NULL;
+	for (unsigned i = index; i + 1 < dock_count; i++)
+		dock_entries[i] = dock_entries[i + 1];
+	dock_count--;
+	if (obj) lv_obj_delete(obj);
+}
+
+static void DockMenuRemove(lv_event_t *event)
+{
+	(void)event;
+	if (dock_menu_index >= 0) DockRemoveAt((unsigned)dock_menu_index);
+	dock_menu_index = -1;
+	if (dock_menu) lv_obj_add_flag(dock_menu, LV_OBJ_FLAG_HIDDEN);
+	WB_LVGLRequestFrame();
+}
+
+static void DockMenuOpen(lv_event_t *event)
+{
+	(void)event;
+	if (dock_menu_index >= 0 && dock_entries[dock_menu_index].action)
+	{
+		lv_event_cb_t action = dock_entries[dock_menu_index].action;
+		dock_menu_index = -1;
+		if (dock_menu) lv_obj_add_flag(dock_menu, LV_OBJ_FLAG_HIDDEN);
+		action(NULL);
+	}
+}
+
+static void DockShowMenu(int32_t x, int32_t y, int index)
+{
+	if (!dock_menu)
+	{
+		dock_menu = Box(lv_layer_top(), 168, 66, 0xf2f8ff);
+		lv_obj_set_style_radius(dock_menu, 6, 0);
+		lv_obj_set_style_border_width(dock_menu, 1, 0);
+		lv_obj_set_style_border_color(dock_menu, lv_color_hex(0x94b9dd), 0);
+		lv_obj_set_style_pad_all(dock_menu, 4, 0);
+		lv_obj_set_style_pad_row(dock_menu, 4, 0);
+		lv_obj_set_flex_flow(dock_menu, LV_FLEX_FLOW_COLUMN);
+		Button(dock_menu, "Open", 160, DockMenuOpen, NULL);
+		Button(dock_menu, "Remove from toolbar", 160, DockMenuRemove, NULL);
+	}
+	dock_menu_index = index;
+	if (menu) lv_obj_add_flag(menu, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_set_pos(dock_menu, x, y > 70 ? y - 70 : y + 24);
+	lv_obj_remove_flag(dock_menu, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_move_foreground(dock_menu);
+	WB_LVGLRequestFrame();
+}
+
 static void DockTile(const char *text, int width, const lv_image_dsc_t *icon, lv_event_cb_t action, bool wide)
 {
+	if (dock_count >= DOCK_MAX_TILES) return;
 	lv_obj_t *button = Button(dock, text, width, action, NULL);
-	lv_obj_set_height(button, wide ? 96 : 66);
-	lv_obj_set_style_radius(button, 8, 0);
+	lv_obj_set_height(button, wide ? 64 : 48);
+	lv_obj_set_style_radius(button, 6, 0);
 	lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_bg_opa(button, LV_OPA_30, LV_STATE_PRESSED);
+	lv_obj_set_style_bg_opa(button, LV_OPA_40, LV_STATE_PRESSED);
 	lv_obj_set_style_bg_grad_dir(button, LV_GRAD_DIR_NONE, 0);
 	lv_obj_set_style_border_width(button, 0, 0);
 	lv_obj_t *label = lv_obj_get_child(button, 0);
 	lv_obj_set_style_text_color(label, lv_color_hex(0xf0f5ff), 0);
-	lv_obj_align(label, LV_ALIGN_BOTTOM_MID, 0, wide ? -7 : -3);
-
-	if (wide) lv_obj_set_style_text_font(label, &lv_font_montserrat_16, 0);
+	lv_obj_set_style_text_font(label, wide ? &lv_font_montserrat_14 : &wb_font_12, 0);
+	lv_obj_set_width(label, width - 6);
+	lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+	lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_align(label, LV_ALIGN_BOTTOM_MID, 0, wide ? -3 : -1);
 
 	lv_obj_t *image = lv_image_create(button);
 	lv_image_set_src(image, icon);
-	lv_obj_align(image, LV_ALIGN_TOP_MID, 0, wide ? 12 : 1);
+	lv_image_set_scale(image, wide ? 224 : 128);
+	lv_obj_align(image, LV_ALIGN_TOP_MID, 0, wide ? 3 : 1);
 
-	if (wide) lv_image_set_scale(image, 352);
+	DockEntry *entry = &dock_entries[dock_count++];
+	entry->obj = button;
+	entry->icon = icon;
+	entry->action = action;
+	lv_snprintf(entry->label, sizeof(entry->label), "%s", text);
+}
+
+static void DockAddTile(const char *text, const lv_image_dsc_t *icon, lv_event_cb_t action, bool wide)
+{
+	for (unsigned i = 0; i < dock_count; i++)
+		if (dock_entries[i].action == action && !strcmp(dock_entries[i].label, text))
+			return; /* already in the toolbar */
+	DockTile(text, wide ? 92 : 60, icon, action, wide);
+}
+
+static int DockIndexUnder(int32_t x, int32_t y)
+{
+	if (!dock || lv_obj_has_flag(dock, LV_OBJ_FLAG_HIDDEN)) return -1;
+	lv_point_t point = { x, y };
+	lv_obj_t *under = lv_indev_search_obj(dock, &point);
+	for (lv_obj_t *o = under; o && o != dock; o = lv_obj_get_parent(o))
+		for (unsigned i = 0; i < dock_count; i++)
+			if (dock_entries[i].obj == o) return (int)i;
+	return -1;
 }
 
 #include "consent_prompt.inc"
@@ -3416,26 +3631,28 @@ void WB_DesktopCreate(void)
 	else if (ScreenHeight() < 475) lv_obj_set_pos(icons[5], 84, 42);
 
 	bool compact_dock = ScreenWidth() < 486;
-	dock = Box(desktop, wide ? 676 : compact_dock ? 314 : 486, wide ? 112 : ScreenHeight() < 360 ? 40 : 76, 0x26304a);
+	dock = Box(desktop, wide ? 676 : compact_dock ? 314 : 486, wide ? 84 : ScreenHeight() < 360 ? 40 : 62, 0x26304a);
 	lv_obj_align(dock, LV_ALIGN_BOTTOM_MID,
 		wide || compact_dock ? 0 : LV_MIN(44, (ScreenWidth() - 486) / 2), -4);
 	GlassSurface(dock, true);
 	lv_obj_set_style_bg_color(dock, lv_color_hex(0x5b6986), 0);
 	lv_obj_set_style_bg_grad_color(dock, lv_color_hex(0x252b44), 0);
 	lv_obj_set_style_border_color(dock, lv_color_hex(0xb2bcdb), 0);
-	lv_obj_set_style_shadow_width(dock, 12, 0);
-	lv_obj_set_style_shadow_opa(dock, LV_OPA_50, 0);
-	lv_obj_set_style_pad_hor(dock, 8, 0);
-	lv_obj_set_style_pad_column(dock, 6, 0);
-	lv_obj_set_style_radius(dock, 12, 0);
+	lv_obj_set_style_shadow_width(dock, 8, 0);
+	lv_obj_set_style_shadow_opa(dock, LV_OPA_40, 0);
+	lv_obj_set_style_pad_hor(dock, 6, 0);
+	lv_obj_set_style_pad_column(dock, 4, 0);
+	lv_obj_set_style_radius(dock, 10, 0);
 	lv_obj_set_flex_flow(dock, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(dock, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_add_flag(dock, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+	lv_timer_create(DockHoverTick, 60, NULL);
 	const char *preferences = compact_dock ? "Prefs" : "Preferences";
-	int files_width = wide ? 126 : compact_dock ? 50 : 80;
-	int notes_width = wide ? 126 : compact_dock ? 50 : 98;
-	int prefs_width = wide ? 126 : compact_dock ? 46 : 94;
-	int shell_width = wide ? 126 : compact_dock ? 70 : 88;
-	int web_width = wide ? 126 : compact_dock ? 56 : 82;
+	int files_width = wide ? 92 : compact_dock ? 52 : 86;
+	int notes_width = wide ? 92 : compact_dock ? 52 : 86;
+	int prefs_width = wide ? 92 : compact_dock ? 52 : 86;
+	int shell_width = wide ? 92 : compact_dock ? 70 : 86;
+	int web_width = wide ? 92 : compact_dock ? 56 : 86;
 
 	if (ScreenHeight() >= 360)
 	{
