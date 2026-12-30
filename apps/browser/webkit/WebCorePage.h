@@ -121,7 +121,8 @@ static bool paintSession(LocalFrame& frame, WebCoreSession& session)
 			unsigned(frame.view()->layoutContext().inPaintableState()));
 	}
 #endif
-	return paint(frame, &session.pixels[0][0], session.height, session.width, WEBCORE_MAX_WIDTH);
+	auto* target = session.paint_target ? session.paint_target : &session.pixels[0][0];
+	return paint(frame, target, session.height, session.width, WEBCORE_MAX_WIDTH);
 }
 
 static bool validViewport(const WebCoreSession& session)
@@ -383,13 +384,24 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		// zero-delay timer. Run it at a safe checkpoint, never inside the
 		// loader callback. A script can detach the parser or start new loads.
 		unsigned stylesheetResumes = 0;
+#ifdef SPICEOS_COMPLETION_PROFILE
+		unsigned long insertMs = 0, resumeMs = 0;
+#endif
 		auto resumeAfterSheets = [&] 
 		{
 			if (cancelled()) return false;
 			RefPtr current = frame->document();
 			if (!current || !current->haveStylesheetsLoaded()) return false;
 			RefPtr parser = current->scriptableDocumentParser();
-			if (!parser || !parser->runScheduledStylesheetScripts()) return false;
+			if (!parser) return false;
+#ifdef SPICEOS_COMPLETION_PROFILE
+			auto start = NavigationBudget::now();
+#endif
+			bool resumed = parser->runScheduledStylesheetScripts();
+#ifdef SPICEOS_COMPLETION_PROFILE
+			resumeMs += NavigationBudget::now() - start;
+#endif
+			if (!resumed) return false;
 			++stylesheetResumes;
 			return true;
 		};
@@ -408,6 +420,9 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 			auto start = NavigationBudget::now();
 			auto waiting = budget.spent;
 			writer.insertDataSynchronously(html.substringSharingImpl(pos, count));
+#ifdef SPICEOS_COMPLETION_PROFILE
+			insertMs += NavigationBudget::now() - start;
+#endif
 			resources->pump();
 			resumeAfterSheets();
 			budget.reportWorkers();
@@ -464,6 +479,9 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		auto endStart = NavigationBudget::now();
 		auto endWait = budget.spent;
 		writer.end();
+#ifdef SPICEOS_COMPLETION_PROFILE
+		auto endMs = NavigationBudget::now() - endStart;
+#endif
 		auto parserReady = [&] 
 		{
 			resumeAfterSheets();
@@ -488,6 +506,10 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 			printf("WebCore parser stylesheet resumes=%u\n", stylesheetResumes);
 		auto endTime = NavigationBudget::now() - endStart;
 		profile.phase("parser-end");
+#ifdef SPICEOS_COMPLETION_PROFILE
+		printf("WebCore writer insert_ms=%lu end_ms=%lu resume_ms=%lu\n", insertMs, endMs, resumeMs);
+		resources->reportDelivery();
+#endif
 		printf("WebCore parser ms insert=%lu end=%lu slowest_without_fetch=%lu offset=%u\n",
 			inserted - frameReady, endTime, slices.slowest, slices.slowestOffset);
 		printf("WebCore slices calls=%u over_100ms=%u first_work_ms=%lu insert_wait_ms=%lu end_wait_ms=%lu\n",
