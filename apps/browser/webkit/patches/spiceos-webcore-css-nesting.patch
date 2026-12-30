@@ -1,0 +1,12 @@
+--- a/Source/WebCore/css/parser/CSSParser.h
++++ b/Source/WebCore/css/parser/CSSParser.h
+@@ -134,4 +134,9 @@
+     struct NestingContext {
++        // constructAndAppend() value-initializes this type. A user-provided
++        // constructor lets both vectors initialize their own state without
++        // first clearing 8 KiB of unused inline property storage on purecap.
++        NestingContext() { }
++
+         // FIXME: Can we build StylePropertySets directly?
+         // FIXME: Investigate using a smaller inline buffer
+         ParsedPropertyVector m_parsedProperties;

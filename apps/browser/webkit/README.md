@@ -363,6 +363,13 @@ reaches the display after the initial paint.
 
 ### Parser tests
 
+The staged `spiceos-webcore-css-nesting.patch` gives the CSS parser's
+nesting context a user-provided default constructor. This keeps both
+vectors' normal initialization and avoids zeroing their unused inline
+storage on each push. An in-class `= default` would reintroduce the
+zero-initialization during value initialization. The full guest suite
+checks nested sibling rules and their parent width on `/containers`.
+
 Run the host boundary checks with
 `c++ -std=c++17 tools/test_webcore_parser_slices.cpp -o /tmp/spice-slices && /tmp/spice-slices`.
 

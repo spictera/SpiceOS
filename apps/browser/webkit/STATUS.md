@@ -3066,3 +3066,23 @@ Document completion took 14.871 s including 6.836 s resolving styles
 and 5.737 s committing the tree. Layout took 17.843 s. The previous
 successful pass10 GP navigation took 159.388 s on a different document.
 The comparison includes network and scheduling differences.
+
+### CSS nesting context initialization
+
+The two-hart parallel fixture in build/spicenet/pass13/baseline and
+pass14/counted used the same kernel and HTTP fixture. Both verified six
+concurrent fetches, queue refill and the two demand loads. TCG counted
+120,670,779 renderer text instructions before the change and 106,316,388
+afterward. The blocks attributed to symbols containing
+`WebCore::CSSParser::` fell from 15,171,942 to 627,696. The two hottest
+loops had stored one zero byte per iteration across 8,240 bytes on each
+nesting context push. The revised constructor leaves initialization of
+the vectors to their constructors. The test guest used a rebuilt
+UnifiedSource-css-23 object with the patched header and existing objects
+for the rest of the renderer.
+
+Navigation took 13.281 s and 12.333 s on the instrumented fixture. The
+live GP run in pass14/gp took 142.133 s versus 126.535 s in pass13/retry.
+HTML fetch and tracked resource waits rose from 35.352 s to 47.643 s.
+The first and refreshed masthead crops matched. This run showed a text
+preview but no provisional graphical snapshot.
