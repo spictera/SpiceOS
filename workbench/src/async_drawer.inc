@@ -562,7 +562,9 @@ static void GridDraw(void)
 			lv_obj_align(cell->label,LV_ALIGN_TOP_MID,0,44);
 		}
 		IconCell *cell = &icon_cells[active++];
-		lv_obj_remove_flag(cell->button,LV_OBJ_FLAG_HIDDEN);
+		/* LVGL invalidates on every HIDDEN write, even if visibility is unchanged. */
+		if(lv_obj_has_flag(cell->button,LV_OBJ_FLAG_HIDDEN))
+			lv_obj_remove_flag(cell->button,LV_OBJ_FLAG_HIDDEN);
 
 		if(lv_obj_get_x(cell->button) != item->x||lv_obj_get_y(cell->button) != item->y)
 			lv_obj_set_pos(cell->button,item->x,item->y);
@@ -591,6 +593,7 @@ static void GridDraw(void)
 		}
 	}
 	for(size_t i = active;i < icon_cell_count;i++)
+		if(!lv_obj_has_flag(icon_cells[i].button,LV_OBJ_FLAG_HIDDEN))
 			lv_obj_add_flag(icon_cells[i].button,LV_OBJ_FLAG_HIDDEN);
 	wb_drawer_diagnostics[3] = active;
 }
