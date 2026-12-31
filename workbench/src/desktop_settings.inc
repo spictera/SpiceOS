@@ -160,9 +160,16 @@ static void RefreshStatus(lv_timer_t *timer)
 	};
 	for(unsigned i = 0;i < 3;i++)if(status_images[i])
 	{
-		if(i == 1) lv_image_set_src(status_images[i],&indicator_art[sound||mixer.length||!mixer.offset?3:1]);
+		if(i == 1)
+		{
+			const lv_image_dsc_t *art = &indicator_art[sound||mixer.length||!mixer.offset ? 3 : 1];
+			if(lv_image_get_src(status_images[i]) != art)
+				lv_image_set_src(status_images[i],art);
+		}
 
-		lv_obj_set_style_image_recolor(status_images[i],lv_color_hex(colors[i]),0);
+		lv_color_t color = lv_color_hex(colors[i]);
+		if(!lv_color_eq(lv_obj_get_style_image_recolor(status_images[i],LV_PART_MAIN),color))
+			lv_obj_set_style_image_recolor(status_images[i],color,0);
 	}
 }
 
