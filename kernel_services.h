@@ -12,6 +12,8 @@
 
 void ExecInitHart(unsigned int hart, void (*idle_entry)(void));
 void ExecStartSecondaryHarts(void);
+void ExecWaitForSmpReady(void);
+void ExecPrepareHartTraps(void);
 void ExecEnableHartInterrupts(void);
 void Schedule(void);
 Task_t *ExecCurrentTask(void);
