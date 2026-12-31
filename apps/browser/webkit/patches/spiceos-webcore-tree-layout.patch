@@ -1,0 +1,205 @@
+--- a/Source/WebCore/rendering/updating/RenderTreeUpdaterGeneratedContent.cpp
++++ b/Source/WebCore/rendering/updating/RenderTreeUpdaterGeneratedContent.cpp
+@@ -687,6 +687,13 @@
+ 
+     auto* updateStyle = (elementUpdate.style && elementUpdate.style->hasPseudoElementStyles()) ? elementUpdate.style->pseudoElementStyle({ pseudoElementType }) : nullptr;
+ 
++    // Without an old or new pseudo, only animation state or named
++    // timelines can require cleanup. Keep the usual path for either.
++    if (!pseudoElement && !updateStyle && !current.mayHaveKeyframeEffects()
++        && !current.document().styleOriginatedTimelinesController()
++        && !current.animations(Style::PseudoElementIdentifier { pseudoElementType }))
++        return;
++
+     // If we end up losing a previous pseudo because the style got removed we need to
+     // cancel any animations that were on it so we do not end up thinking we need to keep
+     // the renderer around. We cannot completely rely on needsPseudoElement because
+--- a/Source/WebCore/style/StyleTreeResolver.cpp
++++ b/Source/WebCore/style/StyleTreeResolver.cpp
+@@ -394,7 +394,7 @@
+                     return { };
+                 return { Change::NonInherited };
+             }
+-            if (!existingStyle || !existingStyle->pseudoElementStyle(pseudoElementIdentifier))
++            if (!existingPseudoStyle)
+                 return { };
+             // If ::first-letter goes aways rebuild the renderers.
+             if (pseudoElementIdentifier.type == PseudoElementType::FirstLetter)
+@@ -414,16 +414,24 @@
+         descendantsToResolve = DescendantsToResolve::All;
+     if (resolveAndAddPseudoElementStyle({ PseudoElementType::FirstLetter }))
+         descendantsToResolve = DescendantsToResolve::All;
+-    if (resolveAndAddPseudoElementStyle({ PseudoElementType::WebKitScrollbar }))
++
++    // First-line and first-letter may come from an ancestor. For the
++    // local pseudos below, only resolve a matching rule or remove a
++    // previous style. User-agent rules may match just one of these.
++    auto resolveLocalPseudo = [&](PseudoElementType type) {
++        if (!update.style->hasPseudoStyle(type) && !(existingStyle && existingStyle->hasPseudoElementStyles()))
++            return OptionSet<Change> { };
++        return resolveAndAddPseudoElementStyle({ type });
++    };
++    if (resolveLocalPseudo(PseudoElementType::WebKitScrollbar))
+         descendantsToResolve = DescendantsToResolve::All;
+ 
+-    // Early-returns are usually added `resolvePseudoElement()` to avoid unnecessarily resolving style in irrelevant cases.
+-    resolveAndAddPseudoElementStyle({ PseudoElementType::Marker });
+-    resolveAndAddPseudoElementStyle({ PseudoElementType::Before });
+-    resolveAndAddPseudoElementStyle({ PseudoElementType::After });
+-    resolveAndAddPseudoElementStyle({ PseudoElementType::Backdrop });
+-    resolveAndAddPseudoElementStyle({ PseudoElementType::Checkmark });
+-    resolveAndAddPseudoElementStyle({ PseudoElementType::PickerIcon });
++    resolveLocalPseudo(PseudoElementType::Marker);
++    resolveLocalPseudo(PseudoElementType::Before);
++    resolveLocalPseudo(PseudoElementType::After);
++    resolveLocalPseudo(PseudoElementType::Backdrop);
++    resolveLocalPseudo(PseudoElementType::Checkmark);
++    resolveLocalPseudo(PseudoElementType::PickerIcon);
+ 
+     if (isDocumentElement && m_document->hasViewTransitionPseudoElementTree()) {
+         resolveAndAddPseudoElementStyle({ PseudoElementType::ViewTransition });
+@@ -1381,7 +1389,8 @@
+         ASSERT(node->containingShadowRoot() == scope().shadowRoot);
+         ASSERT(node->parentElement() == parent.element || is<ShadowRoot>(node->parentNode()) || node->parentElement()->shadowRoot());
+ 
+-        if (RefPtr text = dynamicDowncast<Text>(node)) {
++        // The node reference protects text until this iteration ends.
++        if (auto* text = dynamicDowncast<Text>(node)) {
+             auto containsOnlyASCIIWhitespace = text->containsOnlyASCIIWhitespace();
+             auto isDisplayContentsParent = parent.style.display() == DisplayType::Contents;
+             auto inheritedDisplayContentsStyle = isDisplayContentsParent ? createInheritedDisplayContentsStyleIfNeeded(parent.style, parentBoxStyle()) : nullptr;
+@@ -1419,7 +1428,7 @@
+             continue;
+         }
+ 
+-        Ref element { downcast<Element>(node.get()) };
++        Ref element = downcast<Element>(WTF::move(node));
+ 
+         auto isTooDeepToRender = [&] {
+             // At the maximum render tree depth, only the first child per parent gets a renderer.
+--- a/Source/WebCore/rendering/updating/RenderTreeUpdater.cpp
++++ b/Source/WebCore/rendering/updating/RenderTreeUpdater.cpp
+@@ -243,7 +243,7 @@
+     ASSERT(root.renderer());
+     ASSERT(m_parentStack.isEmpty());
+ 
+-    m_parentStack.append(Parent(root));
++    m_parentStack.constructAndAppend(root);
+ 
+     auto descendants = composedTreeDescendants(root);
+     auto it = descendants.begin();
+@@ -262,7 +262,8 @@
+         else if (auto* element = dynamicDowncast<Element>(node.get()); element && element->hasDisplayContents())
+             renderTreePosition().invalidateNextSibling();
+ 
+-        if (RefPtr text = dynamicDowncast<Text>(node.get())) {
++        // The node reference protects text until this iteration ends.
++        if (auto* text = dynamicDowncast<Text>(node.get())) {
+             auto* textUpdate = m_styleUpdate->textUpdate(*text);
+             bool didCreateParent = parent().update && parent().update->changes.contains(Style::Change::Renderer);
+             bool mayNeedUpdateWhitespaceOnlyRenderer = renderingParent().didCreateOrDestroyChildRenderer && text->containsOnlyASCIIWhitespace();
+@@ -274,7 +275,7 @@
+             continue;
+         }
+ 
+-        Ref element = Ref { downcast<Element>(node.get()) };
++        Ref element = downcast<Element>(WTF::move(node));
+ 
+         bool needsSVGRendererUpdate = element->needsSVGRendererUpdate();
+         if (needsSVGRendererUpdate)
+@@ -333,7 +334,7 @@
+ 
+ void RenderTreeUpdater::pushParent(Element& element, const Style::ElementUpdate* update)
+ {
+-    m_parentStack.append(Parent(element, update));
++    m_parentStack.constructAndAppend(element, update);
+ 
+     updateBeforeDescendants(element, update);
+ }
+--- a/Source/WebCore/rendering/RenderBlock.cpp
++++ b/Source/WebCore/rendering/RenderBlock.cpp
+@@ -1325,25 +1325,34 @@
+ 
+ bool RenderBlock::establishesIndependentFormattingContextIgnoringDisplayType(const Style::ComputedStyle& style) const
+ {
+-    RefPtr element = this->element();
++    auto* element = this->element();
+     if (!element) {
+         ASSERT(isAnonymous());
+         return false;
+     }
+ 
+     auto isBlockBoxWithPotentiallyScrollableOverflow = [&] {
+-        return style.display().isBlockType()
++        return hasNonVisibleOverflow()
++            && style.display().isBlockType()
+             && style.display().doesGenerateBlockContainer()
+-            && hasNonVisibleOverflow()
+             && (isScrollableOverflow(style.overflowX()) || isScrollableOverflow(style.overflowY()));
++    };
++
++    // A container type only adds style and size flags to usedContain().
++    // Check layout and paint directly before constructing a checker.
++    auto containment = style.contain();
++    auto appliesPaintContainment = [&] {
++        if (!containment.contains(Style::ContainValue::Paint) && style.contentVisibility() == ContentVisibility::Visible)
++            return false;
++        return Style::ContainmentChecker { style, *element }.shouldApplyPaintContainment();
+     };
+ 
+     return style.floating() != Float::None
+         || style.hasOutOfFlowPosition()
+         || isBlockBoxWithPotentiallyScrollableOverflow()
+-        || style.usedContain().contains(Style::ContainValue::Layout)
++        || containment.contains(Style::ContainValue::Layout)
+         || style.containerType().hasSizeContainment()
+-        || Style::ContainmentChecker { style, *element }.shouldApplyPaintContainment()
++        || appliesPaintContainment()
+         || (style.display().isBlockType() && !style.blockStepSize().isNone())
+         || (style.display().doesGenerateBlockContainer() && (style.overflowContinue() == OverflowContinue::Discard || style.overflowContinue() == OverflowContinue::Collapse));
+ }
+--- a/Source/WebCore/rendering/RenderObject.cpp
++++ b/Source/WebCore/rendering/RenderObject.cpp
+@@ -728,17 +728,18 @@
+     return downcast<RenderBlock>(renderer);
+ }
+ 
++static inline RenderBlock* inFlowContainingBlock(const RenderObject& renderer)
++{
++    auto* ancestor = renderer.parent();
++    while (ancestor && (!ancestor->isRenderBlock() || (ancestor->isInline() && !ancestor->isBlockLevelReplacedOrAtomicInline())))
++        ancestor = ancestor->parent();
++    return downcast<RenderBlock>(ancestor);
++}
++
+ RenderBlock* RenderObject::containingBlockForPositionType(PositionType positionType, const RenderObject& renderer)
+ {
+-    if (positionType == PositionType::Static || positionType == PositionType::Relative || positionType == PositionType::Sticky) {
+-        auto containingBlockForObjectInFlow = [&] {
+-            auto* ancestor = renderer.parent();
+-            while (ancestor && ((ancestor->isInline() && !ancestor->isBlockLevelReplacedOrAtomicInline()) || !ancestor->isRenderBlock()))
+-                ancestor = ancestor->parent();
+-            return downcast<RenderBlock>(ancestor);
+-        };
+-        return containingBlockForObjectInFlow();
+-    }
++    if (positionType == PositionType::Static || positionType == PositionType::Relative || positionType == PositionType::Sticky)
++        return inFlowContainingBlock(renderer);
+ 
+     if (positionType == PositionType::Absolute) {
+         auto containingBlockForAbsolutePosition = [&] {
+@@ -773,11 +774,13 @@
+ {
+     // FIXME: See https://bugs.webkit.org/show_bug.cgi?id=270977 for RenderLineBreak special treatment.
+     if (isAnyOf<RenderText, RenderLineBreak>(*this))
+-        return containingBlockForPositionType(PositionType::Static, *this);
++        return inFlowContainingBlock(*this);
+ 
+     auto containingBlockForRenderer = [](const auto& renderer) -> RenderBlock* {
+         if (isInTopLayerOrBackdrop(renderer.style(), renderer.element()))
+             return &renderer.view();
++        if (!renderer.style().hasOutOfFlowPosition())
++            return inFlowContainingBlock(renderer);
+         return containingBlockForPositionType(renderer.style().position(), renderer);
+     };
+ 

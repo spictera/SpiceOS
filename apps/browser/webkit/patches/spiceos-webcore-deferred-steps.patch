@@ -1,0 +1,70 @@
+--- a/Source/WebCore/html/parser/HTMLDocumentParser.cpp
++++ b/Source/WebCore/html/parser/HTMLDocumentParser.cpp
+@@ -469,7 +469,7 @@
+     // Keep the parser alive across the return to the renderer. The
+     // response queue runs this before delivering another response.
+     auto* work = SpiceOSRenderWork::active;
+-    if (work && work->delivering && work->document == document() && isStopping() && !wasCreatedByScript()) {
++    if (work && (work->delivering || work->runningDeferred) && work->document == document() && isStopping() && !wasCreatedByScript()) {
+         if (work->parser == this)
+             return;
+         if (!work->resume) {
+@@ -650,6 +650,24 @@
+                 return;
+             }
+         }
++        // A load can unblock many deferred scripts. Return the response
++        // slot first and keep one reference across the ordered steps.
++        auto* work = SpiceOSRenderWork::active;
++        if (work && work->delivering && work->document == document() && !wasCreatedByScript() && !work->runNext && !work->resume) {
++            ref();
++            work->deferredParser = this;
++            work->runNext = [](void* context, bool cancelled) {
++                auto* parser = static_cast<HTMLDocumentParser*>(context);
++                if (!cancelled && parser->isStopping()) {
++                    parser->attemptToRunDeferredScriptsAndEnd();
++                    if (SpiceOSRenderWork::active->moreScripts && parser->isStopping())
++                        return true;
++                }
++                parser->deref();
++                return false;
++            };
++            return;
++        }
+         attemptToRunDeferredScriptsAndEnd();
+         return;
+     }
+--- a/Source/WebCore/html/parser/HTMLScriptRunner.cpp
++++ b/Source/WebCore/html/parser/HTMLScriptRunner.cpp
+@@ -46,6 +46,8 @@
+ #include "ScriptSourceCode.h"
+ #include <wtf/TZoneMallocInlines.h>
+ 
++#include "platform/spiceos/SpiceOSRenderWork.h"
++
+ namespace WebCore {
+ 
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(HTMLScriptRunner);
+@@ -193,6 +195,7 @@
+ 
+ bool HTMLScriptRunner::executeScriptsWaitingForParsing()
+ {
++    bool executed = false;
+     while (!m_scriptsToExecuteAfterParsing.isEmpty()) {
+         ASSERT(!isExecutingScript());
+         ASSERT(!hasParserBlockingScript());
+@@ -201,6 +204,14 @@
+             watchForLoad(m_scriptsToExecuteAfterParsing.first());
+             return false;
+         }
++        // Preserve the usual watchForLoad path for an unready head.
++        // Leave the next ready script queued until the renderer resumes.
++        auto* work = SpiceOSRenderWork::active;
++        if (executed && work && work->runningDeferred && work->document == m_document.get()) {
++            work->moreScripts = true;
++            return false;
++        }
++        executed = true;
+         executePendingScriptAndDispatchEvent(m_scriptsToExecuteAfterParsing.takeFirst().get());
+         // FIXME: What is this m_document check for?
+         if (!m_document)

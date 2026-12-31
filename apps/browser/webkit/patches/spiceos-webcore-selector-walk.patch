@@ -1,0 +1,82 @@
+--- a/Source/WebCore/css/SelectorChecker.cpp
++++ b/Source/WebCore/css/SelectorChecker.cpp
+@@ -308,30 +308,31 @@
+     return collectedPseudoElements.contains(PseudoElementType::WebKitResizer);
+ }
+ 
+-NODELETE static SelectorChecker::LocalContext localContextForParent(const SelectorChecker::LocalContext& context)
+-{
+-    SelectorChecker::LocalContext updatedContext(context);
++// Each caller already owns a copy for the next fragment. Advance it
++// directly, without copying the checked pointer and pseudo-element state
++// for every ancestor visited by a descendant combinator.
++static inline void advanceToParent(SelectorChecker::LocalContext& context)
++{
+     // Disable :visited matching when we see the first link.
+     if (context.element->isLink())
+-        updatedContext.visitedMatchType = VisitedMatchType::Disabled;
+-
+-    updatedContext.isMatchElement = false;
+-    updatedContext.isSubjectOrAdjacentElement = false;
+-
+-    if (updatedContext.mustMatchHostPseudoClass) {
+-        updatedContext.element = nullptr;
+-        return updatedContext;
++        context.visitedMatchType = VisitedMatchType::Disabled;
++
++    context.isMatchElement = false;
++    context.isSubjectOrAdjacentElement = false;
++
++    if (context.mustMatchHostPseudoClass) {
++        context.element = nullptr;
++        return;
+     }
+ 
+     // Move to the shadow host if the parent is the shadow root and mark that we must match :host
+     if (auto* shadowRoot = dynamicDowncast<ShadowRoot>(context.element->parentNode())) {
+-        updatedContext.element = shadowRoot->host();
+-        updatedContext.mustMatchHostPseudoClass = true;
+-        return updatedContext;
+-    }
+-
+-    updatedContext.element = context.element->parentElement();
+-    return updatedContext;
++        context.element = shadowRoot->host();
++        context.mustMatchHostPseudoClass = true;
++        return;
++    }
++
++    context.element = context.element->parentElement();
+ }
+ 
+ NODELETE static bool isScopeOnlyCompoundSelector(const CSSSelector& selector)
+@@ -477,9 +478,18 @@
+ 
+     switch (relation) {
+     case CSSSelector::Relation::DescendantSpace:
+-        nextContext = localContextForParent(nextContext);
++        advanceToParent(nextContext);
+         nextContext.firstSelectorOfTheFragment = nextContext.selector;
+-        for (; nextContext.element; nextContext = localContextForParent(nextContext)) {
++        for (; nextContext.element; advanceToParent(nextContext)) {
++            // A failed class or ID test has no side effects and fails
++            // locally. Keep host restrictions and all other selector
++            // semantics in the recursive matcher.
++            if (!nextContext.mustMatchHostPseudoClass) {
++                if (leftSelector->match() == CSSSelector::Match::Class && !nextContext.element->hasClassName(leftSelector->value()))
++                    continue;
++                if (leftSelector->match() == CSSSelector::Match::Id && nextContext.element->idForStyleResolution() != leftSelector->value())
++                    continue;
++            }
+             EnumSet<PseudoElementType> ignoredPseudoElements;
+             MatchResult result = matchRecursively(checkingContext, nextContext, ignoredPseudoElements);
+             ASSERT(!nextContext.pseudoElementEffective && !ignoredPseudoElements);
+@@ -493,7 +503,7 @@
+ 
+     case CSSSelector::Relation::Child:
+         {
+-            nextContext = localContextForParent(nextContext);
++            advanceToParent(nextContext);
+             if (!nextContext.element) {
+                 if (matchesDocumentScopingRoot(checkingContext, *nextContext.selector, context.element->parentNode()))
+                     return MatchResult::matches(matchType);

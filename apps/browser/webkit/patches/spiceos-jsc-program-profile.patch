@@ -1,0 +1,67 @@
+--- a/Source/JavaScriptCore/runtime/CodeCache.cpp
++++ b/Source/JavaScriptCore/runtime/CodeCache.cpp
+@@ -25,6 +25,7 @@
+ 
+ #include "config.h"
+ #include "CodeCache.h"
++#include "PurecapCodeProfile.h"
+ 
+ #include "BytecodeGenerator.h"
+ #include "DirectEvalExecutable.h"
+@@ -81,8 +82,13 @@
+     typedef typename CacheTypes<UnlinkedCodeBlockType>::RootNode RootNode;
+     bool isInsideOrdinaryFunction = executable && executable->isInsideOrdinaryFunction();
+ 
++    auto* profile = std::is_same_v<UnlinkedCodeBlockType, UnlinkedProgramCodeBlock> ? ProgramProfile::active : nullptr;
++    auto parseStart = profile ? profile->now() : 0;
+     std::unique_ptr<RootNode> rootNode = parse<RootNode>(
+         vm, source, Identifier(), ImplementationVisibility::Public, JSParserBuiltinMode::NotBuiltin, lexicallyScopedFeatures, scriptMode, CacheTypes<UnlinkedCodeBlockType>::parseMode, FunctionMode::None, SuperBinding::NotNeeded, error, ConstructorKind::None, derivedContextType, evalContextType, privateNameEnvironment, nullptr, isInsideOrdinaryFunction);
++
++    if (profile)
++        profile->parse += profile->now() - parseStart;
+ 
+     if (!rootNode)
+         return nullptr;
+@@ -108,7 +114,10 @@
+     RefPtr<TDZEnvironmentLink> parentVariablesUnderTDZ;
+     if (variablesUnderTDZ)
+         parentVariablesUnderTDZ = TDZEnvironmentLink::create(vm.m_compactVariableMap->get(*variablesUnderTDZ), nullptr);
++    auto generateStart = profile ? profile->now() : 0;
+     error = BytecodeGenerator::generate(vm, rootNode.get(), source, unlinkedCodeBlock, codeGenerationMode, parentVariablesUnderTDZ, nullptr, privateNameEnvironment);
++    if (profile)
++        profile->generate += profile->now() - generateStart;
+ 
+     if (error.isValid())
+         return nullptr;
+@@ -153,6 +162,8 @@
+ template <class UnlinkedCodeBlockType, class ExecutableType>
+ UnlinkedCodeBlockType* CodeCache::getUnlinkedGlobalCodeBlock(VM& vm, ExecutableType* executable, const SourceCode& source, JSParserScriptMode scriptMode, OptionSet<CodeGenerationMode> codeGenerationMode, ParserError& error, EvalContextType evalContextType)
+ {
++    auto* profile = std::is_same_v<UnlinkedCodeBlockType, UnlinkedProgramCodeBlock> ? ProgramProfile::active : nullptr;
++    auto lookupStart = profile ? profile->now() : 0;
+     DerivedContextType derivedContextType = executable->derivedContextType();
+     bool isArrowFunctionContext = executable->isArrowFunctionContext();
+     SourceCodeKey key(
+@@ -160,6 +171,13 @@
+         derivedContextType, evalContextType, isArrowFunctionContext, codeGenerationMode,
+         std::nullopt);
+     UnlinkedCodeBlockType* unlinkedCodeBlock = m_sourceCode.findCacheAndUpdateAge<UnlinkedCodeBlockType>(vm, key);
++    if (profile) {
++        profile->lookup += profile->now() - lookupStart;
++        if (unlinkedCodeBlock && Options::useCodeCache())
++            ++profile->hits;
++        else
++            ++profile->misses;
++    }
+     if (unlinkedCodeBlock && Options::useCodeCache()) {
+         executable->recordParse(unlinkedCodeBlock->codeFeatures(), unlinkedCodeBlock->lexicallyScopedFeatures(), unlinkedCodeBlock->hasCapturedVariables());
+         if (unlinkedCodeBlock->sourceURLDirective())
+@@ -171,6 +189,8 @@
+ 
+     unlinkedCodeBlock = generateUnlinkedCodeBlock<UnlinkedCodeBlockType, ExecutableType>(vm, executable, source, scriptMode, codeGenerationMode, error, evalContextType);
+ 
++    if (profile && !unlinkedCodeBlock)
++        ++profile->rejected;
+     if (unlinkedCodeBlock && Options::useCodeCache()) {
+         m_sourceCode.addCache(key, SourceCodeValue(vm, unlinkedCodeBlock, m_sourceCode.age()));
+ 

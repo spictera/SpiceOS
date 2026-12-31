@@ -1,0 +1,102 @@
+--- a/Source/WebCore/style/StyleTreeResolver.cpp
++++ b/Source/WebCore/style/StyleTreeResolver.cpp
+@@ -82,6 +82,8 @@
+ #include "WebAnimationUtilities.h"
+ #include <ranges>
+ 
++#include "platform/spiceos/SpiceOSRenderWork.h"
++
+ namespace WebCore {
+ 
+ namespace Style {
+@@ -1380,6 +1382,7 @@
+     auto end = descendants.end();
+ 
+     while (it != end) {
++        SpiceOSRenderWork::checkpoint(SpiceOSRenderWork::Style);
+         popParentsToDepth(it.depth());
+ 
+         Ref node = *it;
+--- a/Source/WebCore/rendering/updating/RenderTreeUpdater.cpp
++++ b/Source/WebCore/rendering/updating/RenderTreeUpdater.cpp
+@@ -74,6 +74,8 @@
+ #include "HTMLModelElement.h"
+ #endif
+ 
++#include "platform/spiceos/SpiceOSRenderWork.h"
++
+ namespace WebCore {
+ 
+ RenderTreeUpdater::Parent::Parent(ContainerNode& root)
+@@ -253,6 +255,7 @@
+     it.dropAssertions();
+ 
+     while (it != end) {
++        SpiceOSRenderWork::checkpoint(SpiceOSRenderWork::Tree);
+         popParentsToDepth(it.depth());
+ 
+         Ref node = *it;
+--- a/Source/WebCore/rendering/RenderBlockFlow.cpp
++++ b/Source/WebCore/rendering/RenderBlockFlow.cpp
+@@ -90,6 +90,8 @@
+ #include <wtf/cocoa/RuntimeApplicationChecksCocoa.h>
+ #endif
+ 
++#include "platform/spiceos/SpiceOSRenderWork.h"
++
+ namespace WebCore {
+ 
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(RenderBlockFlow);
+@@ -545,6 +547,7 @@
+ 
+ void RenderBlockFlow::layoutBlock(RelayoutChildren relayoutChildren, LayoutUnit pageLogicalHeight)
+ {
++    SpiceOSRenderWork::checkpoint(SpiceOSRenderWork::Layout);
+     ASSERT(needsLayout());
+ 
+     if (relayoutChildren == RelayoutChildren::No && simplifiedLayout())
+@@ -1196,6 +1199,7 @@
+     // its containing block, so walk back up the container to find them.
+     auto* child = lastChildBox();
+     while (child) {
++        SpiceOSRenderWork::checkpoint(SpiceOSRenderWork::Layout);
+         if (child->isExcludedFromNormalLayout() || !child->isInFlow()) {
+             child = child->previousSiblingBox();
+             continue;
+--- a/Source/WebCore/html/parser/HTMLDocumentParser.cpp
++++ b/Source/WebCore/html/parser/HTMLDocumentParser.cpp
+@@ -55,6 +55,8 @@
+ #include <wtf/cocoa/RuntimeApplicationChecksCocoa.h>
+ #endif
+ 
++#include "platform/spiceos/SpiceOSRenderWork.h"
++
+ namespace WebCore {
+ 
+ using namespace HTMLNames;
+@@ -462,6 +464,25 @@
+ {
+     ASSERT(!isDetached());
+     ASSERT(!isScheduledForResume());
++
++    // End may be reached from the last deferred script's response.
++    // Keep the parser alive across the return to the renderer. The
++    // response queue runs this before delivering another response.
++    auto* work = SpiceOSRenderWork::active;
++    if (work && work->delivering && work->document == document() && isStopping() && !wasCreatedByScript()) {
++        if (work->parser == this)
++            return;
++        if (!work->resume) {
++            ref();
++            work->parser = this;
++            work->resume = [](void* context, bool cancelled) {
++                Ref parser = adoptRef(*static_cast<HTMLDocumentParser*>(context));
++                if (!cancelled && parser->isStopping())
++                    parser->m_treeBuilder->finished();
++            };
++            return;
++        }
++    }
+ 
+     // Informs the rest of WebCore that parsing is really finished (and deletes this).
+     m_treeBuilder->finished();
