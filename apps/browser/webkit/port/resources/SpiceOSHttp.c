@@ -11,7 +11,7 @@ static int ImageType(const char *type)
 {
 	return !strcasecmp(type,"image/png") || !strcasecmp(type,"image/jpeg")
 		|| !strcasecmp(type,"image/jpg") || !strcasecmp(type,"image/webp")
-		|| !strcasecmp(type,"image/gif");
+		|| !strcasecmp(type,"image/gif") || !strcasecmp(type,"image/svg+xml");
 }
 static int Copy(char *out,size_t cap,const char *s,size_t n)
 {

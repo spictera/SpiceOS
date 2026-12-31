@@ -3,6 +3,8 @@
 // Profile-only linker probes for the pinned WebCore and libc++ ABI.
 // The link script reads these symbols for --wrap. Keep the actual C++
 // return and argument types so unique_ptr ownership and CHERI tags survive.
+#include <JavaScriptCore/JSCJSValue.h>
+#include <JavaScriptCore/SourceCode.h>
 #include "StyleUpdate.h"
 #include "StyleTreeResolver.h"
 #include "StyleDocumentScope.h"
@@ -15,7 +17,27 @@
 #define SPICE_DOCUMENT_FINISH "_ZN7WebCore8Document15finishedParsingEv"
 #define SPICE_FULL_REBUILD "_ZN7WebCore8Document24scheduleFullStyleRebuildEv"
 
+#define SPICE_PENDING "_ZN7WebCore13ScriptElement20executePendingScriptERNS_13PendingScriptE"
+#define SPICE_BLOCKING "_ZN7WebCore16HTMLScriptRunner28executeScriptsWaitingForLoadERNS_13PendingScriptE"
+#define SPICE_DEFERRED "_ZN7WebCore16HTMLScriptRunner31executeScriptsWaitingForParsingEv"
+#define SPICE_EVALUATE "_ZN7WebCore16ScriptController25evaluateIgnoringExceptionERKNS_16ScriptSourceCodeE"
+#define SPICE_BYTECODE "_ZN3JSC9CodeCache27getUnlinkedProgramCodeBlockERNS_2VMEPNS_17ProgramExecutableERKNS_10SourceCodeEN3WTF9OptionSetINS_18CodeGenerationModeELNS8_14ConcurrencyTagE0EEERNS_11ParserErrorE"
+#define SPICE_GLOBALS "_ZN3JSC17ProgramExecutable26initializeGlobalPropertiesERNS_2VMEPNS_14JSGlobalObjectEPNS_7JSScopeE"
+
+namespace JSC {
+class CodeCache;
+class ProgramExecutable;
+class ParserError;
+class UnlinkedProgramCodeBlock;
+class JSScope;
+enum class CodeGenerationMode : uint8_t;
+}
 namespace WebCore {
+class HTMLScriptRunner;
+class PendingScript;
+class ScriptElement;
+class ScriptController;
+class ScriptSourceCode;
 class RenderTreeUpdater;
 class FrameLoader;
 class LocalFrameViewLayoutContext;
@@ -43,6 +65,69 @@ struct Scope {
 		}
 	}
 };
+
+// A single reply can unblock several previously downloaded scripts.
+// Record inclusive intervals without logging inside the script engine.
+struct ScriptWork {
+	Sample pending, blocking, deferred, evaluate, globals, bytecode;
+	unsigned programs = 0;
+	size_t characters = 0;
+};
+static ScriptWork scripts;
+
+void realPending(WebCore::ScriptElement*, WebCore::PendingScript&) asm("__real_" SPICE_PENDING);
+void wrapPending(WebCore::ScriptElement*, WebCore::PendingScript&) asm("__wrap_" SPICE_PENDING);
+void wrapPending(WebCore::ScriptElement* self, WebCore::PendingScript& script)
+{
+	Scope timer(scripts.pending);
+	realPending(self, script);
+}
+
+void realBlocking(WebCore::HTMLScriptRunner*, WebCore::PendingScript&) asm("__real_" SPICE_BLOCKING);
+void wrapBlocking(WebCore::HTMLScriptRunner*, WebCore::PendingScript&) asm("__wrap_" SPICE_BLOCKING);
+void wrapBlocking(WebCore::HTMLScriptRunner* self, WebCore::PendingScript& script)
+{
+	Scope timer(scripts.blocking);
+	realBlocking(self, script);
+}
+
+bool realDeferred(WebCore::HTMLScriptRunner*) asm("__real_" SPICE_DEFERRED);
+bool wrapDeferred(WebCore::HTMLScriptRunner*) asm("__wrap_" SPICE_DEFERRED);
+bool wrapDeferred(WebCore::HTMLScriptRunner* self)
+{
+	Scope timer(scripts.deferred);
+	return realDeferred(self);
+}
+
+using Source = WebCore::ScriptSourceCode;
+JSC::JSValue realEvaluate(WebCore::ScriptController*, const Source&) asm("__real_" SPICE_EVALUATE);
+JSC::JSValue wrapEvaluate(WebCore::ScriptController*, const Source&) asm("__wrap_" SPICE_EVALUATE);
+JSC::JSValue wrapEvaluate(WebCore::ScriptController* self, const Source& source)
+{
+	Scope timer(scripts.evaluate);
+	return realEvaluate(self, source);
+}
+
+using Program = JSC::ProgramExecutable;
+JSC::JSObject* realGlobals(Program*, JSC::VM&, JSC::JSGlobalObject*, JSC::JSScope*) asm("__real_" SPICE_GLOBALS);
+JSC::JSObject* wrapGlobals(Program*, JSC::VM&, JSC::JSGlobalObject*, JSC::JSScope*) asm("__wrap_" SPICE_GLOBALS);
+JSC::JSObject* wrapGlobals(Program* self, JSC::VM& vm, JSC::JSGlobalObject* global, JSC::JSScope* scope)
+{
+	Scope timer(scripts.globals);
+	return realGlobals(self, vm, global, scope);
+}
+
+using Modes = WTF::OptionSet<JSC::CodeGenerationMode>;
+using Unlinked = JSC::UnlinkedProgramCodeBlock;
+Unlinked* realBytecode(JSC::CodeCache*, JSC::VM&, Program*, const JSC::SourceCode&, Modes, JSC::ParserError&) asm("__real_" SPICE_BYTECODE);
+Unlinked* wrapBytecode(JSC::CodeCache*, JSC::VM&, Program*, const JSC::SourceCode&, Modes, JSC::ParserError&) asm("__wrap_" SPICE_BYTECODE);
+Unlinked* wrapBytecode(JSC::CodeCache* self, JSC::VM& vm, Program* program, const JSC::SourceCode& source, Modes modes, JSC::ParserError& error)
+{
+	Scope timer(scripts.bytecode);
+	++scripts.programs;
+	scripts.characters += source.length();
+	return realBytecode(self, vm, program, source, modes, error);
+}
 
 static Sample resolve, commit, frame, document, viewLayout;
 void realLayout(WebCore::LocalFrameViewLayoutContext*, bool) asm("__real_" SPICE_VIEW_LAYOUT);

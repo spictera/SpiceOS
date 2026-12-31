@@ -86,6 +86,16 @@ Use `QEMU_SMP=2` to match the default browser tests. All guest harts share one
 host execution thread. Keep `-accel tcg,thread=single` with this CHERI QEMU
 build because its tagged memory implementation is unsafe under MTTCG.
 
+The renderer rechecks available worker capacity before delivering a
+batch, after refilling a slot from the backlog, and before returning an
+idle refresh request. This lets ready transfers overlap callbacks even
+when speculative workers previously occupied every worker slot. Once a
+worker runs out of speculative jobs it can claim queued demand requests
+on the same thread, even while the renderer is inside a callback. The
+`inherited` counter in `WebCore workers` counts these demand transfers.
+The batch retains the native pool until the last worker exits. DOM,
+style, layout and painting remain on the renderer task.
+
 For a four-hart experiment, use the separate kernel target with an
 installed browser image. Set `HARTS=2` for the comparison run.
 
@@ -124,6 +134,11 @@ the initial text with headings and paragraphs from article or main content
 as they arrive, appending up to 24 rows. The preview ignores CSS and
 script changes. In revision 6 links only work on the full page.
 The serial log reports each update with `article_ms` and the row count.
+
+When the article preview fills all 24 rows, the renderer keeps it visible
+until the final graphical paint. This avoids forcing layout and painting
+a partial document during parser insertion. Shorter previews still allow
+the provisional graphical frame. The `--early-frame` guest test covers both paths.
 
 After frame initialization, the renderer can start up to six concurrent
 HTTP or three HTTPS requests alongside parsing. The
@@ -204,6 +219,45 @@ The profile also reports the following measurements.
 * `WebCore writer` times synchronous HTML insertion, the call to
   `writer.end()` and explicit attempts to resume stylesheet-blocked
   scripts. These intervals include any WebCore work they trigger.
+* `WebCore render slices` reports foreground progressive navigation.
+  When a resource callback reaches the end of the main HTML parser, it
+  retains that parser and returns. The queue releases the response slot,
+  refills it, then resumes completion before delivering another response.
+  `completion` counts these handoffs and `completion_ms` measures them
+  separately from reply delivery. Both are included in navigation time.
+  Detached or cancelled parsers are released without finishing.
+  The `style`, `tree` and `layout` counters record cooperative yields.
+  Every eight traversal checkpoints the renderer checks a 32 ms target,
+  services native transfers and yields the task if due. The scheduler
+  preserves traversal state on the task stack. It cannot dispatch another
+  WebCore callback into the unfinished walk. A single expensive node,
+  script or layout operation can exceed the target.
+* `WebCore workers` samples the queue at parser insertion, parser completion
+  and first paint with background loads. `running` counts outstanding fetch
+  workers across pages, including blocked workers. `limit` is the current
+  queue's cap. `runnable` counts published jobs awaiting a claim. `ready`
+  counts completed replies awaiting delivery. `deferred` counts image slots
+  held until idle, `backlog` counts requests waiting for slots and `prefetch`
+  counts unresolved joins. The counters are sampled independently. They do
+  not measure hart utilization.
+* `WebCore slow reply` records callbacks lasting at least one second,
+  with worker counts on entry and exit. `new_fetches` counts demand
+  transfers started by this pool during the callback. A zero value can
+  mean existing transfers were still in progress. A callback can run
+  parser, JavaScript and style work on the renderer task.
+* `WebCore reply stages` pairs with a slow reply by its submission
+  `order` within the navigation. The reply logs its decoded byte size and
+  kind (0 stylesheet, 1 script, 2 image, 3 other, 4 error). No URL or
+  script text is logged by these probes. `blocking_ms` and `deferred_ms`
+  measure the HTML script runner's load and end-of-parsing paths.
+  `pending_ms` measures pending script processing. `evaluate_ms` covers
+  classic script evaluation, including global initialization
+  (`globals_ms`) and program code cache lookup, parsing and bytecode
+  generation on misses (`bytecode_ms`). `execution_ms` is the interpreter
+  budget timer. These times overlap and include scheduling delays.
+  `programs` and `chars` count program code requests and source code
+  units. A reply can release several scripts or resume buffered HTML
+  parsing after the timed script runner returns.
 * `WebCore parser replies` times the renderer's resource callbacks through
   parser completion. It reports cumulative delivery time, the slowest
   callback and its HTTP status (zero for a transport error). A callback
@@ -349,8 +403,31 @@ sizes the first allocation from the HTTP range or gzip size hint with a
 1 KiB minimum. Chunked and unknown-length responses may still grow and
 copy their accumulated bytes. Streaming HTML previews start with a 32 KiB
 window. Profile field `shared_bytes` counts bytes handed off
-without copying at this boundary. It excludes synchronous HTML byte
-vectors, UTF-8 conversion, subsequent decoding and display composition.
+without copying at this boundary. The main HTML document decodes directly
+from the fetch buffer. UTF-8 conversion, subsequent decoding and display
+composition are outside this counter.
+
+For non-ASCII UTF-8 inputs over 1,024 bytes, the SpiceOS WTF overlay
+decodes into a `StringBuffer<char16_t>` and transfers ownership to
+`StringImpl`. Decoding still validates each sequence. When more than
+a quarter of the allocation would be unused, the final string gets a
+compact copy instead. The scalar decoder widens ASCII runs directly
+because fixed-size `memcpy` probes become calls under `-fno-builtin`.
+Rebuild the runtime overlay and WTF when changing this patch.
+
+### JavaScriptCore parser scopes
+
+The parser keeps ten scopes inline. Each scope stores up to six sets of
+used variables inline, including temporary sets used while parsing possible
+arrow parameters. The SpiceOS overlay constructs each empty set in its
+destination slot. This avoids copying the 144-byte purecap set and clearing
+the moved-from temporary. The stack growth policy remains unchanged.
+
+The `--parallel-only` guest test checks the result of a closure with
+shadowing, a default parameter and seven nested parentheses. The green
+box requires the captured value to survive the return from the outer
+function. Rebuild the runtime overlay and JavaScriptCore when changing
+`spiceos-jsc-scope-in-place.patch`.
 
 ### Live frame ownership
 
@@ -364,12 +441,36 @@ state's release/acquire handoff covers the target pointer and pixels.
 This keeps background drawing off the displayed surface without copying
 the frame or taking a lock. The provisional snapshot has separate storage.
 
-Older clients, older renderers and allocation failure use the inline
-surface alone. The fallback can show partial updates during a redraw.
-The WebP and GIF fixture (`--image-formats`) checks that a delayed image
-reaches the display after the initial paint.
+Revision 12 can supply two taller surfaces with a row stride and height.
+A resize can temporarily use the fixed surfaces while LVGL still owns
+the previous band. If even the alternate fixed surface cannot be allocated,
+the single-buffer fallback can show partial updates during a redraw.
+The WebP and GIF fixture (`--image-formats`) checks a delayed image after
+the initial paint and a GIF below the original viewport after scrolling.
 
 ### Parser tests
+
+Use `--layout-profile` with `tools/test_spicenet_webkit.py` to compare
+renderers on the same local 160-card document. It exercises nested text,
+percentage widths, positioned boxes, overflow and paint containment.
+The test checks the painted area of a normal child and a clipped absolute
+child. Include the layout work inside document completion when comparing
+profiles. The final explicit layout can be a no-op on this fixture.
+
+The staged `spiceos-webcore-tree-layout.patch` transfers the traversal's
+node reference to each element and constructs render parents in place.
+It skips pseudo-element work when no public pseudo rules match and no
+cached style needs removal. First-line and first-letter still check
+ancestors. The `--early-frame` test removes the class supplying both
+generated boxes and verifies that the final paint clears them.
+
+The staged `spiceos-webcore-selector-walk.patch` advances the matcher's
+private context in place for child and descendant selectors. For ordinary
+ancestors, a class or ID mismatch skips recursive matching. Matching
+candidates still go through the full matcher, as do shadow hosts. The
+`--parallel-only` guest test checks the final color after a deferred script
+sets a class. A nearer ancestor fails a child relation, a farther one
+matches, and a reversed ancestor chain must fail.
 
 The staged `spiceos-webcore-css-nesting.patch` gives the CSS parser's
 nesting context a user-provided default constructor. This keeps both
@@ -442,6 +543,23 @@ Use `make test-spicenet-webkit` for the automated desktop test. Both targets
 create a fresh 160 MiB disk under `build/spicenet/run-*/` and leave the
 regular desktop and disk alone. To reuse an existing renderer, append
 `SPICENET_RENDERER=path/to/webcore.bin` to either command.
+
+To check idle repainting, use the normal Workbench build with its matching
+`workbench.elf` and an existing renderer. Choose a new output directory.
+
+```sh
+make kernel.elf workbench.bin
+python3 tools/test_spicenet_webkit.py --idle-check --desktop . \
+    --renderer build/spicenet/renderer/webcore.bin \
+    --qemu "$HOME/cheri/output/sdk/bin/qemu-system-riscv64cheri" \
+    --output build/spicenet/idle-check
+```
+
+The test waits for DHCP and the status indicators to settle, checks the
+desktop, opens SpiceNet from the dock and verifies the pixels of the
+`about:webkit` demo. In each six-second idle sample the UI must keep
+polling while the display frame counter stays unchanged. QEMU reads both
+counters from guest memory. A frozen UI cannot pass by producing no frames.
 
 The shared session keeps the original v3 page buffers at fixed offsets.
 Library version 2 appends keyboard data. Workbench checks the library
@@ -521,9 +639,17 @@ allocators and phases. They cannot directly compare engine speed.
 Workbench provides the LVGL controls. WebCore lays out the live document
 at the content width (up to 1024 pixels) and repaints on window resize
 without reloading. The surface height follows the content area within
-480–768 pixels. LVGL reserves the full document height. As the user scrolls,
-WebCore repaints the visible slice into the same buffer. The last slice
-stops at the document bottom so controls there remain clickable.
+480–768 pixels. LVGL reserves the full document height and draws the
+scrollbar at the edge of the page. WebCore paints document coordinates
+directly with `paintContents` because `ScrollView::paint` clips to the
+viewport. The default band spans up to 2.5 viewport heights, capped at
+6 MiB per buffer. LVGL scrolls within this band while WebCore prepares
+the next one near an edge. If a fling outruns painting, LVGL holds the
+nearest cached rows and disables clicks on them until the new band arrives.
+The renderer resolves pending layout after moving the viewport and asks
+WebCore to decode available images during band painting. This can add
+paint time but avoids depending on a second draw for offscreen images.
+A short document needs only one band. The final band stops at the bottom.
 The offline preview keeps its original 320 × 180 format. Rebuild Workbench
 and the renderer together for the v3 session layout.
 

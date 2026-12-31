@@ -100,6 +100,10 @@ typedef struct WebCoreSession {
 	 * WEBCORE_MAX_HEIGHT so scrolling inside it avoids IPC and repaints. */
 	unsigned overscan;
 	int paint_y, paint_height;
+	/* Revision 12. Configurable overscan percentages of viewport height and
+	 * optional caller-owned scrolling band buffer with tight row stride. */
+	int overscan_above_pct, overscan_below_pct, scroll_dir;
+	int paint_target_stride, paint_target_height;
 } WebCoreSession;
 
 enum WebCoreSnapshotState { 
@@ -118,6 +122,7 @@ enum WebCoreSnapshotState {
 #define WEBCORE_REFRESH_VERSION 9
 #define WEBCORE_TARGET_VERSION 10
 #define WEBCORE_OVERSCAN_VERSION 11
+#define WEBCORE_BAND_VERSION 12
 typedef char WebCoreV3LayoutCheck[
 	__builtin_offsetof(WebCoreSession, html) == 28 &&
 	__builtin_offsetof(WebCoreSession, pixels) == 33184 &&

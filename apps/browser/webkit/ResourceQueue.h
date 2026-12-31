@@ -1,5 +1,6 @@
 #pragma once
 #include "NavigationBudget.h"
+#include "port/resources/display/SpiceOSRenderWork.h"
 #include <memory>
 
 // Only the renderer owns WebCore references. Workers see copied URLs and
@@ -72,7 +73,8 @@ class ResourceQueue {
 			}
 			return nullptr;
 		}
-		static void* run(void* context)
+		unsigned inherited = 0;
+		static void drain(void* context, bool inheritedWorker)
 		{
 			auto& pool = *static_cast<Pool*>(context);
 			while (!__atomic_load_n(&pool.stopped, __ATOMIC_ACQUIRE)) 
@@ -81,9 +83,16 @@ class ResourceQueue {
 				if (!slot || __atomic_load_n(&pool.stopped, __ATOMIC_ACQUIRE))
 					break;
 				__atomic_fetch_add(&pool.started, 1, __ATOMIC_RELAXED);
+				if (inheritedWorker)
+					__atomic_fetch_add(&pool.inherited, 1, __ATOMIC_RELAXED);
 				slot->status = __real_spiceOSFetchURL(slot->url, &slot->body, &slot->result);
 				pool.publish(*slot);
 			}
+		}
+		static void* run(void* context)
+		{
+			auto& pool = *static_cast<Pool*>(context);
+			drain(context, false);
 			__atomic_fetch_sub(&NavigationBudget::running, 1, __ATOMIC_RELEASE);
 			pool.release();
 			return nullptr;
@@ -304,9 +313,14 @@ class ResourceQueue {
 				|| (next->receiver.image == item.receiver.image && item.receiver.order < next->receiver.order))
 				next = &item;
 		}
+		bool runnable = !next->deferred && !next->receiver.prefetch;
 		activate(i, next->url, next->receiver, next->deferred);
 		next->receiver = { };
 		--waitingCount;
+		// Workers can exit while the pool is full of completed replies.
+		// Start this transfer before the next callback can enter WebCore.
+		if (runnable && !stopped())
+			schedule();
 	}
 
 	bool submit(const char* url, void* handle, SpiceFetchComplete finish, bool image)
@@ -331,8 +345,17 @@ class ResourceQueue {
 			prefetch = &job;
 			break;
 		}
-		if (!pool)
+		if (!pool) {
 			pool = new (std::nothrow) Pool;
+			auto* batch = budget.batch;
+			if (pool && batch && batch->count && !batch->demand) {
+				__atomic_fetch_add(&pool->refs, 1, __ATOMIC_RELAXED);
+				batch->demand = pool;
+				batch->drainDemand = [](void* context) { Pool::drain(context, true); };
+				batch->releaseDemand = [](void* context) { static_cast<Pool*>(context)->release(); };
+				__atomic_store_n(&batch->attached, 1, __ATOMIC_RELEASE);
+			}
+		}
 		if (!pool)
 			return false;
 		Receiver receiver { handle, finish, image, submitted, prefetch };
@@ -406,6 +429,21 @@ class ResourceQueue {
 		pool = nullptr;
 	}
 public:
+	// Called with WebCore traversal state live. Only start native work.
+	// Deliveries must wait until the entire traversal has unwound.
+	static void serviceTransfers()
+	{
+		if (!active || !active->pool)
+			return;
+		auto& queue = *active;
+		queue.budget.reportWorkers();
+		auto started = __atomic_load_n(&queue.pool->started, __ATOMIC_RELAXED);
+		__atomic_fetch_add(&queue.budget.session->requests, started - queue.reported, __ATOMIC_RELAXED);
+		queue.reported = started;
+		if (!queue.stopped())
+			queue.schedule();
+	}
+
 	ResourceQueue(NavigationBudget& navigation, bool tls)
 		: budget(navigation)
 		, limit(tls ? NavigationBudget::maxTLSFetches : NavigationBudget::maxFetches)
@@ -435,6 +473,24 @@ public:
 		}
 	}
 #endif
+	void reportWorkers(const char* phase) const
+	{
+		if (!pool) return;
+		unsigned runnable = 0, deferred = 0, ready = 0;
+		for (auto& slot : pool->slots) {
+			auto state = __atomic_load_n(&slot.state, __ATOMIC_RELAXED);
+			runnable += state == Pending || state == PendingImage;
+			deferred += state == DeferredImage;
+		}
+		// Published links are immutable until this renderer detaches them.
+		for (auto i = __atomic_load_n(&pool->replies, __ATOMIC_ACQUIRE); i; i = pool->slots[i - 1].next)
+			++ready;
+		printf("WebCore workers %s running=%u limit=%u runnable=%u ready=%u deferred=%u backlog=%u prefetch=%u started=%u wait_ms=%lu inherited=%u\n",
+			phase, __atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE), limit,
+			runnable, ready, deferred, waitingCount, unsigned(__builtin_popcountll(awaitingPrefetch)),
+			__atomic_load_n(&pool->started, __ATOMIC_RELAXED), budget.spent, __atomic_load_n(&pool->inherited, __ATOMIC_RELAXED));
+	}
+
 	void reportBacklog() const
 	{
 		printf("WebCore queue pending=%u waiting=%u queued=%u overflow=%u joined=%u images=%u promoted=%u\n",
@@ -472,8 +528,10 @@ public:
 					__atomic_store_n(&slot.state, PendingImage, __ATOMIC_RELEASE);
 			}
 		}
-		if (repliesReady()) return true;
-		return !schedule() && !__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE);
+		// A ready reply can trigger layout and painting. Let eligible
+		// transfers overlap that work, including released deferred images.
+		bool scheduled = schedule();
+		return repliesReady() || (!scheduled && !__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE));
 	}
 	// Only called after parsing, blocking sheets and layout are complete.
 	// Keep the entire batch together for one background layout and paint.
@@ -501,6 +559,10 @@ public:
 		__atomic_fetch_add(&budget.session->requests, started - reported, __ATOMIC_RELAXED);
 		reported = started;
 		unsigned head = pool->takeReplies();
+		// Speculative workers and older pages share the worker cap. Slots
+		// published while it was full can now run alongside delivery.
+		if (head && !stopped())
+			schedule();
 		while (head && !cancelled()) 
 		{
 			unsigned i = head - 1;
@@ -534,11 +596,32 @@ public:
 			if (!slot.status) delivery.bytes += slot.result.length;
 			CompletionProfile::Snapshot before;
 			auto scriptBefore = budget.scriptSpent;
+			auto prior = CompletionProfile::scripts;
+			auto workersBefore = __atomic_load_n(&NavigationBudget::running, __ATOMIC_RELAXED);
+			auto startsBefore = __atomic_load_n(&pool->started, __ATOMIC_RELAXED);
 			auto start = NavigationBudget::now();
 #endif
+			auto* work = SpiceOSRenderWork::active;
+			if (work)
+				work->delivering = true;
 			receivers[i].finish(receivers[i].handle, body, slot.status ? nullptr : &slot.result, false);
+			if (work)
+				work->delivering = false;
 #ifdef SPICEOS_COMPLETION_PROFILE
 			auto elapsed = NavigationBudget::now() - start;
+			if (elapsed >= 1000) {
+				auto& current = CompletionProfile::scripts;
+				printf("WebCore slow reply ms=%lu workers_before=%u workers_after=%u new_fetches=%u kind=%u bytes=%zu order=%u\n",
+					elapsed, workersBefore, __atomic_load_n(&NavigationBudget::running, __ATOMIC_RELAXED),
+					__atomic_load_n(&pool->started, __ATOMIC_RELAXED) - startsBefore,
+					unsigned(responseKind(slot)), slot.status ? size_t(0) : slot.result.length, receivers[i].order);
+				printf("WebCore reply stages order=%u blocking_ms=%lu deferred_ms=%lu pending_ms=%lu evaluate_ms=%lu globals_ms=%lu bytecode_ms=%lu execution_ms=%lu programs=%u chars=%zu\n",
+					receivers[i].order, current.blocking.ms - prior.blocking.ms,
+					current.deferred.ms - prior.deferred.ms, current.pending.ms - prior.pending.ms,
+					current.evaluate.ms - prior.evaluate.ms, current.globals.ms - prior.globals.ms,
+					current.bytecode.ms - prior.bytecode.ms, budget.scriptSpent - scriptBefore,
+					current.programs - prior.programs, current.characters - prior.characters);
+			}
 			delivery.total += elapsed;
 			if (elapsed > delivery.longest) delivery.longest = elapsed;
 			delivery.document += CompletionProfile::document.ms - before.doc.ms;
@@ -558,6 +641,12 @@ public:
 			--pending;
 			++completed;
 			refill(i);
+			// The response is no longer pinned. Finish the main parser
+			// before allowing the next reply to affect the document.
+			if (work && (work->resume || work->runNext))
+				SpiceOSRenderWork::finishReply([this] {
+					return __atomic_load_n(&budget.session->cancel_render, __ATOMIC_ACQUIRE);
+				});
 		}
 		if (pending && !stopped() && !schedule() && !__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE))
 			budget.spent = NavigationBudget::resourceLimitMs;

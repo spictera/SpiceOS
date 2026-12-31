@@ -205,8 +205,17 @@ typedef struct {
 static WebCoreSession *session;
 static int renderer_preview,preview_shown,renderer_article;
 static int renderer_snapshot,snapshot_shown,renderer_refresh;
-static int renderer_target,renderer_overscan;
+#define WEBCORE_OVERSCAN_ABOVE_PCT    50
+#define WEBCORE_OVERSCAN_BELOW_PCT    100
+#define WEBCORE_OVERSCAN_PREFETCH_PCT 35
+#define WEBCORE_BAND_MAX_BYTES        (6u * 1024u * 1024u)
+
+static int renderer_target,renderer_overscan,renderer_band;
 static uint32_t *alternate_frame;
+static uint32_t *band_buffers[2];
+static int band_stride,band_capacity_h;
+static int displayed_paint_y,displayed_paint_h,band_offset;
+static int last_scroll_y,scroll_dir,pending_scroll_prefetch;
 static unsigned article_shown,article_checked;
 static int renderer_links,article_clicked;
 static int renderer_keyboard,renderer_progress,webcore_plain,renderer_text;
@@ -259,6 +268,7 @@ static int LiveAvailable(void)
 		WebCoreLibrary *lib = OpenLibrary(WEBCORE_SESSION_NAME,1);
 		if(!lib)return 0;
 		// The renderer image remains resident even after it goes offline.
+		renderer_band = lib->library.version >= WEBCORE_BAND_VERSION;
 		renderer_overscan = lib->library.version >= WEBCORE_OVERSCAN_VERSION;
 		renderer_target = lib->library.version >= WEBCORE_TARGET_VERSION;
 		renderer_refresh = lib->library.version >= WEBCORE_REFRESH_VERSION;
@@ -420,7 +430,7 @@ int BrowserViewKey(uint32_t key)
 static void WebCoreClick(lv_event_t *event)
 {
 	lv_indev_t *input = lv_indev_active();
-	if(!input || webcore_busy || BrowserFetchBusy() || !LiveAvailable())return;
+	if(!input || band_offset || webcore_busy || BrowserFetchBusy() || !LiveAvailable())return;
 	lv_point_t point;
 	lv_area_t bounds;
 	lv_indev_get_point(input,&point);
@@ -431,14 +441,14 @@ static void WebCoreClick(lv_event_t *event)
 		lv_group_focus_obj(live_image);
 	}
 	int y = point.y - bounds.y1;
-	if(renderer_overscan && session->paint_height > 0)
+	if(renderer_overscan && displayed_paint_h > 0)
 	{
 		int scroll_y = lv_obj_get_scroll_y(page);
 		int limit = session->document_height - session->height;
 		if(scroll_y > limit)scroll_y = limit;
 		if(scroll_y < 0)scroll_y = 0;
 		session->scroll_y = scroll_y;
-		y += session->paint_y - scroll_y;
+		y += displayed_paint_y - scroll_y;
 	}
 	session->x = point.x - bounds.x1;
 	session->y = y;
@@ -460,12 +470,78 @@ static int MeasureWebCore(void)
 	return 1;
 }
 
+static int DesiredBandHeight(int width,int height)
+{
+	if(width <= 0 || height <= 0)return 0;
+	size_t row_bytes = (size_t)width * sizeof(uint32_t);
+	int max_h = (int)(WEBCORE_BAND_MAX_BYTES / row_bytes);
+	int desired = height + (height * (WEBCORE_OVERSCAN_ABOVE_PCT + WEBCORE_OVERSCAN_BELOW_PCT)) / 100;
+	if(desired > max_h)desired = max_h;
+	if(desired < height)desired = height;
+	return desired;
+}
+
+static int EnsureBandBuffers(void)
+{
+	if(!renderer_band || session->width <= 0 || session->height <= 0)return 0;
+	int target_stride = session->width;
+	int target_h = DesiredBandHeight(target_stride,session->height);
+	if(band_buffers[0] && band_buffers[1] && band_stride == target_stride && band_capacity_h == target_h)
+		return 1;
+	if(live_preview && (live_preview->descriptor.data == (const uint8_t *)band_buffers[0] ||
+	                    live_preview->descriptor.data == (const uint8_t *)band_buffers[1]))
+		return 0;
+	size_t bytes = (size_t)target_stride * (size_t)target_h * sizeof(uint32_t);
+	uint32_t *a = malloc(bytes);
+	uint32_t *b = a ? malloc(bytes) : NULL;
+	if(!a || !b)
+	{
+		free(a);
+		free(b);
+		return 0;
+	}
+	free(band_buffers[0]);
+	free(band_buffers[1]);
+	band_buffers[0] = a;
+	band_buffers[1] = b;
+	band_stride = target_stride;
+	band_capacity_h = target_h;
+	char line[96];
+	lv_snprintf(line,sizeof(line),"Browser: WebCore scroll band %dx%d x2 (%u KiB each)\r\n",
+		target_stride,target_h,(unsigned)(bytes/1024));
+	uart_puts(line);
+	return 1;
+}
+
+static void FreeBandBuffers(void)
+{
+	free(band_buffers[0]);
+	free(band_buffers[1]);
+	band_buffers[0] = band_buffers[1] = NULL;
+	band_stride = 0;
+	band_capacity_h = 0;
+}
+
+static void SelectWebCoreTarget(void);
+
 static void RequestWebCore(unsigned request)
 {
 	MeasureWebCore();
 	if(renderer_overscan)
 	{
 		session->overscan = 1;
+		if(renderer_band)
+		{
+			session->overscan_above_pct = WEBCORE_OVERSCAN_ABOVE_PCT;
+			session->overscan_below_pct = WEBCORE_OVERSCAN_BELOW_PCT;
+			session->scroll_dir = 0;
+			if(request==WC_NAVIGATE || request==WC_LOAD)
+			{
+				last_scroll_y = 0;
+				scroll_dir = 0;
+				SelectWebCoreTarget();
+			}
+		}
 		if(request==WC_NAVIGATE || request==WC_LOAD)
 		{
 			session->paint_y = 0;
@@ -490,6 +566,7 @@ static void FreeWebCorePreview(lv_event_t *event)
 	{
 		key_count = 0;
 		live_image = NULL;
+		band_offset = 0;
 		live_preview = NULL;
 	}
 	lv_image_cache_drop(&preview->descriptor);
@@ -504,6 +581,22 @@ static void SelectWebCoreTarget(void)
 {
 	if(!renderer_target)return;
 	session->paint_target = NULL;
+	if(renderer_band)
+	{
+		session->paint_target_stride = 0;
+		session->paint_target_height = 0;
+		// A resize may invalidate the old stride. Use the fixed frame
+		// until LVGL releases the displayed band, then rebuild the pair.
+		if(EnsureBandBuffers())
+		{
+			const uint8_t *shown = live_preview ? live_preview->descriptor.data : NULL;
+			session->paint_target = (shown == (const uint8_t *)band_buffers[0])
+				? band_buffers[1] : band_buffers[0];
+			session->paint_target_stride = band_stride;
+			session->paint_target_height = band_capacity_h;
+			return;
+		}
+	}
 	if(!live_preview || live_preview->descriptor.data != (const uint8_t *)session->pixels)return;
 	if(!alternate_frame)
 	{
@@ -521,7 +614,17 @@ static void DescribeWebCore(WebCorePreview *preview,int live)
 	if(live && renderer_overscan && session->paint_height > 0)height = session->paint_height;
 	unsigned stride = (live ? WEBCORE_MAX_WIDTH : WEBCORE_FRAME_WIDTH) * sizeof(uint32_t);
 	const uint32_t *pixels = live ? &session->pixels[0][0] : &preview->pixels[0][0];
-	if(live && renderer_target && session->paint_target)pixels = session->paint_target;
+	if(live && renderer_target && session->paint_target)
+	{
+		pixels = session->paint_target;
+		if(renderer_band && session->paint_target_stride >= session->width && session->paint_target_height > 0)
+			stride = (unsigned)session->paint_target_stride * sizeof(uint32_t);
+	}
+	if(live)
+	{
+		displayed_paint_y = (renderer_overscan && session->paint_height > 0) ? session->paint_y : session->scroll_y;
+		displayed_paint_h = (int)height;
+	}
 	preview->descriptor = (lv_image_dsc_t){
 		.header = {
 			.magic  = LV_IMAGE_HEADER_MAGIC, 
@@ -535,6 +638,23 @@ static void DescribeWebCore(WebCorePreview *preview,int live)
 	};
 }
 
+/* A fling may outrun the renderer. Keep the nearest painted rows
+ * visible until the next band arrives. Leave the LVGL scroll position
+ * untouched so the renderer still receives the latest destination. */
+static void PositionPaintedBand(lv_event_t *event)
+{
+	if(!live_image || !renderer_band)return;
+	int top = lv_obj_get_scroll_y(page);
+	int visible = lv_obj_get_content_height(page);
+	if(visible > displayed_paint_h)visible = displayed_paint_h;
+	int last = displayed_paint_y + displayed_paint_h - visible;
+	int offset = top < displayed_paint_y ? top - displayed_paint_y :
+		top > last ? top - last : 0;
+	if(event && band_offset == offset)return;
+	band_offset = offset;
+	lv_obj_set_y(live_image,displayed_paint_y + offset);
+}
+
 /* The wrapper reserves the document height in LVGL. Its single image
  * tracks the slice WebCore painted, including the final clamped slice. */
 static void PlaceWebCoreImage(void)
@@ -542,7 +662,8 @@ static void PlaceWebCoreImage(void)
 	int height = session->document_height;
 	if(height < session->height)height = session->height;
 	lv_obj_set_height(lv_obj_get_parent(live_image),height);
-	lv_obj_set_y(live_image,renderer_overscan && session->paint_height > 0 ? session->paint_y : session->scroll_y);
+	if(renderer_band)PositionPaintedBand(NULL);
+	else lv_obj_set_y(live_image,displayed_paint_y);
 }
 
 static void ShowWebCorePreview(WebCorePreview *preview,int live)
@@ -1268,14 +1389,20 @@ static void PollWebCore(void)
 	if(updating_viewport || (state==WC_PAINTED && !pending_preview && !appended && !text_result))
 	{
 		int interaction = !updating_viewport;
+		int was_prefetch = pending_scroll_prefetch;
+		pending_scroll_prefetch = 0;
 		updating_viewport = 0;
 		if(state==WC_PAINTED && live_image)
 		{
+			int old_top = displayed_paint_y;
+			int old_bot = displayed_paint_y + displayed_paint_h;
+			int cur_y = lv_obj_get_scroll_y(page);
 			lv_image_cache_drop(&live_preview->descriptor);
 			DescribeWebCore(live_preview,1);
 			lv_image_set_src(live_image,&live_preview->descriptor);
 			PlaceWebCoreImage();
-			lv_obj_invalidate(page);
+			if(!was_prefetch || cur_y < old_top || cur_y + session->height > old_bot)
+				lv_obj_invalidate(page);
 			if(interaction)uart_puts("Browser: WebCore interaction repainted\r\n");
 		}
 	}
@@ -1547,14 +1674,20 @@ static void FetchComplete(lv_timer_t *timer)
 		PollWebCore();
 		return;
 	}
-	if(alternate_frame && !live_preview)
+	if((alternate_frame || band_buffers[0] || band_buffers[1]) && !live_preview)
 	{
 		unsigned state = __atomic_load_n(&session->state,__ATOMIC_ACQUIRE);
 		if(state == WC_IDLE || state == WC_OFFLINE)
 		{
 			session->paint_target = NULL;
+			if(renderer_band)
+			{
+				session->paint_target_stride = 0;
+				session->paint_target_height = 0;
+			}
 			free(alternate_frame);
 			alternate_frame = NULL;
+			FreeBandBuffers();
 		}
 	}
 	if(reader_panel && reader_more && !BrowserFetchBusy() && LiveAvailable() && lv_obj_get_scroll_bottom(page) < lv_obj_get_content_height(page))
@@ -1566,18 +1699,43 @@ static void FetchComplete(lv_timer_t *timer)
 	if(live_image && !BrowserFetchBusy() && LiveAvailable())
 	{
 		int resize = MeasureWebCore();
+		if(resize && renderer_band)SelectWebCoreTarget();
 		int y = lv_obj_get_scroll_y(page);
 		int limit = session->document_height - session->height;
 		if(y > limit)y = limit;
 		if(y < 0)y = 0;
+		int delta = y - last_scroll_y;
+		if(delta != 0)
+		{
+			scroll_dir = delta > 0 ? 1 : -1;
+			last_scroll_y = y;
+		}
 		int refresh = renderer_refresh && __atomic_load_n(&session->refresh_ready,__ATOMIC_ACQUIRE);
-		int need_scroll = (renderer_overscan && session->paint_height > 0)
-			? (y < session->paint_y || y + session->height > session->paint_y + session->paint_height)
+		int out_of_band = (renderer_overscan && displayed_paint_h > 0)
+			? (y < displayed_paint_y || y + session->height > displayed_paint_y + displayed_paint_h)
 			: (y != session->scroll_y);
+		int prefetch_band = 0;
+		if(renderer_band && !out_of_band && displayed_paint_h > session->height && y != session->scroll_y)
+		{
+			int max_margin = (displayed_paint_h - session->height) / 4;
+			int margin = (session->height * WEBCORE_OVERSCAN_PREFETCH_PCT) / 100;
+			if(margin > max_margin)margin = max_margin;
+			int bot = displayed_paint_y + displayed_paint_h;
+			if(scroll_dir < 0 && displayed_paint_y > 0 && y < displayed_paint_y + margin)
+				prefetch_band = 1;
+			else if(scroll_dir > 0 && bot < session->document_height && y + session->height > bot - margin)
+				prefetch_band = 1;
+		}
+		int need_scroll = out_of_band || prefetch_band;
 		if(resize || need_scroll || refresh)
 		{
 			unsigned request = resize ? WC_RESIZE : need_scroll ? WC_SCROLL : WC_REFRESH;
-			if(!resize && need_scroll)session->scroll_y = y;
+			if(!resize && (need_scroll || (refresh && renderer_band)))
+			{
+				session->scroll_y = y;
+				if(renderer_band)session->scroll_dir = scroll_dir;
+			}
+			pending_scroll_prefetch = (!resize && prefetch_band && !out_of_band);
 			updating_viewport = webcore_busy = 1;
 			__atomic_store_n(&session->state,request,__ATOMIC_RELEASE);
 			return;
@@ -1883,6 +2041,12 @@ void BrowserViewCreate(lv_obj_t *parent)
 	lv_obj_set_style_bg_color(page,lv_color_white(),0);
 	lv_obj_set_style_radius(page,0,0);
 	lv_obj_set_scroll_dir(page,LV_DIR_VER);
+	lv_obj_add_event_cb(page,PositionPaintedBand,LV_EVENT_SCROLL,NULL);
+	lv_obj_set_scrollbar_mode(page,LV_SCROLLBAR_MODE_AUTO);
+	lv_obj_set_style_width(page,6,LV_PART_SCROLLBAR);
+	lv_obj_set_style_pad_right(page,1,LV_PART_SCROLLBAR);
+	lv_obj_set_style_bg_color(page,lv_color_hex(0x677d92),LV_PART_SCROLLBAR);
+	lv_obj_set_style_bg_opa(page,LV_OPA_COVER,LV_PART_SCROLLBAR);
 	status=lv_label_create(parent);
 	lv_obj_set_width(status,lv_pct(100));
 	lv_label_set_long_mode(status,LV_LABEL_LONG_WRAP);

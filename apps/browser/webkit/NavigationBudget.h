@@ -65,12 +65,21 @@ public:
 		Fetch jobs[maxQueued];
 		unsigned count = 0, refs = 1, stopped = 0, started = 0;
 
+		// Published once by the renderer. The batch owns one reference
+		// so even the last detached worker can safely drain the pool.
+		unsigned attached = 0;
+		void* demand = nullptr;
+		void (*drainDemand)(void*) = nullptr;
+		void (*releaseDemand)(void*) = nullptr;
+
 		void release()
 		{
 			if (__atomic_sub_fetch(&refs, 1, __ATOMIC_ACQ_REL))
 				return;
 			for (unsigned i = 0; i < count; ++i)
 				spiceOSFetchFree(jobs[i].body);
+			if (demand)
+				releaseDemand(demand);
 			delete this;
 		}
 
@@ -88,6 +97,9 @@ public:
 				job.status = spiceOSFetchSpeculative(job.url, &job.body, &job.response);
 				__atomic_store_n(&job.state, Ready, __ATOMIC_RELEASE);
 			}
+			if (__atomic_load_n(&batch.attached, __ATOMIC_ACQUIRE)
+				&& !__atomic_load_n(&batch.stopped, __ATOMIC_ACQUIRE))
+				batch.drainDemand(batch.demand);
 			__atomic_fetch_sub(&running, 1, __ATOMIC_RELEASE);
 			batch.release();
 			return nullptr;

@@ -3086,3 +3086,55 @@ live GP run in pass14/gp took 142.133 s versus 126.535 s in pass13/retry.
 HTML fetch and tracked resource waits rose from 35.352 s to 47.643 s.
 The first and refreshed masthead crops matched. This run showed a text
 preview but no provisional graphical snapshot.
+
+### Idle repaint and GP phase measurements (2026-12-31)
+
+The 640 × 480 two-hart CHERI QEMU test used the pass32 renderer with the
+current kernel and Workbench. Temporary counters recorded calls to
+`lv_obj_invalidate`, completed frames, and the sum of LVGL flush rectangle
+areas. These areas count pixels submitted to the backend. A bounding box
+used for a GPU flip can be larger. A QEMU plugin counted entries to
+`paintSession`, both `LocalFrameView::paintContents` overloads, renderer
+`nanosleep` and `spiceOSPoolSweep`.
+
+With the old Workbench grid code and the same kernel and disk contents,
+the final 6.238 s had 64 UI polls and 64 frames. The 12 visible file
+buttons accounted for 768 of 792 invalidations. LVGL submitted 5,369,337
+pixels across those frames, about 27% of a 640 × 480 display per frame.
+The largest individual flush covered 7,663 pixels. Clearing the hidden
+flag on already visible buttons caused this work on every UI poll.
+
+With the visibility guard in `GridDraw`, the settled desktop had no
+invalidations or frames over six seconds. DHCP changed one 25 × 25 area.
+The local `about:webkit` navigation entered `paintSession` once and each
+`paintContents` overload once. During the next 16 seconds the renderer
+recorded roughly 61 sleeps and one sweep per second with no further paint.
+Seven complete two-second LVGL intervals after presentation contained
+zero invalidations and zero flushed pixels. The `--idle-check` test reads
+the existing Workbench counters without the temporary instrumentation.
+
+One live www.gp.se navigation displayed preview text at 1.890 s, 24
+article rows at 2.289 s and the first WebCore frame at 79.183 s. The
+renderer reported these elapsed times for 975,953 HTML characters.
+
+| Phase | Seconds |
+| --- | ---: |
+| Main fetch | 3.211 |
+| Preview | 0.126 |
+| Frame setup | 2.899 |
+| Parsing and scripts | 53.060 |
+| Layout | 16.195 |
+| Painting | 3.596 |
+
+Parser insertion took 6.078 s and parser completion took 46.963 s.
+The stylesheet script resume path accounted for 23.369 s. Document
+completion took 16.132 s, including a 9.844 s style pass and 4.288 s of
+render tree work. Script response delivery included a single 6.976 s
+callback, with 6.527 s in bytecode generation. These nested timings
+overlap. The renderer charged 0.078 s to its resource wait budget.
+Fetch workers ran concurrently. These wall times do not measure CPU time.
+
+After the first frame, 56 replies triggered a single background repaint
+(1.500 s delivery, 4.140 s layout, 1.728 s paint). Two images returned
+HTTP 403. The next three complete two-second display samples were quiet.
+This single live run cannot isolate the speedup from the grid fix.

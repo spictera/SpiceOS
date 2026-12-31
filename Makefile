@@ -1504,3 +1504,51 @@ test-navigation-budget:
 	$(HOST_CC) -ffunction-sections -fsanitize=address,undefined -c apps/browser/webkit/port/resources/SpiceOSHttp.c -o build/tests/navigation-http.o
 	$(CXX) -std=c++17 -pthread -fsanitize=address,undefined -Wl,--gc-sections tools/test_navigation_budget.cpp build/tests/navigation-http.o -o build/tests/test-navigation-budget
 	ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 build/tests/test-navigation-budget
+
+# Isolated Ladybird AK trial, no dependency from the desktop build.
+LADYBIRD_DIR = build/ladybird
+LADYBIRD_SOURCE = $(LADYBIRD_DIR)/source
+LADYBIRD_REV = 01cec9edb9e510a82bfd7bf0256796bd31515215
+.PHONY: test-ladybird-ak
+test-ladybird-ak: kernel-newlib-test.elf workbench.bin build/tests/newlib-application-header.o $(NEWLIB_CXX)/report.json
+	test "$$(git -C $(LADYBIRD_SOURCE) rev-parse HEAD)" = "$(LADYBIRD_REV)"
+	clang++ -O2 -std=c++23 -I$(LADYBIRD_SOURCE) apps/browser/ladybird/ak_bench.cpp -o $(LADYBIRD_DIR)/host
+	$(LADYBIRD_DIR)/host
+	$(CHERI)/clang++ --target=riscv64-unknown-elf -march=rv64gxcheri -mabi=l64pc128 -ffreestanding -O2 -std=c++23 -fPIC -fno-exceptions -fno-rtti -nostdinc -I$(NEWLIB_CXX)/include -isystem $(CHERI)/../../../llvm-project/libcxx/include -isystem $(NEWLIB_PURECAP)/sysroot/usr/include -isystem $$($(CHERI)/clang -print-resource-dir)/include -include spiceos/exec_pthread.h -D_GNU_SOURCE -I$(LADYBIRD_SOURCE) -c apps/browser/ladybird/ak_bench.cpp -o $(LADYBIRD_DIR)/ak.o
+	$(CC) $(NEWLIB_APP_FLAGS) -DSPICEOS_LADYBIRD_TEST -c tools/test_newlib_application.c -o $(LADYBIRD_DIR)/app.o
+	$(CC) $(filter-out -fno-pic,$(CFLAGS)) -fPIC -fuse-ld=lld -T apps/common/program.ld -Wl,--build-id=none,--gc-sections $(LADYBIRD_DIR)/app.o build/tests/newlib-application-header.o $(LADYBIRD_DIR)/ak.o $(NEWLIB_EXEC_ARCHIVE) -o $(LADYBIRD_DIR)/ak.elf
+	$(OBJCOPY) -O binary $(LADYBIRD_DIR)/ak.elf $(LADYBIRD_DIR)/ak.bin
+	python3 tools/test_exec_memory_qemu.py --kernel kernel-newlib-test.elf --qemu "$(QEMU_SYSTEM)" --fresh-disk --loaded-program-only --check-both-loads --program $(LADYBIRD_DIR)/ak.bin --require-marker 'Ladybird AK 2000000 hashes' --output $(LADYBIRD_DIR)/run-$$(date +%s)
+
+LADYBIRD_CPP = $(LADYBIRD_DIR)/cpp
+LADYBIRD_TOKEN = $(LADYBIRD_DIR)/tokenizer
+LADYBIRD_AK_UNITS = ByteString DeprecatedFlyString FlyString String StringBase StringBuilder StringImpl StringUtils StringView Utf8View
+LADYBIRD_TOKEN_FLAGS = --target=riscv64-unknown-elf -march=rv64gxcheri -mabi=l64pc128 -ffreestanding -O2 -std=c++23 -fPIC -fno-exceptions -fno-rtti \
+	-ffunction-sections -fdata-sections -nostdinc -I$(NEWLIB_CXX)/include -isystem $(CHERI)/../../../llvm-project/libcxx/include \
+	-isystem $(NEWLIB_PURECAP)/sysroot/usr/include -isystem $$($(CHERI)/clang -print-resource-dir)/include \
+	-include spiceos/exec_pthread.h -D_GNU_SOURCE -I$(LADYBIRD_TOKEN) -I$(LADYBIRD_CPP)/Userland/Libraries
+
+$(LADYBIRD_TOKEN)/prepared: apps/browser/ladybird/standalone.patch $(NEWLIB_CXX)/report.json
+	test "$$(git -C $(LADYBIRD_CPP) rev-parse HEAD)" = "2cc2646f5585e4a1f617ac809806bf05e8e515a4"
+	mkdir -p $(@D)
+	git -C $(LADYBIRD_CPP) diff --quiet HEAD -- AK Userland/Libraries
+	cp -R $(LADYBIRD_CPP)/AK $(@D)/
+	mkdir -p $(@D)/Userland/Libraries/LibWeb/HTML/Parser
+	cp $(LADYBIRD_CPP)/Userland/Libraries/LibWeb/HTML/Parser/HTMLTokenizer.cpp $(@D)/Userland/Libraries/LibWeb/HTML/Parser/
+	patch --batch --fuzz=0 -p1 -d $(@D) < $<
+	touch $@
+
+$(LADYBIRD_TOKEN)/%.o: $(LADYBIRD_TOKEN)/prepared
+	$(CHERI)/clang++ $(LADYBIRD_TOKEN_FLAGS) -c $(@D)/AK/$*.cpp -o $@
+$(LADYBIRD_TOKEN)/html.o: $(LADYBIRD_TOKEN)/prepared
+	$(CHERI)/clang++ $(LADYBIRD_TOKEN_FLAGS) -c $(@D)/Userland/Libraries/LibWeb/HTML/Parser/HTMLTokenizer.cpp -o $@
+$(LADYBIRD_TOKEN)/fixture.o: apps/browser/ladybird/token_test.cpp $(LADYBIRD_TOKEN)/prepared
+	$(CHERI)/clang++ $(LADYBIRD_TOKEN_FLAGS) -c $< -o $@
+$(LADYBIRD_TOKEN)/app.o: tools/test_newlib_application.c $(LADYBIRD_TOKEN)/prepared
+	$(CC) $(NEWLIB_APP_FLAGS) -DSPICEOS_LADYBIRD_TOKEN_TEST -c $< -o $@
+$(LADYBIRD_TOKEN)/html.bin: $(addprefix $(LADYBIRD_TOKEN)/,$(addsuffix .o,$(LADYBIRD_AK_UNITS) html fixture app)) build/tests/newlib-application-header.o $(NEWLIB_EXEC_ARCHIVE) apps/common/program.ld
+	$(CC) $(filter-out -fno-pic,$(CFLAGS)) -fPIC -fuse-ld=lld -T apps/common/program.ld -Wl,--build-id=none,--gc-sections $(filter %.o,$^) $(NEWLIB_CXX)/libcxx-exec.a $(NEWLIB_EXEC_ARCHIVE) -o $(@D)/html.elf
+	$(OBJCOPY) -O binary $(@D)/html.elf $@
+.PHONY: test-ladybird-tokenizer
+test-ladybird-tokenizer: kernel-newlib-test.elf workbench.bin $(LADYBIRD_TOKEN)/html.bin
+	python3 tools/test_exec_memory_qemu.py --kernel kernel-newlib-test.elf --qemu "$(QEMU_SYSTEM)" --fresh-disk --loaded-program-only --check-both-loads --program $(LADYBIRD_TOKEN)/html.bin --require-marker 'Ladybird HTML tokenizer passed' --output $(LADYBIRD_DIR)/html-$$(date +%s)

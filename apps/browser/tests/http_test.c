@@ -473,7 +473,7 @@ static void TestGrowth(void)
 			assert(reserve_used_calls == 1 && last_used == 0 && result.length == 64);
 			free(grown[0]);
 		}
-		/* Verify >256-byte image URLs and image/jpg MIME alias are accepted. */
+		/* Verify >256-byte image URLs, image/jpg alias, and image/svg+xml are accepted. */
 		{
 			char long_url[400];
 			memset(long_url, 'a', sizeof(long_url));
@@ -493,6 +493,13 @@ static void TestGrowth(void)
 			};
 			assert(!HttpFetch(&io_img, long_url, body, HTTP_BODY_LIMIT, &result));
 			assert(result.length == 4 && !memcmp(body, "a\0bc", 4));
+			static const char svg[] = "HTTP/1.1 200 OK\r\nContent-Type: image/svg+xml\r\nContent-Length: 6\r\n\r\n<svg/>";
+			responses[0] = svg;
+			response_sizes[0] = sizeof(svg) - 1;
+			calls = closes = 0;
+			sent[0] = 0;
+			assert(!HttpFetch(&io_img, "http://example.com/logo.svg", body, HTTP_BODY_LIMIT, &result));
+			assert(result.length == 6 && !memcmp(body, "<svg/>", 6));
 		}
 #endif
 	puts("PASS: growing Content-Length, chunked, close-delimited and gzip buffers beyond initial capacities");

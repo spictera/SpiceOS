@@ -11,6 +11,8 @@
 #include "RendererProfile.h"
 #ifdef SPICEOS_LIVE_BROWSER
 	#include "ResourceQueue.h"
+	#include <wtf/SetForScope.h>
+	extern "C" int sched_yield(void);
 #endif
 #include "Element.h"
 #include "ElementInlines.h"
@@ -34,6 +36,7 @@
 #include "LocalFrame.h"
 #include "LocalFrameInlines.h"
 #include "LocalFrameView.h"
+#include "PaintPhase.h"
 #include "Page.h"
 #include "PageConfiguration.h"
 #include <cairo.h>
@@ -75,14 +78,26 @@ void PlatformKeyboardEvent::disambiguateKeyDownEvent(Type type, bool backwardCom
 		m_keyIdentifier = String();
 }
 
-static bool paint(LocalFrame& frame, uint32_t* pixels, int height, int width = WEBCORE_FRAME_WIDTH, int stride = WEBCORE_FRAME_WIDTH)
+static bool paint(LocalFrame& frame, uint32_t* pixels, int height, int width = WEBCORE_FRAME_WIDTH, int stride = WEBCORE_FRAME_WIDTH, int documentY = -1)
 {
 	auto* surface = cairo_image_surface_create_for_data(reinterpret_cast<unsigned char*>(pixels),
 		CAIRO_FORMAT_ARGB32, width, height, stride * sizeof(uint32_t));
 	if (cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS) 
 	{
 		GraphicsContextCairo context(surface);
-		frame.view()->paint(context, { 0, 0, width, height });
+		if (documentY >= 0) {
+			// ScrollView::paint clips to the viewport and includes its
+			// scrollbars. LVGL scrolls this band in document coordinates.
+			context.translate(0, -documentY);
+			// LVGL may expose these rows without another WebCore paint.
+			// Decode already-fetched images on the renderer task before
+			// handing it the surface, even outside WebCore's viewport.
+			auto behavior = frame.view()->paintBehavior();
+			frame.view()->setPaintBehavior(behavior | PaintBehavior::ForceSynchronousImageDecode);
+			frame.view()->paintContents(context, { 0, documentY, width, height });
+			frame.view()->setPaintBehavior(behavior);
+		} else
+			frame.view()->paint(context, { 0, 0, width, height });
 	}
 	cairo_surface_flush(surface);
 	auto status = cairo_surface_status(surface);
@@ -102,20 +117,44 @@ static bool paintSession(LocalFrame& frame, WebCoreSession& session)
 	session.scroll_y = scrollY;
 	int paintY = scrollY;
 	int paintHeight = session.height;
-	if (session.overscan && session.height > 0 && session.height < WEBCORE_MAX_HEIGHT)
+	int stride = WEBCORE_MAX_WIDTH;
+	int maxTargetHeight = WEBCORE_MAX_HEIGHT;
+	auto* target = session.paint_target ? session.paint_target : &session.pixels[0][0];
+	if (session.paint_target && session.paint_target_stride >= session.width && session.paint_target_height >= session.height)
 	{
+		stride = session.paint_target_stride;
+		maxTargetHeight = session.paint_target_height;
+	}
+	if (session.overscan && session.height > 0 && session.height < maxTargetHeight)
+	{
+		int abovePct = session.overscan_above_pct > 0 ? session.overscan_above_pct : 50;
+		int belowPct = session.overscan_below_pct > 0 ? session.overscan_below_pct : 100;
+		int totalPct = abovePct + belowPct;
+		/* Shift the overscan budget toward the active scroll direction. */
+		if (session.scroll_dir > 0)
+		{
+			abovePct = totalPct / 6;
+			belowPct = totalPct - abovePct;
+		}
+		else if (session.scroll_dir < 0)
+		{
+			belowPct = totalPct / 6;
+			abovePct = totalPct - belowPct;
+		}
+		int desiredH = session.height + (session.height * totalPct) / 100;
 		int maxH = contentsHeight > session.height ? contentsHeight : session.height;
-		if (maxH > WEBCORE_MAX_HEIGHT)
-			maxH = WEBCORE_MAX_HEIGHT;
+		if (maxH > desiredH)
+			maxH = desiredH;
+		if (maxH > maxTargetHeight)
+			maxH = maxTargetHeight;
 		int slack = maxH - session.height;
-		paintY = scrollY - slack / 3;
+		int above = totalPct > 0 ? (slack * abovePct) / totalPct : slack / 3;
+		paintY = scrollY - above;
 		if (paintY < 0)
 			paintY = 0;
 		if (contentsHeight > maxH && paintY + maxH > contentsHeight)
 			paintY = contentsHeight - maxH;
 		paintHeight = maxH;
-		if (paintY != scrollY)
-			frame.view()->setScrollPosition({ 0, paintY });
 	}
 #ifdef SPICEOS_COMPLETION_PROFILE
 	if (auto doc = frame.document()) 
@@ -130,12 +169,9 @@ static bool paintSession(LocalFrame& frame, WebCoreSession& session)
 			unsigned(frame.view()->layoutContext().inPaintableState()));
 	}
 #endif
-	auto* target = session.paint_target ? session.paint_target : &session.pixels[0][0];
-	bool ok = paint(frame, target, paintHeight, session.width, WEBCORE_MAX_WIDTH);
+	bool ok = paint(frame, target, paintHeight, session.width, stride, session.overscan ? paintY : -1);
 	if (session.overscan)
 	{
-		if (paintY != scrollY)
-			frame.view()->setScrollPosition({ 0, scrollY });
 		session.paint_y = paintY;
 		session.paint_height = paintHeight;
 	}
@@ -366,6 +402,8 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		return nullptr;
 	frame->setView(LocalFrameView::create(*frame, IntSize { session.width, session.height }));
 	frame->init();
+	if (session.overscan)
+		frame->view()->setCanHaveScrollbars(false);
 #ifdef SPICEOS_LIVE_BROWSER
 	auto initialized = NavigationBudget::now();
 	if (cancelled())
@@ -389,6 +427,15 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	auto frameReady = NavigationBudget::now();
 	budget.reportWorkers();
 	std::unique_ptr<ResourceQueue> resources;
+	// Scope this to the foreground navigation. Background replies and
+	// subsequent pages must never inherit an old parser continuation.
+	RefPtr workDocument = frame->document();
+	SpiceOSRenderWork::Work renderWork { workDocument.get(), NavigationBudget::now, [] {
+		ResourceQueue::serviceTransfers();
+		sched_yield();
+	}, frameReady };
+	SetForScope workScope(SpiceOSRenderWork::active,
+		fetchDocument && !plain && session.progressive ? &renderWork : nullptr);
 	if (fetchDocument && !plain) 
 	{
 		printf("WebCore frame ms configure=%lu create=%lu init=%lu begin=%lu\n",
@@ -423,6 +470,12 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 			return true;
 		};
 		bool snapshot = __atomic_load_n(&session.snapshot_state, __ATOMIC_ACQUIRE) == WC_SNAPSHOT_REQUESTED && session.snapshot_pixels;
+		// A full article preview is already usable. Keep its links active
+		// instead of forcing style, layout and paint on a partial DOM.
+		if (snapshot && __atomic_load_n(&session.article_rows, __ATOMIC_ACQUIRE) == WEBCORE_TEXT_ROWS) {
+			snapshot = false;
+			puts("WebCore retaining full article preview until paint");
+		}
 		unsigned bodyStart = 0;
 		for (unsigned pos = 0; pos < html.length();) 
 		{
@@ -491,6 +544,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		}
 #ifdef SPICEOS_COMPLETION_PROFILE
 		resources->reportBacklog();
+		resources->reportWorkers("parser-insert");
 #endif
 		profile.phase("parser-insert");
 		auto endStart = NavigationBudget::now();
@@ -526,6 +580,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 #ifdef SPICEOS_COMPLETION_PROFILE
 		printf("WebCore writer insert_ms=%lu end_ms=%lu resume_ms=%lu\n", insertMs, endMs, resumeMs);
 		resources->reportDelivery();
+		resources->reportWorkers("parser-end");
 #endif
 		printf("WebCore parser ms insert=%lu end=%lu slowest_without_fetch=%lu offset=%u\n",
 			inserted - frameReady, endTime, slices.slowest, slices.slowestOffset);
@@ -663,6 +718,10 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 		spiceOSPoolStats(&reused, &retries);
 		printf("WebCore connections session_reused=%u stale_retries=%u\n", reused, retries);
 		printf("WebCore JavaScript execution_ms=%lu\n", budget.scriptSpent);
+		printf("WebCore render slices completion=%u completion_ms=%lu style=%u tree=%u layout=%u\n",
+			renderWork.yields[SpiceOSRenderWork::Completion], renderWork.completionMs,
+			renderWork.yields[SpiceOSRenderWork::Style], renderWork.yields[SpiceOSRenderWork::Tree],
+			renderWork.yields[SpiceOSRenderWork::Layout]);
 		printf("WebCore full ms fetch=%lu preview=%lu frame=%lu parse_and_scripts=%lu resources=%lu layout=%lu paint=%lu chars=%u\n",
 			received - started, extracted - received, frameReady - extracted,
 			parsed - frameReady, budget.spent, laidOut - parsed, NavigationBudget::now() - laidOut, html.length());
@@ -685,6 +744,7 @@ static RefPtr<Page> renderPage(WebCoreSession& session, bool fetchDocument
 	{
 #ifdef SPICEOS_COMPLETION_PROFILE
 		resources->reportBacklog();
+		resources->reportWorkers("paint");
 #endif
 		pendingLoads.budget = WTF::move(navigation);
 		pendingLoads.queue = WTF::move(resources);
@@ -933,6 +993,10 @@ static void serve(WebCoreSession& session)
 				auto callbacksDone = NavigationBudget::now();
 				if (delivered && frame->document() == document.get() && frame->view()) 
 				{
+					// Moving the viewport can invalidate layout. PaintContents
+					// skips dirty frames, so settle layout after the move.
+					if (session.overscan && frame->view()->scrollY() != session.scroll_y)
+						frame->view()->setScrollPosition({ 0, session.scroll_y });
 					document->updateLayoutIgnorePendingStylesheets();
 					auto layoutDone = NavigationBudget::now();
 					if (frame->document() == document.get() && frame->view() && paintSession(*frame, session)) 
