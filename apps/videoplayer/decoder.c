@@ -146,16 +146,16 @@ static int Mpeg2Compatible(const uint8_t *data, size_t size)
 		else if (id == 8) /* picture coding extension */
 		{
 			Bits(&b, 16);                   /* f_code[2][2] */
-			unsigned dc_precision = Bits(&b, 2);
+			Bits(&b, 2);                    /* intra_dc_precision */
 			unsigned structure = Bits(&b, 2);
 			Bits(&b, 1);                    /* top_field_first */
-			Bits(&b, 1);                    /* frame_pred_frame_dct */
+			unsigned frame_pred_frame_dct = Bits(&b, 1);
 			Bits(&b, 1);                    /* concealment_motion_vectors */
-			unsigned q_scale_type = Bits(&b, 1);
-			unsigned intra_vlc_format = Bits(&b, 1);
-			unsigned alternate_scan = Bits(&b, 1);
-			if (dc_precision || structure != 3 || q_scale_type || intra_vlc_format || alternate_scan)
-				return 0;
+			Bits(&b, 1);                    /* q_scale_type */
+			Bits(&b, 1);                    /* intra_vlc_format */
+			Bits(&b, 1);                    /* alternate_scan */
+			if (structure != 3 || !frame_pred_frame_dct)
+				return 0;               /* field pictures / per-macroblock DCT unsupported */
 		}
 	}
 	return saw_sequence_extension ? 2 : 1; /* 2 = accepted MPEG-2 subset, 1 = MPEG-1 */
@@ -174,8 +174,10 @@ plm_t *VideoDecoderCreate(uint8_t *data,size_t size)
 	unsigned w = plm_get_width(d),h = plm_get_height(d),rate = plm_get_samplerate(d);
 	double fps = plm_get_framerate(d);
 
+	/* rate==0 means pl_mpeg's demuxer did not find a Layer II audio header
+	 * (e.g. MPEG-1 Layer III audio, which VideoMp3Open decodes and validates). */
 	if(!plm_has_headers(d)||w<16||h<16||w>720||h>576||fps<20||fps>60||
-		(plm_get_num_audio_streams(d) && rate != 32000 && rate != 44100 && rate != 48000))
+		(plm_get_num_audio_streams(d) && rate != 0 && rate != 32000 && rate != 44100 && rate != 48000))
 	{
 		 plm_destroy(d);
 		return NULL;
