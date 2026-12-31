@@ -79,7 +79,7 @@ _cap_fin:
 _cap_done:
     clgc    ca0, KernelCodeRoot
     csc     ca5, 0(ca0)
-    fence   rw, w
+    fence   rw, ow
     li      t0, 1
     li      t1, MAX_HARTS
     li      t2, 1
@@ -101,14 +101,20 @@ _start_kernel:
     cjalr   cra, ct0
 
 _secondary_wait:
+    /* Let MSIP wake WFI, but defer traps until the idle context is ready. */
+    csrci   mstatus, 8
+    csrsi   mie, 8
     li      t0, CLINT_MSIP
     slli    t1, t6, 2
     add     t0, t0, t1
     csetaddr ca0, ca1, t0
 1:
     lw      t0, 0(ca0)
-    beqz    t0, 1b
-    fence   r, rw
+    bnez    t0, 2f
+    wfi
+    j       1b
+2:
+    fence   ir, rw
     cllc    ct0, secondary_main
     cjalr   cra, ct0
 
