@@ -1488,7 +1488,7 @@ static void VoiceTimer(lv_timer_t *timer)
 		}
 	}
 	RefreshVoiceIndicators();
-	if(voice_badge && lv_tick_elaps(voice_badge_start) >= 7000u)
+	if(voice_badge && !lv_obj_has_flag(voice_badge,LV_OBJ_FLAG_HIDDEN) && lv_tick_elaps(voice_badge_start) >= 7000u)
 		lv_obj_add_flag(voice_badge,LV_OBJ_FLAG_HIDDEN);
 }
 
