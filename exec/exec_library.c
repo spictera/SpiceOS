@@ -6,7 +6,7 @@
  */
 
 #include <exec/exec_library.h>
-#include <exec/kernel_services.h>
+#include <kernel_services.h>
 #include <exec/smp_config.h>
 #include <exec/string.h>
 
@@ -17,7 +17,6 @@ extern void uart_puts(const char *text);
 
 List_t ReadyQueues[MAX_HARTS];
 Task_t inputService = {.tc_Name = "input.service"};
-volatile uint32_t SmpReady;
 void * __capability KernelCodeRoot;
 
 static volatile uint32_t queue_locks[MAX_HARTS];
@@ -213,21 +212,13 @@ void ExecInitHart(unsigned int hart, void (*idle_entry)(void))
 	idle->tc_Context.mstatus = 0x1880;
 	idle->tc_Context.mepc = __builtin_cheri_address_get(pc);
 	CurrentTasks[hart] = idle;
-}
-
-void ExecStartSecondaryHarts(void)
-{
-	__asm__ volatile("fence rw, w" ::: "memory");
-	SmpReady = 1;
+	/* A contended startup lock can yield via ecall before IRQs are enabled. */
+	ExecPrepareHartTraps();
 }
 
 void secondary_main(void)
 {
-	while (!SmpReady) 
-	{
-		__asm__ volatile("nop");
-	}
-	__asm__ volatile("fence r, rw" ::: "memory");
+	ExecWaitForSmpReady();
 
 	unsigned int hart = CurrentHart();
 	extern void kmain_idle(void);

@@ -17,7 +17,6 @@
 #include <kernel_services.h>
 #include <devices/virtio.input/input.h>
 
-volatile uint32_t SmpReady;
 static uint64_t DispatchTicks[MAX_HARTS];
 static ExecTaskPark_t *PendingParks[MAX_HARTS];
 
@@ -237,24 +236,16 @@ void ExecInitHart(unsigned int hart, void (*idle_entry)(void))
 	idle->tc_Context.mepc = __builtin_cheri_address_get(pc);
 	DispatchTicks[hart] = ReadRuntimeTicks();
 	CurrentTasks[hart] = idle;
+	/* A contended startup lock can yield via ecall before IRQs are enabled. */
+	ExecPrepareHartTraps();
 	ExecSetTaskCredentials(idle, 0, 0, 0);
-}
-
-void ExecStartSecondaryHarts(void)
-{
-	__asm__ volatile("fence rw, w" ::: "memory");
-	SmpReady = 1;
 }
 
 void secondary_main(void)
 {
 	ExecLibrary_t *__capability sysbase = &ExecLibrary;
 	__asm__ volatile("cmove cgp, %0" :: "C"(sysbase) : "memory");
-	while (!SmpReady) 
-	{
-		__asm__ volatile("nop");
-	}
-	__asm__ volatile("fence r, rw" ::: "memory");
+	ExecWaitForSmpReady();
 	extern void kmain_idle(void);
 	ExecInitHart(ExecCurrentHart(), kmain_idle);
 	ExecEnableHartInterrupts();
