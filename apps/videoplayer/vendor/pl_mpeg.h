@@ -14,12 +14,14 @@ Dominic Szablewski - https://phoboslab.org
 #include "plmpeg.h"
 
 // This function gets called for each decoded video frame
-void my_video_callback(plm_t *plm, plm_frame_t *frame, void *user) {
+void my_video_callback(plm_t *plm, plm_frame_t *frame, void *user) 
+{
 	// Do something with frame->y.data, frame->cr.data, frame->cb.data
 }
 
 // This function gets called for each decoded audio frame
-void my_audio_callback(plm_t *plm, plm_samples_t *frame, void *user) {
+void my_audio_callback(plm_t *plm, plm_samples_t *frame, void *user) 
+{
 	// Do something with samples->interleaved
 }
 
@@ -32,7 +34,8 @@ plm_set_audio_decode_callback(plm, my_audio_callback, my_data);
 
 
 // Decode
-do {
+do 
+{
 	plm_decode(plm, time_since_last_call);
 } while (!plm_has_ended(plm));
 
@@ -237,8 +240,7 @@ typedef struct {
 // Callback function type for decoded audio samples used by the high-level
 // plm_* interface
 
-typedef void(*plm_audio_decode_callback)
-	(plm_t *self, plm_samples_t *samples, void *user);
+typedef void(*plm_audio_decode_callback) (plm_t *self, plm_samples_t *samples, void *user);
 
 
 // Callback function for plm_buffer when it needs more data
@@ -884,27 +886,32 @@ void plm_read_packets(plm_t *self, int requested_type);
 
 #ifndef PLM_NO_STDIO
 
-plm_t *plm_create_with_filename(const char *filename) {
+plm_t *plm_create_with_filename(const char *filename) 
+{
 	plm_buffer_t *buffer = plm_buffer_create_with_filename(filename);
-	if (!buffer) {
+	if (!buffer) 
+	{
 		return NULL;
 	}
 	return plm_create_with_buffer(buffer, TRUE);
 }
 
-plm_t *plm_create_with_file(FILE *fh, int close_when_done) {
+plm_t *plm_create_with_file(FILE *fh, int close_when_done) 
+{
 	plm_buffer_t *buffer = plm_buffer_create_with_file(fh, close_when_done);
 	return plm_create_with_buffer(buffer, TRUE);
 }
 
 #endif // PLM_NO_STDIO
 
-plm_t *plm_create_with_memory(uint8_t *bytes, size_t length, int free_when_done) {
+plm_t *plm_create_with_memory(uint8_t *bytes, size_t length, int free_when_done) 
+{
 	plm_buffer_t *buffer = plm_buffer_create_with_memory(bytes, length, free_when_done);
 	return plm_create_with_buffer(buffer, TRUE);
 }
 
-plm_t *plm_create_with_buffer(plm_buffer_t *buffer, int destroy_when_done) {
+plm_t *plm_create_with_buffer(plm_buffer_t *buffer, int destroy_when_done) 
+{
 	plm_t *self = (plm_t *)PLM_MALLOC(sizeof(plm_t));
 	memset(self, 0, sizeof(plm_t));
 
@@ -916,31 +923,40 @@ plm_t *plm_create_with_buffer(plm_buffer_t *buffer, int destroy_when_done) {
 	return self;
 }
 
-int plm_init_decoders(plm_t *self) {
-	if (self->has_decoders) {
+int plm_init_decoders(plm_t *self) 
+{
+	if (self->has_decoders) 
+	{
 		return TRUE;
 	}
 
-	if (!plm_demux_has_headers(self->demux)) {
+	if (!plm_demux_has_headers(self->demux)) 
+	{
 		return FALSE;
 	}
 
-	if (plm_demux_get_num_video_streams(self->demux) > 0) {
-		if (self->video_enabled) {
+	if (plm_demux_get_num_video_streams(self->demux) > 0) 
+	{
+		if (self->video_enabled) 
+		{
 			self->video_packet_type = PLM_DEMUX_PACKET_VIDEO_1;
 		}
-		if (!self->video_decoder) {
+		if (!self->video_decoder) 
+		{
 			self->video_buffer = plm_buffer_create_with_capacity(PLM_BUFFER_DEFAULT_SIZE);
 			plm_buffer_set_load_callback(self->video_buffer, plm_read_video_packet, self);
 			self->video_decoder = plm_video_create_with_buffer(self->video_buffer, TRUE);
 		}
 	}
 
-	if (plm_demux_get_num_audio_streams(self->demux) > 0) {
-		if (self->audio_enabled) {
+	if (plm_demux_get_num_audio_streams(self->demux) > 0) 
+	{
+		if (self->audio_enabled) 
+		{
 			self->audio_packet_type = PLM_DEMUX_PACKET_AUDIO_1 + self->audio_stream_index;
 		}
-		if (!self->audio_decoder) {
+		if (!self->audio_decoder) 
+		{
 			self->audio_buffer = plm_buffer_create_with_capacity(PLM_BUFFER_DEFAULT_SIZE);
 			plm_buffer_set_load_callback(self->audio_buffer, plm_read_audio_packet, self);
 			self->audio_decoder = plm_audio_create_with_buffer(self->audio_buffer, TRUE);
@@ -951,11 +967,14 @@ int plm_init_decoders(plm_t *self) {
 	return TRUE;
 }
 
-void plm_destroy(plm_t *self) {
-	if (self->video_decoder) {
+void plm_destroy(plm_t *self) 
+{
+	if (self->video_decoder) 
+	{
 		plm_video_destroy(self->video_decoder);
 	}
-	if (self->audio_decoder) {
+	if (self->audio_decoder) 
+	{
 		plm_audio_destroy(self->audio_decoder);
 	}
 
@@ -963,32 +982,39 @@ void plm_destroy(plm_t *self) {
 	PLM_FREE(self);
 }
 
-int plm_get_audio_enabled(plm_t *self) {
+int plm_get_audio_enabled(plm_t *self) 
+{
 	return self->audio_enabled;
 }
 
-int plm_has_headers(plm_t *self) {
-	if (!plm_demux_has_headers(self->demux)) {
+int plm_has_headers(plm_t *self) 
+{
+	if (!plm_demux_has_headers(self->demux)) 
+	{
 		return FALSE;
 	}
 	
-	if (!plm_init_decoders(self)) {
+	if (!plm_init_decoders(self)) 
+	{
 		return FALSE;
 	}
 
 	if (
 		(self->video_decoder && !plm_video_has_header(self->video_decoder)) ||
 		(self->audio_decoder && !plm_audio_has_header(self->audio_decoder))
-	) {
+	) 
+	{
 		return FALSE;
 	}
 
 	return TRUE;
 }
 
-int plm_probe(plm_t *self, size_t probesize) {
+int plm_probe(plm_t *self, size_t probesize) 
+{
 	int found_streams = plm_demux_probe(self->demux, probesize);
-	if (!found_streams) {
+	if (!found_streams) 
+	{
 		return FALSE;
 	}
 
@@ -999,10 +1025,12 @@ int plm_probe(plm_t *self, size_t probesize) {
 	return plm_init_decoders(self);
 }
 
-void plm_set_audio_enabled(plm_t *self, int enabled) {
+void plm_set_audio_enabled(plm_t *self, int enabled) 
+{
 	self->audio_enabled = enabled;
 
-	if (!enabled) {
+	if (!enabled) 
+	{
 		self->audio_packet_type = 0;
 		return;
 	}
@@ -1012,8 +1040,10 @@ void plm_set_audio_enabled(plm_t *self, int enabled) {
 		: 0;
 }
 
-void plm_set_audio_stream(plm_t *self, int stream_index) {
-	if (stream_index < 0 || stream_index > 3) {
+void plm_set_audio_stream(plm_t *self, int stream_index) 
+{
+	if (stream_index < 0 || stream_index > 3) 
+	{
 		return;
 	}
 	self->audio_stream_index = stream_index;
@@ -1022,14 +1052,17 @@ void plm_set_audio_stream(plm_t *self, int stream_index) {
 	plm_set_audio_enabled(self, self->audio_enabled);
 }
 
-int plm_get_video_enabled(plm_t *self) {
+int plm_get_video_enabled(plm_t *self) 
+{
 	return self->video_enabled;
 }
 
-void plm_set_video_enabled(plm_t *self, int enabled) {
+void plm_set_video_enabled(plm_t *self, int enabled) 
+{
 	self->video_enabled = enabled;
 
-	if (!enabled) {
+	if (!enabled) 
+	{
 		self->video_packet_type = 0;
 		return;
 	}
@@ -1039,66 +1072,80 @@ void plm_set_video_enabled(plm_t *self, int enabled) {
 		: 0;
 }
 
-int plm_get_num_video_streams(plm_t *self) {
+int plm_get_num_video_streams(plm_t *self) 
+{
 	return plm_demux_get_num_video_streams(self->demux);
 }
 
-int plm_get_width(plm_t *self) {
+int plm_get_width(plm_t *self) 
+{
 	return (plm_init_decoders(self) && self->video_decoder)
 		? plm_video_get_width(self->video_decoder)
 		: 0;
 }
 
-int plm_get_height(plm_t *self) {
+int plm_get_height(plm_t *self) 
+{
 	return (plm_init_decoders(self) && self->video_decoder)
 		? plm_video_get_height(self->video_decoder)
 		: 0;
 }
 
-double plm_get_framerate(plm_t *self) {
+double plm_get_framerate(plm_t *self) 
+{
 	return (plm_init_decoders(self) && self->video_decoder)
 		? plm_video_get_framerate(self->video_decoder)
 		: 0;
 }
 
-double plm_get_pixel_aspect_ratio(plm_t *self) {
+double plm_get_pixel_aspect_ratio(plm_t *self) 
+{
 	return (plm_init_decoders(self) && self->video_decoder)
 		? plm_video_get_pixel_aspect_ratio(self->video_decoder)
 		: 0;
 }
 
-int plm_get_num_audio_streams(plm_t *self) {
+int plm_get_num_audio_streams(plm_t *self) 
+{
 	return plm_demux_get_num_audio_streams(self->demux);
 }
 
-int plm_get_samplerate(plm_t *self) {
+int plm_get_samplerate(plm_t *self) 
+{
 	return (plm_init_decoders(self) && self->audio_decoder)
 		? plm_audio_get_samplerate(self->audio_decoder)
 		: 0;
 }
 
-double plm_get_audio_lead_time(plm_t *self) {
+double plm_get_audio_lead_time(plm_t *self) 
+{
 	return self->audio_lead_time;
 }
 
-void plm_set_audio_lead_time(plm_t *self, double lead_time) {
+void plm_set_audio_lead_time(plm_t *self, double lead_time) 
+{
 	self->audio_lead_time = lead_time;
 }
 
-double plm_get_time(plm_t *self) {
+double plm_get_time(plm_t *self) 
+{
 	return self->time;
 }
 
-double plm_get_duration(plm_t *self) {
+double plm_get_duration(plm_t *self) 
+{
 	return plm_demux_get_duration(self->demux, PLM_DEMUX_PACKET_VIDEO_1);
 }
 
-void plm_rewind(plm_t *self) {
-	if (self->video_decoder) {
+void plm_rewind(plm_t *self) 
+{
+	if (self->video_decoder) 
+	{
 		plm_video_rewind(self->video_decoder);
 	}
 
-	if (self->audio_decoder) {
+	if (self->audio_decoder) 
+	{
 		plm_audio_rewind(self->audio_decoder);
 	}
 
@@ -1107,37 +1154,45 @@ void plm_rewind(plm_t *self) {
 	self->has_ended = FALSE;
 }
 
-int plm_get_loop(plm_t *self) {
+int plm_get_loop(plm_t *self) 
+{
 	return self->loop;
 }
 
-void plm_set_loop(plm_t *self, int loop) {
+void plm_set_loop(plm_t *self, int loop) 
+{
 	self->loop = loop;
 }
 
-int plm_has_ended(plm_t *self) {
+int plm_has_ended(plm_t *self) 
+{
 	return self->has_ended;
 }
 
-void plm_set_video_decode_callback(plm_t *self, plm_video_decode_callback fp, void *user) {
+void plm_set_video_decode_callback(plm_t *self, plm_video_decode_callback fp, void *user) 
+{
 	self->video_decode_callback = fp;
 	self->video_decode_callback_user_data = user;
 }
 
-void plm_set_audio_decode_callback(plm_t *self, plm_audio_decode_callback fp, void *user) {
+void plm_set_audio_decode_callback(plm_t *self, plm_audio_decode_callback fp, void *user) 
+{
 	self->audio_decode_callback = fp;
 	self->audio_decode_callback_user_data = user;
 }
 
-void plm_decode(plm_t *self, double tick) {
-	if (!plm_init_decoders(self)) {
+void plm_decode(plm_t *self, double tick) 
+{
+	if (!plm_init_decoders(self)) 
+	{
 		return;
 	}
 
 	int decode_video = (self->video_decode_callback && self->video_packet_type);
 	int decode_audio = (self->audio_decode_callback && self->audio_packet_type);
 
-	if (!decode_video && !decode_audio) {
+	if (!decode_video && !decode_audio) 
+	{
 		// Nothing to do here
 		return;
 	}
@@ -1149,27 +1204,34 @@ void plm_decode(plm_t *self, double tick) {
 	double video_target_time = self->time + tick;
 	double audio_target_time = self->time + tick + self->audio_lead_time;
 
-	do {
+	do 
+	{
 		did_decode = FALSE;
 		
-		if (decode_video && plm_video_get_time(self->video_decoder) < video_target_time) {
+		if (decode_video && plm_video_get_time(self->video_decoder) < video_target_time) 
+		{
 			plm_frame_t *frame = plm_video_decode(self->video_decoder);
-			if (frame) {
+			if (frame) 
+			{
 				self->video_decode_callback(self, frame, self->video_decode_callback_user_data);
 				did_decode = TRUE;
 			}
-			else {
+			else 
+			{
 				decode_video_failed = TRUE;
 			}
 		}
 
-		if (decode_audio && plm_audio_get_time(self->audio_decoder) < audio_target_time) {
+		if (decode_audio && plm_audio_get_time(self->audio_decoder) < audio_target_time) 
+		{
 			plm_samples_t *samples = plm_audio_decode(self->audio_decoder);
-			if (samples) {
+			if (samples) 
+			{
 				self->audio_decode_callback(self, samples, self->audio_decode_callback_user_data);
 				did_decode = TRUE;
 			}
-			else {
+			else 
+			{
 				decode_audio_failed = TRUE;
 			}
 		}
@@ -1180,7 +1242,8 @@ void plm_decode(plm_t *self, double tick) {
 		(!decode_video || decode_video_failed) && 
 		(!decode_audio || decode_audio_failed) &&
 		plm_demux_has_ended(self->demux)
-	) {
+	) 
+	{
 		plm_handle_end(self);
 		return;
 	}
@@ -1188,96 +1251,122 @@ void plm_decode(plm_t *self, double tick) {
 	self->time += tick;
 }
 
-plm_frame_t *plm_decode_video(plm_t *self) {
-	if (!plm_init_decoders(self)) {
+plm_frame_t *plm_decode_video(plm_t *self) 
+{
+	if (!plm_init_decoders(self)) 
+	{
 		return NULL;
 	}
 
-	if (!self->video_packet_type) {
+	if (!self->video_packet_type) 
+	{
 		return NULL;
 	}
 
 	plm_frame_t *frame = plm_video_decode(self->video_decoder);
-	if (frame) {
+	if (frame) 
+	{
 		self->time = frame->time;
 	}
-	else if (plm_demux_has_ended(self->demux)) {
+	else if (plm_demux_has_ended(self->demux)) 
+	{
 		plm_handle_end(self);
 	}
 	return frame;
 }
 
-plm_samples_t *plm_decode_audio(plm_t *self) {
-	if (!plm_init_decoders(self)) {
+plm_samples_t *plm_decode_audio(plm_t *self) 
+{
+	if (!plm_init_decoders(self)) 
+	{
 		return NULL;
 	}
 
-	if (!self->audio_packet_type) {
+	if (!self->audio_packet_type) 
+	{
 		return NULL;
 	}
 
 	plm_samples_t *samples = plm_audio_decode(self->audio_decoder);
-	if (samples) {
+	if (samples) 
+	{
 		self->time = samples->time;
 	}
-	else if (plm_demux_has_ended(self->demux)) {
+	else if (plm_demux_has_ended(self->demux)) 
+	{
 		plm_handle_end(self);
 	}
 	return samples;
 }
 
-void plm_handle_end(plm_t *self) {
-	if (self->loop) {
+void plm_handle_end(plm_t *self) 
+{
+	if (self->loop) 
+	{
 		plm_rewind(self);
 	}
-	else {
+	else 
+	{
 		self->has_ended = TRUE;
 	}
 }
 
-void plm_read_video_packet(plm_buffer_t *buffer, void *user) {
+void plm_read_video_packet(plm_buffer_t *buffer, void *user) 
+{
 	PLM_UNUSED(buffer);
 	plm_t *self = (plm_t *)user;
 	plm_read_packets(self, self->video_packet_type);
 }
 
-void plm_read_audio_packet(plm_buffer_t *buffer, void *user) {
+void plm_read_audio_packet(plm_buffer_t *buffer, void *user) 
+{
 	PLM_UNUSED(buffer);
 	plm_t *self = (plm_t *)user;
 	plm_read_packets(self, self->audio_packet_type);
 }
 
-void plm_read_packets(plm_t *self, int requested_type) {
+void plm_read_packets(plm_t *self, int requested_type) 
+{
 	plm_packet_t *packet;
-	while ((packet = plm_demux_decode(self->demux))) {
-		if (packet->type == self->video_packet_type) {
+	while ((packet = plm_demux_decode(self->demux))) 
+	{
+		if (packet->type == self->video_packet_type) 
+		{
 			plm_buffer_write(self->video_buffer, packet->data, packet->length);
 		}
-		else if (packet->type == self->audio_packet_type) {
+		else if (packet->type == self->audio_packet_type) 
+		{
 			plm_buffer_write(self->audio_buffer, packet->data, packet->length);
 		}
 
-		if (packet->type == requested_type) {
+		if (packet->type == requested_type) 
+		{
 			return;
 		}
 	}
 
-	if (plm_demux_has_ended(self->demux)) {
-		if (self->video_buffer) {
+	if (plm_demux_has_ended(self->demux)) 
+	{
+		if (self->video_buffer) 
+		{
 			plm_buffer_signal_end(self->video_buffer);
 		}
-		if (self->audio_buffer) {
+		if (self->audio_buffer) 
+		{
 			plm_buffer_signal_end(self->audio_buffer);
 		}
 	}
 }
 
-plm_frame_t *plm_seek_frame(plm_t *self, double time, int seek_exact) {
-	if (!plm_init_decoders(self)) {
+plm_frame_t *plm_seek_frame(plm_t *self, double time, int seek_exact) 
+{
+	if (!plm_init_decoders(self)) 
+	{
 		return NULL;
 	}
 
-	if (!self->video_packet_type) {
+	if (!self->video_packet_type) 
+	{
 		return NULL;
 	}
 
@@ -1286,15 +1375,18 @@ plm_frame_t *plm_seek_frame(plm_t *self, double time, int seek_exact) {
 	double start_time = plm_demux_get_start_time(self->demux, type);
 	double duration = plm_demux_get_duration(self->demux, type);
 
-	if (time < 0) {
+	if (time < 0) 
+	{
 		time = 0;
 	}
-	else if (time > duration) {
+	else if (time > duration) 
+	{
 		time = duration;
 	}
 	
 	plm_packet_t *packet = plm_demux_seek(self->demux, time, type, TRUE);
-	if (!packet) {
+	if (!packet) 
+	{
 		return NULL;
 	}
 
@@ -1310,8 +1402,10 @@ plm_frame_t *plm_seek_frame(plm_t *self, double time, int seek_exact) {
 
 	// If we want to seek to an exact frame, we have to decode all frames
 	// on top of the intra frame we just jumped to.
-	if (seek_exact) {
-		while (frame && frame->time < time) {
+	if (seek_exact) 
+	{
+		while (frame && frame->time < time) 
+		{
 			frame = plm_video_decode(self->video_decoder);
 		}
 	}
@@ -1319,7 +1413,8 @@ plm_frame_t *plm_seek_frame(plm_t *self, double time, int seek_exact) {
 	// Enable writing to the audio buffer again?
 	self->audio_packet_type = previous_audio_packet_type;
 
-	if (frame) {
+	if (frame) 
+	{
 		self->time = frame->time;
 	}
 
@@ -1327,19 +1422,23 @@ plm_frame_t *plm_seek_frame(plm_t *self, double time, int seek_exact) {
 	return frame;
 }
 
-int plm_seek(plm_t *self, double time, int seek_exact) {
+int plm_seek(plm_t *self, double time, int seek_exact) 
+{
 	plm_frame_t *frame = plm_seek_frame(self, time, seek_exact);
 	
-	if (!frame) {
+	if (!frame) 
+	{
 		return FALSE;
 	}
 
-	if (self->video_decode_callback) {
+	if (self->video_decode_callback) 
+	{
 		self->video_decode_callback(self, frame, self->video_decode_callback_user_data);	
 	}
 
 	// If audio is not enabled we are done here.
-	if (!self->audio_packet_type) {
+	if (!self->audio_packet_type) 
+	{
 		return TRUE;
 	}
 
@@ -1351,14 +1450,17 @@ int plm_seek(plm_t *self, double time, int seek_exact) {
 	plm_audio_rewind(self->audio_decoder);
 
 	plm_packet_t *packet = NULL;
-	while ((packet = plm_demux_decode(self->demux))) {
-		if (packet->type == self->video_packet_type) {
+	while ((packet = plm_demux_decode(self->demux))) 
+	{
+		if (packet->type == self->video_packet_type) 
+		{
 			plm_buffer_write(self->video_buffer, packet->data, packet->length);
 		}
 		else if (
 			packet->type == self->audio_packet_type &&
 			packet->pts - start_time > self->time
-		) {
+		) 
+		{
 			plm_audio_set_time(self->audio_decoder, packet->pts - start_time);
 			plm_buffer_write(self->audio_buffer, packet->data, packet->length);
 			plm_decode(self, 0);
@@ -1435,15 +1537,18 @@ uint16_t plm_buffer_read_vlc_uint(plm_buffer_t *self, const plm_vlc_uint_t *tabl
 
 #ifndef PLM_NO_STDIO
 
-plm_buffer_t *plm_buffer_create_with_filename(const char *filename) {
+plm_buffer_t *plm_buffer_create_with_filename(const char *filename) 
+{
 	FILE *fh = fopen(filename, "rb");
-	if (!fh) {
+	if (!fh) 
+	{
 		return NULL;
 	}
 	return plm_buffer_create_with_file(fh, TRUE);
 }
 
-plm_buffer_t *plm_buffer_create_with_file(FILE *fh, int close_when_done) {
+plm_buffer_t *plm_buffer_create_with_file(FILE *fh, int close_when_done) 
+{
 	plm_buffer_t *self = plm_buffer_create_with_capacity(PLM_BUFFER_DEFAULT_SIZE);
 	self->fh = fh;
 	self->close_when_done = close_when_done;
@@ -1468,7 +1573,8 @@ plm_buffer_t *plm_buffer_create_with_callbacks(
 	plm_buffer_tell_callback tell_callback,
 	size_t length,
 	void *user
-) {
+) 
+{
 	plm_buffer_t *self = plm_buffer_create_with_capacity(PLM_BUFFER_DEFAULT_SIZE);
 	self->mode = PLM_BUFFER_MODE_FILE;
 	self->total_size = length;
@@ -1479,7 +1585,8 @@ plm_buffer_t *plm_buffer_create_with_callbacks(
 	return self;
 }
 
-plm_buffer_t *plm_buffer_create_with_memory(uint8_t *bytes, size_t length, int free_when_done) {
+plm_buffer_t *plm_buffer_create_with_memory(uint8_t *bytes, size_t length, int free_when_done) 
+{
 	plm_buffer_t *self = (plm_buffer_t *)PLM_MALLOC(sizeof(plm_buffer_t));
 	memset(self, 0, sizeof(plm_buffer_t));
 	self->capacity = length;
@@ -1492,7 +1599,8 @@ plm_buffer_t *plm_buffer_create_with_memory(uint8_t *bytes, size_t length, int f
 	return self;
 }
 
-plm_buffer_t *plm_buffer_create_with_capacity(size_t capacity) {
+plm_buffer_t *plm_buffer_create_with_capacity(size_t capacity) 
+{
 	plm_buffer_t *self = (plm_buffer_t *)PLM_MALLOC(sizeof(plm_buffer_t));
 	memset(self, 0, sizeof(plm_buffer_t));
 	self->capacity = capacity;
@@ -1510,49 +1618,60 @@ plm_buffer_t *plm_buffer_create_for_appending(size_t initial_capacity) {
 	return self;
 }
 
-void plm_buffer_destroy(plm_buffer_t *self) {
+void plm_buffer_destroy(plm_buffer_t *self) 
+{
 #ifndef PLM_NO_STDIO
-	if (self->fh && self->close_when_done) {
+	if (self->fh && self->close_when_done) 
+	{
 		fclose(self->fh);
 	}
 #endif
-	if (self->free_when_done) {
+	if (self->free_when_done) 
+	{
 		PLM_FREE(self->bytes);
 	}
 	PLM_FREE(self);
 }
 
-size_t plm_buffer_get_size(plm_buffer_t *self) {
+size_t plm_buffer_get_size(plm_buffer_t *self) 
+{
 	return (self->mode == PLM_BUFFER_MODE_FILE)
 		? self->total_size
 		: self->length;
 }
 
-size_t plm_buffer_get_remaining(plm_buffer_t *self) {
+size_t plm_buffer_get_remaining(plm_buffer_t *self) 
+{
 	return self->length - (self->bit_index >> 3);
 }
 
-size_t plm_buffer_write(plm_buffer_t *self, uint8_t *bytes, size_t length) {
-	if (self->mode == PLM_BUFFER_MODE_FIXED_MEM) {
+size_t plm_buffer_write(plm_buffer_t *self, uint8_t *bytes, size_t length) 
+{
+	if (self->mode == PLM_BUFFER_MODE_FIXED_MEM) 
+	{
 		return 0;
 	}
 
-	if (self->discard_read_bytes) {
+	if (self->discard_read_bytes) 
+	{
 		// This should be a ring buffer, but instead it just shifts all unread 
 		// data to the beginning of the buffer and appends new data at the end. 
 		// Seems to be good enough.
 
 		plm_buffer_discard_read_bytes(self);
-		if (self->mode == PLM_BUFFER_MODE_RING) {
+		if (self->mode == PLM_BUFFER_MODE_RING) 
+		{
 			self->total_size = 0;
 		}
 	}
 
 	// Do we have to resize to fit the new data?
 	size_t bytes_available = self->capacity - self->length;
-	if (bytes_available < length) {
+	if (bytes_available < length) 
+	{
 		size_t new_size = self->capacity;
-		do {
+		do 
+		{
 			new_size *= 2;
 		} while (new_size - self->length < length);
 		self->bytes = (uint8_t *)PLM_REALLOC(self->bytes, new_size);
@@ -1565,29 +1684,36 @@ size_t plm_buffer_write(plm_buffer_t *self, uint8_t *bytes, size_t length) {
 	return length;
 }
 
-void plm_buffer_signal_end(plm_buffer_t *self) {
+void plm_buffer_signal_end(plm_buffer_t *self) 
+{
 	self->total_size = self->length;
 }
 
-void plm_buffer_set_load_callback(plm_buffer_t *self, plm_buffer_load_callback fp, void *user) {
+void plm_buffer_set_load_callback(plm_buffer_t *self, plm_buffer_load_callback fp, void *user) 
+{
 	self->load_callback = fp;
 	self->load_callback_user_data = user;
 }
 
-void plm_buffer_rewind(plm_buffer_t *self) {
+void plm_buffer_rewind(plm_buffer_t *self) 
+{
 	plm_buffer_seek(self, 0);
 }
 
-void plm_buffer_seek(plm_buffer_t *self, size_t pos) {
+void plm_buffer_seek(plm_buffer_t *self, size_t pos) 
+{
 	self->has_ended = FALSE;
 
-	if (self->seek_callback) {
+	if (self->seek_callback) 
+	{
 		self->seek_callback(self, pos, self->load_callback_user_data);
 		self->bit_index = 0;
 		self->length = 0;
 	}
-	else if (self->mode == PLM_BUFFER_MODE_RING) {
-		if (pos != 0) {
+	else if (self->mode == PLM_BUFFER_MODE_RING) 
+	{
+		if (pos != 0) 
+		{
 			// Seeking to non-0 is forbidden for dynamic-mem buffers
 			return; 
 		}
@@ -1595,24 +1721,29 @@ void plm_buffer_seek(plm_buffer_t *self, size_t pos) {
 		self->length = 0;
 		self->total_size = 0;
 	}
-	else if (pos < self->length) {
+	else if (pos < self->length) 
+	{
 		self->bit_index = pos << 3;
 	}
 }
 
-size_t plm_buffer_tell(plm_buffer_t *self) {
+size_t plm_buffer_tell(plm_buffer_t *self) 
+{
 	return self->tell_callback
 		? self->tell_callback(self, self->load_callback_user_data) + (self->bit_index >> 3) - self->length
 		: self->bit_index >> 3;
 }
 
-void plm_buffer_discard_read_bytes(plm_buffer_t *self) {
+void plm_buffer_discard_read_bytes(plm_buffer_t *self) 
+{
 	size_t byte_pos = self->bit_index >> 3;
-	if (byte_pos == self->length) {
+	if (byte_pos == self->length) 
+	{
 		self->bit_index = 0;
 		self->length = 0;
 	}
-	else if (byte_pos > 0) {
+	else if (byte_pos > 0) 
+	{
 		memmove(self->bytes, self->bytes + byte_pos, self->length - byte_pos);
 		self->bit_index -= byte_pos << 3;
 		self->length -= byte_pos;
@@ -1621,10 +1752,12 @@ void plm_buffer_discard_read_bytes(plm_buffer_t *self) {
 
 #ifndef PLM_NO_STDIO
 
-void plm_buffer_load_file_callback(plm_buffer_t *self, void *user) {
+void plm_buffer_load_file_callback(plm_buffer_t *self, void *user) 
+{
 	PLM_UNUSED(user);
 	
-	if (self->discard_read_bytes) {
+	if (self->discard_read_bytes) 
+	{
 		plm_buffer_discard_read_bytes(self);
 	}
 
@@ -1632,53 +1765,65 @@ void plm_buffer_load_file_callback(plm_buffer_t *self, void *user) {
 	size_t bytes_read = fread(self->bytes + self->length, 1, bytes_available, self->fh);
 	self->length += bytes_read;
 
-	if (bytes_read == 0) {
+	if (bytes_read == 0) 
+	{
 		self->has_ended = TRUE;
 	}
 }
 
-void plm_buffer_seek_file_callback(plm_buffer_t *self, size_t offset, void *user) {
+void plm_buffer_seek_file_callback(plm_buffer_t *self, size_t offset, void *user) 
+{
 	PLM_UNUSED(user);
 	fseek(self->fh, offset, SEEK_SET);
 }
 
-size_t plm_buffer_tell_file_callback(plm_buffer_t *self, void *user) {
+size_t plm_buffer_tell_file_callback(plm_buffer_t *self, void *user) 
+{
 	PLM_UNUSED(user);
 	return ftell(self->fh);
 }
 
 #endif // PLM_NO_STDIO
 
-int plm_buffer_has_ended(plm_buffer_t *self) {
+int plm_buffer_has_ended(plm_buffer_t *self) 
+{
 	return self->has_ended;
 }
 
-int plm_buffer_has(plm_buffer_t *self, size_t count) {
-	if (((self->length << 3) - self->bit_index) >= count) {
+int plm_buffer_has(plm_buffer_t *self, size_t count) 
+{
+	if (((self->length << 3) - self->bit_index) >= count) 
+	{
 		return TRUE;
 	}
 
-	if (self->load_callback) {
+	if (self->load_callback) 
+	{
 		self->load_callback(self, self->load_callback_user_data);
 		
-		if (((self->length << 3) - self->bit_index) >= count) {
+		if (((self->length << 3) - self->bit_index) >= count) 
+		{
 			return TRUE;
 		}
 	}	
 	
-	if (self->total_size != 0 && self->length == self->total_size) {
+	if (self->total_size != 0 && self->length == self->total_size) 
+	{
 		self->has_ended = TRUE;
 	}
 	return FALSE;
 }
 
-int plm_buffer_read(plm_buffer_t *self, int count) {
-	if (!plm_buffer_has(self, count)) {
+int plm_buffer_read(plm_buffer_t *self, int count) 
+{
+	if (!plm_buffer_has(self, count)) 
+	{
 		return 0;
 	}
 
 	int value = 0;
-	while (count) {
+	while (count) 
+	{
 		int current_byte = self->bytes[self->bit_index >> 3];
 
 		int remaining = 8 - (self->bit_index & 7); // Remaining bits in byte
@@ -1695,36 +1840,44 @@ int plm_buffer_read(plm_buffer_t *self, int count) {
 	return value;
 }
 
-void plm_buffer_align(plm_buffer_t *self) {
+void plm_buffer_align(plm_buffer_t *self) 
+{
 	self->bit_index = ((self->bit_index + 7) >> 3) << 3; // Align to next byte
 }
 
-void plm_buffer_skip(plm_buffer_t *self, size_t count) {
-	if (plm_buffer_has(self, count)) {
+void plm_buffer_skip(plm_buffer_t *self, size_t count) 
+{
+	if (plm_buffer_has(self, count)) 
+	{
 		self->bit_index += count;
 	}
 }
 
-int plm_buffer_skip_bytes(plm_buffer_t *self, uint8_t v) {
+int plm_buffer_skip_bytes(plm_buffer_t *self, uint8_t v) 
+{
 	plm_buffer_align(self);
 	int skipped = 0;
-	while (plm_buffer_has(self, 8) && self->bytes[self->bit_index >> 3] == v) {
+	while (plm_buffer_has(self, 8) && self->bytes[self->bit_index >> 3] == v) 
+	{
 		self->bit_index += 8;
 		skipped++;
 	}
 	return skipped;
 }
 
-int plm_buffer_next_start_code(plm_buffer_t *self) {
+int plm_buffer_next_start_code(plm_buffer_t *self) 
+{
 	plm_buffer_align(self);
 
-	while (plm_buffer_has(self, (5 << 3))) {
+	while (plm_buffer_has(self, (5 << 3))) 
+	{
 		size_t byte_index = (self->bit_index) >> 3;
 		if (
 			self->bytes[byte_index] == 0x00 &&
 			self->bytes[byte_index + 1] == 0x00 &&
 			self->bytes[byte_index + 2] == 0x01
-		) {
+		) 
+		{
 			self->bit_index = (byte_index + 4) << 3;
 			return self->bytes[byte_index + 3];
 		}
@@ -1733,18 +1886,22 @@ int plm_buffer_next_start_code(plm_buffer_t *self) {
 	return -1;
 }
 
-int plm_buffer_find_start_code(plm_buffer_t *self, int code) {
+int plm_buffer_find_start_code(plm_buffer_t *self, int code) 
+{
 	int current = 0;
-	while (TRUE) {
+	while (TRUE) 
+	{
 		current = plm_buffer_next_start_code(self);
-		if (current == code || current == -1) {
+		if (current == code || current == -1) 
+		{
 			return current;
 		}
 	}
 	return -1;
 }
 
-int plm_buffer_has_start_code(plm_buffer_t *self, int code) {
+int plm_buffer_has_start_code(plm_buffer_t *self, int code) 
+{
 	size_t previous_bit_index = self->bit_index;
 	int previous_discard_read_bytes = self->discard_read_bytes;
 	
@@ -1756,8 +1913,10 @@ int plm_buffer_has_start_code(plm_buffer_t *self, int code) {
 	return current;
 }
 
-int plm_buffer_peek_non_zero(plm_buffer_t *self, int bit_count) {
-	if (!plm_buffer_has(self, bit_count)) {
+int plm_buffer_peek_non_zero(plm_buffer_t *self, int bit_count) 
+{
+	if (!plm_buffer_has(self, bit_count)) 
+	{
 		return FALSE;
 	}
 
@@ -1766,15 +1925,18 @@ int plm_buffer_peek_non_zero(plm_buffer_t *self, int bit_count) {
 	return val != 0;
 }
 
-int16_t plm_buffer_read_vlc(plm_buffer_t *self, const plm_vlc_t *table) {
+int16_t plm_buffer_read_vlc(plm_buffer_t *self, const plm_vlc_t *table) 
+{
 	plm_vlc_t state = {0, 0};
-	do {
+	do 
+	{
 		state = table[state.index + plm_buffer_read(self, 1)];
 	} while (state.index > 0);
 	return state.value;
 }
 
-uint16_t plm_buffer_read_vlc_uint(plm_buffer_t *self, const plm_vlc_uint_t *table) {
+uint16_t plm_buffer_read_vlc_uint(plm_buffer_t *self, const plm_vlc_uint_t *table) 
+{
 	return (uint16_t)plm_buffer_read_vlc(self, (const plm_vlc_t *)table);
 }
 
@@ -1814,7 +1976,8 @@ double plm_demux_decode_time(plm_demux_t *self);
 plm_packet_t *plm_demux_decode_packet(plm_demux_t *self, int type);
 plm_packet_t *plm_demux_get_packet(plm_demux_t *self);
 
-plm_demux_t *plm_demux_create(plm_buffer_t *buffer, int destroy_when_done) {
+plm_demux_t *plm_demux_create(plm_buffer_t *buffer, int destroy_when_done) 
+{
 	plm_demux_t *self = (plm_demux_t *)PLM_MALLOC(sizeof(plm_demux_t));
 	memset(self, 0, sizeof(plm_demux_t));
 
@@ -1829,34 +1992,42 @@ plm_demux_t *plm_demux_create(plm_buffer_t *buffer, int destroy_when_done) {
 	return self;
 }
 
-void plm_demux_destroy(plm_demux_t *self) {
-	if (self->destroy_buffer_when_done) {
+void plm_demux_destroy(plm_demux_t *self) 
+{
+	if (self->destroy_buffer_when_done) 
+	{
 		plm_buffer_destroy(self->buffer);
 	}
 	PLM_FREE(self);
 }
 
-int plm_demux_has_headers(plm_demux_t *self) {
-	if (self->has_headers) {
+int plm_demux_has_headers(plm_demux_t *self) 
+{
+	if (self->has_headers) 
+	{
 		return TRUE;
 	}
 
 	// Decode pack header
-	if (!self->has_pack_header) {
+	if (!self->has_pack_header) 
+	{
 		if (
 			self->start_code != PLM_START_PACK &&
 			plm_buffer_find_start_code(self->buffer, PLM_START_PACK) == -1
-		) {
+		) 
+		{
 			return FALSE;
 		}
 
 		self->start_code = PLM_START_PACK;
-		if (!plm_buffer_has(self->buffer, 64)) {
+		if (!plm_buffer_has(self->buffer, 64)) 
+		{
 			return FALSE;
 		}
 		self->start_code = -1;
 
-		if (plm_buffer_read(self->buffer, 4) != 0x02) {
+		if (plm_buffer_read(self->buffer, 4) != 0x02) 
+		{
 			return FALSE;
 		}
 
@@ -1873,12 +2044,14 @@ int plm_demux_has_headers(plm_demux_t *self) {
 		if (
 			self->start_code != PLM_START_SYSTEM &&
 			plm_buffer_find_start_code(self->buffer, PLM_START_SYSTEM) == -1
-		) {
+		) 
+		{
 			return FALSE;
 		}
 
 		self->start_code = PLM_START_SYSTEM;
-		if (!plm_buffer_has(self->buffer, 56)) {
+		if (!plm_buffer_has(self->buffer, 56)) 
+		{
 			return FALSE;
 		}
 		self->start_code = -1;
@@ -1896,20 +2069,24 @@ int plm_demux_has_headers(plm_demux_t *self) {
 	return TRUE;
 }
 
-int plm_demux_probe(plm_demux_t *self, size_t probesize) {
+int plm_demux_probe(plm_demux_t *self, size_t probesize) 
+{
 	int previous_pos = plm_buffer_tell(self->buffer);
 
 	int video_stream = FALSE;
 	int audio_streams[4] = {FALSE, FALSE, FALSE, FALSE};
-	do {
+	do 
+	{
 		self->start_code = plm_buffer_next_start_code(self->buffer);
-		if (self->start_code == PLM_DEMUX_PACKET_VIDEO_1) {
+		if (self->start_code == PLM_DEMUX_PACKET_VIDEO_1) 
+		{
 			video_stream = TRUE;
 		}
 		else if (
 			self->start_code >= PLM_DEMUX_PACKET_AUDIO_1 && 
 			self->start_code <= PLM_DEMUX_PACKET_AUDIO_4
-		) {
+		) 
+		{
 			audio_streams[self->start_code - PLM_DEMUX_PACKET_AUDIO_1] = TRUE;
 		}
 	} while (
@@ -1919,8 +2096,10 @@ int plm_demux_probe(plm_demux_t *self, size_t probesize) {
 
 	self->num_video_streams = video_stream ? 1 : 0;
 	self->num_audio_streams = 0;
-	for (int i = 0; i < 4; i++) {
-		if (audio_streams[i]) {
+	for (int i = 0; i < 4; i++) 
+	{
+		if (audio_streams[i]) 
+		{
 			self->num_audio_streams++;
 		}
 	}
@@ -1929,38 +2108,45 @@ int plm_demux_probe(plm_demux_t *self, size_t probesize) {
 	return (self->num_video_streams || self->num_audio_streams);
 }
 
-int plm_demux_get_num_video_streams(plm_demux_t *self) {
+int plm_demux_get_num_video_streams(plm_demux_t *self) 
+{
 	return plm_demux_has_headers(self)
 		? self->num_video_streams
 		: 0;
 }
 
-int plm_demux_get_num_audio_streams(plm_demux_t *self) {
+int plm_demux_get_num_audio_streams(plm_demux_t *self) 
+{
 	return plm_demux_has_headers(self)
 		? self->num_audio_streams
 		: 0;
 }
 
-void plm_demux_rewind(plm_demux_t *self) {
+void plm_demux_rewind(plm_demux_t *self) 
+{
 	plm_buffer_rewind(self->buffer);
 	self->current_packet.length = 0;
 	self->next_packet.length = 0;
 	self->start_code = -1;
 }
 
-int plm_demux_has_ended(plm_demux_t *self) {
+int plm_demux_has_ended(plm_demux_t *self) 
+{
 	return plm_buffer_has_ended(self->buffer);
 }
 
-void plm_demux_buffer_seek(plm_demux_t *self, size_t pos) {
+void plm_demux_buffer_seek(plm_demux_t *self, size_t pos) 
+{
 	plm_buffer_seek(self->buffer, pos);
 	self->current_packet.length = 0;
 	self->next_packet.length = 0;
 	self->start_code = -1;
 }
 
-double plm_demux_get_start_time(plm_demux_t *self, int type) {
-	if (self->start_time != PLM_PACKET_INVALID_TS) {
+double plm_demux_get_start_time(plm_demux_t *self, int type) 
+{
+	if (self->start_time != PLM_PACKET_INVALID_TS) 
+	{
 		return self->start_time;
 	}
 
@@ -1969,12 +2155,15 @@ double plm_demux_get_start_time(plm_demux_t *self, int type) {
 	
 	// Find first video PTS
 	plm_demux_rewind(self);
-	do {
+	do 
+	{
 		plm_packet_t *packet = plm_demux_decode(self);
-		if (!packet) {
+		if (!packet) 
+		{
 			break;
 		}
-		if (packet->type == type) {
+		if (packet->type == type) 
+		{
 			self->start_time = packet->pts;
 		}
 	} while (self->start_time == PLM_PACKET_INVALID_TS);
@@ -1984,13 +2173,15 @@ double plm_demux_get_start_time(plm_demux_t *self, int type) {
 	return self->start_time;
 }
 
-double plm_demux_get_duration(plm_demux_t *self, int type) {
+double plm_demux_get_duration(plm_demux_t *self, int type) 
+{
 	size_t file_size = plm_buffer_get_size(self->buffer);
 
 	if (
 		self->duration != PLM_PACKET_INVALID_TS &&
 		self->last_file_size == file_size
-	) {
+	) 
+	{
 		return self->duration;
 	}
 
@@ -2001,9 +2192,11 @@ double plm_demux_get_duration(plm_demux_t *self, int type) {
 	// back if needed.
 	long start_range = 64 * 1024;
 	long max_range = 4096 * 1024;
-	for (long range = start_range; range <= max_range; range *= 2) {
+	for (long range = start_range; range <= max_range; range *= 2) 
+	{
 		long seek_pos = file_size - range;
-		if (seek_pos < 0) {
+		if (seek_pos < 0) 
+		{
 			seek_pos = 0;
 			range = max_range; // Make sure to bail after this round
 		}
@@ -2012,12 +2205,15 @@ double plm_demux_get_duration(plm_demux_t *self, int type) {
 
 		double last_pts = PLM_PACKET_INVALID_TS;
 		plm_packet_t *packet = NULL;
-		while ((packet = plm_demux_decode(self))) {
-			if (packet->pts != PLM_PACKET_INVALID_TS && packet->type == type) {
+		while ((packet = plm_demux_decode(self))) 
+		{
+			if (packet->pts != PLM_PACKET_INVALID_TS && packet->type == type) 
+			{
 				last_pts = packet->pts;
 			}
 		}
-		if (last_pts != PLM_PACKET_INVALID_TS) {
+		if (last_pts != PLM_PACKET_INVALID_TS) 
+		{
 			self->duration = last_pts - plm_demux_get_start_time(self, type);
 			break;
 		}
@@ -2029,8 +2225,10 @@ double plm_demux_get_duration(plm_demux_t *self, int type) {
 	return self->duration;
 }
 
-plm_packet_t *plm_demux_seek(plm_demux_t *self, double seek_time, int type, int force_intra) {
-	if (!plm_demux_has_headers(self)) {
+plm_packet_t *plm_demux_seek(plm_demux_t *self, double seek_time, int type, int force_intra) 
+{
+	if (!plm_demux_has_headers(self)) 
+	{
 		return NULL;
 	}
 
@@ -2057,15 +2255,18 @@ plm_packet_t *plm_demux_seek(plm_demux_t *self, double seek_time, int type, int 
 	double cur_time = self->last_decoded_pts;
 	double scan_span = 1;
 
-	if (seek_time > duration) {
+	if (seek_time > duration) 
+	{
 		seek_time = duration;
 	}
-	else if (seek_time < 0) {
+	else if (seek_time < 0) 
+	{
 		seek_time = 0;
 	}
 	seek_time += self->start_time;
 
-	for (int retry = 0; retry < 32; retry++) {
+	for (int retry = 0; retry < 32; retry++) 
+	{
 		int found_packet_with_pts = FALSE;
 		int found_packet_in_range = FALSE;
 		long last_valid_packet_start = -1;
@@ -2076,10 +2277,12 @@ plm_packet_t *plm_demux_seek(plm_demux_t *self, double seek_time, int type, int 
 		// Estimate byte offset and jump to it.
 		long offset = (seek_time - cur_time - scan_span) * byterate;
 		long seek_pos = cur_pos + offset;
-		if (seek_pos < 0) {
+		if (seek_pos < 0) 
+		{
 			seek_pos = 0;
 		}
-		else if (seek_pos > file_size - 256) {
+		else if (seek_pos > file_size - 256) 
+		{
 			seek_pos = file_size - 256;
 		}
 
@@ -2087,12 +2290,14 @@ plm_packet_t *plm_demux_seek(plm_demux_t *self, double seek_time, int type, int 
 
 		// Scan through all packets up to the seek_time to find the last packet
 		// containing an intra frame.
-		while (plm_buffer_find_start_code(self->buffer, type) != -1) {
+		while (plm_buffer_find_start_code(self->buffer, type) != -1) 
+		{
 			long packet_start = plm_buffer_tell(self->buffer);
 			plm_packet_t *packet = plm_demux_decode_packet(self, type);
 
 			// Skip packet if it has no PTS
-			if (!packet || packet->pts == PLM_PACKET_INVALID_TS) {
+			if (!packet || packet->pts == PLM_PACKET_INVALID_TS) 
+			{
 				continue;
 			}
 
@@ -2100,7 +2305,8 @@ plm_packet_t *plm_demux_seek(plm_demux_t *self, double seek_time, int type, int 
 			// seek_time - scan_span.
 			// We also adjust the cur_time and byterate values here so the next 
 			// iteration can be a bit more precise.
-			if (packet->pts > seek_time || packet->pts < seek_time - scan_span) {
+			if (packet->pts > seek_time || packet->pts < seek_time - scan_span) 
+			{
 				found_packet_with_pts = TRUE;
 				byterate = (seek_pos - cur_pos) / (packet->pts - cur_time);
 				cur_time = packet->pts;
@@ -2112,7 +2318,8 @@ plm_packet_t *plm_demux_seek(plm_demux_t *self, double seek_time, int type, int 
 			// record the PTS. If we later have to back off, when there was no
 			// intra frame in this range, we can lower the seek_time to not scan
 			// this range again.
-			if (!found_packet_in_range) {
+			if (!found_packet_in_range) 
+			{
 				found_packet_in_range = TRUE;
 				first_packet_time = packet->pts;
 			}
@@ -2121,18 +2328,22 @@ plm_packet_t *plm_demux_seek(plm_demux_t *self, double seek_time, int type, int 
 			// position of the start of this packet. We want to jump back to it 
 			// later, when we know it's the last intra frame before desired
 			// seek time.
-			if (force_intra) {
-				for (size_t i = 0; i < packet->length - 6; i++) {
+			if (force_intra) 
+			{
+				for (size_t i = 0; i < packet->length - 6; i++) 
+				{
 					// Find the START_PICTURE code
 					if (
 						packet->data[i] == 0x00 &&
 						packet->data[i + 1] == 0x00 &&
 						packet->data[i + 2] == 0x01 &&
 						packet->data[i + 3] == 0x00
-					) {
+					) 
+					{
 						// Bits 11--13 in the picture header contain the frame 
 						// type, where 1=Intra
-						if ((packet->data[i + 5] & 0x38) == 8) {
+						if ((packet->data[i + 5] & 0x38) == 8) 
+						{
 							last_valid_packet_start = packet_start;
 						}
 						break;
@@ -2141,14 +2352,16 @@ plm_packet_t *plm_demux_seek(plm_demux_t *self, double seek_time, int type, int 
 			}
 
 			// If we don't want intra frames, just use the last PTS found.
-			else {
+			else 
+			{
 				last_valid_packet_start = packet_start;
 			}
 		}
 
 		// If there was at least one intra frame in the range scanned above,
 		// our search is over. Jump back to the packet and decode it again.
-		if (last_valid_packet_start != -1) {
+		if (last_valid_packet_start != -1) 
+		{
 			plm_demux_buffer_seek(self, last_valid_packet_start);
 			return plm_demux_decode_packet(self, type);
 		}
@@ -2156,14 +2369,16 @@ plm_packet_t *plm_demux_seek(plm_demux_t *self, double seek_time, int type, int 
 		// If we hit the right range, but still found no intra frame, we have
 		// to increases the scan_span. This is done exponentially to also handle
 		// video files with very few intra frames.
-		else if (found_packet_in_range) {
+		else if (found_packet_in_range) 
+		{
 			scan_span *= 2;
 			seek_time = first_packet_time;
 		}
 
 		// If we didn't find any packet with a PTS, it probably means we reached
 		// the end of the file. Estimate byterate and cur_time accordingly.
-		else if (!found_packet_with_pts) {
+		else if (!found_packet_with_pts) 
+		{
 			byterate = (seek_pos - cur_pos) / (duration - cur_time);
 			cur_time = duration;
 		}
@@ -2172,14 +2387,18 @@ plm_packet_t *plm_demux_seek(plm_demux_t *self, double seek_time, int type, int 
 	return NULL;
 }
 
-plm_packet_t *plm_demux_decode(plm_demux_t *self) {
-	if (!plm_demux_has_headers(self)) {
+plm_packet_t *plm_demux_decode(plm_demux_t *self) 
+{
+	if (!plm_demux_has_headers(self)) 
+	{
 		return NULL;
 	}
 
-	if (self->current_packet.length) {
+	if (self->current_packet.length) 
+	{
 		size_t bits_till_next_packet = self->current_packet.length << 3;
-		if (!plm_buffer_has(self->buffer, bits_till_next_packet)) {
+		if (!plm_buffer_has(self->buffer, bits_till_next_packet)) 
+		{
 			return NULL;
 		}
 		plm_buffer_skip(self->buffer, bits_till_next_packet);
@@ -2187,16 +2406,19 @@ plm_packet_t *plm_demux_decode(plm_demux_t *self) {
 	}
 
 	// Pending packet waiting for data?
-	if (self->next_packet.length) {
+	if (self->next_packet.length) 
+	{
 		return plm_demux_get_packet(self);
 	}
 
 	// Pending packet waiting for header?
-	if (self->start_code != -1) {
+	if (self->start_code != -1) 
+	{
 		return plm_demux_decode_packet(self, self->start_code);
 	}
 
-	do {
+	do 
+	{
 		self->start_code = plm_buffer_next_start_code(self->buffer);
 		if (
 			self->start_code == PLM_DEMUX_PACKET_VIDEO_1 || 
@@ -2204,7 +2426,8 @@ plm_packet_t *plm_demux_decode(plm_demux_t *self) {
 				self->start_code >= PLM_DEMUX_PACKET_AUDIO_1 && 
 				self->start_code <= PLM_DEMUX_PACKET_AUDIO_4
 			)
-		) {
+		) 
+		{
 			return plm_demux_decode_packet(self, self->start_code);
 		}
 	} while (self->start_code != -1);
@@ -2212,7 +2435,8 @@ plm_packet_t *plm_demux_decode(plm_demux_t *self) {
 	return NULL;
 }
 
-double plm_demux_decode_time(plm_demux_t *self) {
+double plm_demux_decode_time(plm_demux_t *self) 
+{
 	int64_t clock = plm_buffer_read(self->buffer, 3) << 30;
 	plm_buffer_skip(self->buffer, 1);
 	clock |= plm_buffer_read(self->buffer, 15) << 15;
@@ -2222,8 +2446,10 @@ double plm_demux_decode_time(plm_demux_t *self) {
 	return (double)clock / 90000.0;
 }
 
-plm_packet_t *plm_demux_decode_packet(plm_demux_t *self, int type) {
-	if (!plm_buffer_has(self->buffer, 16 << 3)) {
+plm_packet_t *plm_demux_decode_packet(plm_demux_t *self, int type) 
+{
+	if (!plm_buffer_has(self->buffer, 16 << 3)) 
+	{
 		return NULL;
 	}
 
@@ -2234,37 +2460,44 @@ plm_packet_t *plm_demux_decode_packet(plm_demux_t *self, int type) {
 	self->next_packet.length -= plm_buffer_skip_bytes(self->buffer, 0xff); // stuffing
 
 	// skip P-STD
-	if (plm_buffer_read(self->buffer, 2) == 0x01) {
+	if (plm_buffer_read(self->buffer, 2) == 0x01) 
+	{
 		plm_buffer_skip(self->buffer, 16);
 		self->next_packet.length -= 2;
 	}
 
 	int pts_dts_marker = plm_buffer_read(self->buffer, 2);
-	if (pts_dts_marker == 0x03) {
+	if (pts_dts_marker == 0x03) 
+	{
 		self->next_packet.pts = plm_demux_decode_time(self);
 		self->last_decoded_pts = self->next_packet.pts;
 		plm_buffer_skip(self->buffer, 40); // skip dts
 		self->next_packet.length -= 10;
 	}
-	else if (pts_dts_marker == 0x02) {
+	else if (pts_dts_marker == 0x02) 
+	{
 		self->next_packet.pts = plm_demux_decode_time(self);
 		self->last_decoded_pts = self->next_packet.pts;
 		self->next_packet.length -= 5;
 	}
-	else if (pts_dts_marker == 0x00) {
+	else if (pts_dts_marker == 0x00) 
+	{
 		self->next_packet.pts = PLM_PACKET_INVALID_TS;
 		plm_buffer_skip(self->buffer, 4);
 		self->next_packet.length -= 1;
 	}
-	else {
+	else 
+	{
 		return NULL; // invalid
 	}
 	
 	return plm_demux_get_packet(self);
 }
 
-plm_packet_t *plm_demux_get_packet(plm_demux_t *self) {
-	if (!plm_buffer_has(self->buffer, self->next_packet.length << 3)) {
+plm_packet_t *plm_demux_get_packet(plm_demux_t *self) 
+{
+	if (!plm_buffer_has(self->buffer, self->next_packet.length << 3)) 
+	{
 		return NULL;
 	}
 
@@ -2322,6 +2555,263 @@ static const uint8_t PLM_VIDEO_ZIG_ZAG[] = {
 	58, 59, 52, 45, 38, 31, 39, 46,
 	53, 60, 61, 54, 47, 55, 62, 63
 };
+
+/* MPEG-2 tables: alternate scan, non-linear quantiser scale, and the
+ * MPEG-2 intra DCT coefficient VLC table (ISO/IEC 13818-2 Table B-15). */
+static const uint8_t PLM_VIDEO_ZIG_ZAG_ALTERNATE[] = {
+	0, 1, 2, 3, 8, 9, 16, 17, 10, 11, 4, 5, 6, 7, 15, 14, 13, 12, 19, 18, 24, 25, 32, 33, 26, 27, 20, 21, 22, 23, 28, 29, 30, 31, 34, 35, 40, 41, 48, 49, 42, 43, 36, 37, 38, 39, 44, 45, 46, 47, 50, 51, 56, 57, 58, 59, 52, 53, 54, 55, 60, 61, 62, 63
+};
+static const uint8_t PLM_VIDEO_QUANT_SCALE_NONLINEAR[32] = {
+	0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 40, 44, 48, 52, 56, 64, 72, 80, 88, 96, 104, 112
+};
+
+static const plm_vlc_uint_t PLM_VIDEO_DCT_COEFF_MPEG2[] = {
+	{ 3 << 1, 0 },
+	{ 1 << 1, 0 },
+	{ 0, 0x0001 },
+	{ 2 << 1, 0 },
+	{ 0, 0x0002 },
+	{ 6 << 1, 0 },
+	{ 8 << 1, 0 },
+	{ 4 << 1, 0 },
+	{ 0, 0x0101 },
+	{ 5 << 1, 0 },
+	{ 0, 0x0001 },
+	{ 0, 0x0003 },
+	{ 7 << 1, 0 },
+	{ 12 << 1, 0 },
+	{ 0, 0x0004 },
+	{ 0, 0x0005 },
+	{ 9 << 1, 0 },
+	{ 17 << 1, 0 },
+	{ 25 << 1, 0 },
+	{ 10 << 1, 0 },
+	{ 11 << 1, 0 },
+	{ 90 << 1, 0 },
+	{ 0, 0x0007 },
+	{ 0, 0x0006 },
+	{ 13 << 1, 0 },
+	{ 15 << 1, 0 },
+	{ 59 << 1, 0 },
+	{ 14 << 1, 0 },
+	{ 0, 0x0a01 },
+	{ 0, 0x0008 },
+	{ 16 << 1, 0 },
+	{ 23 << 1, 0 },
+	{ 0, 0x0009 },
+	{ 22 << 1, 0 },
+	{ 18 << 1, 0 },
+	{ 58 << 1, 0 },
+	{ 19 << 1, 0 },
+	{ 0, 0x0201 },
+	{ 20 << 1, 0 },
+	{ 60 << 1, 0 },
+	{ 62 << 1, 0 },
+	{ 21 << 1, 0 },
+	{ 0, 0x000b },
+	{ 0, 0x000a },
+	{ 0, 0x000c },
+	{ 0, 0x000d },
+	{ 80 << 1, 0 },
+	{ 24 << 1, 0 },
+	{ 0, 0x000e },
+	{ 0, 0x000f },
+	{ 26 << 1, 0 },
+	{ 78 << 1, 0 },
+	{ 27 << 1, 0 },
+	{ 0, 0xffff },
+	{ 28 << 1, 0 },
+	{ 81 << 1, 0 },
+	{ 29 << 1, 0 },
+	{ 84 << 1, 0 },
+	{ 30 << 1, 0 },
+	{ 63 << 1, 0 },
+	{ 46 << 1, 0 },
+	{ 31 << 1, 0 },
+	{ 39 << 1, 0 },
+	{ 32 << 1, 0 },
+	{ 36 << 1, 0 },
+	{ 33 << 1, 0 },
+	{ 35 << 1, 0 },
+	{ 34 << 1, 0 },
+	{ 0, 0x0011 },
+	{ 0, 0x0010 },
+	{ 0, 0x0013 },
+	{ 0, 0x0012 },
+	{ 38 << 1, 0 },
+	{ 37 << 1, 0 },
+	{ 0, 0x0015 },
+	{ 0, 0x0014 },
+	{ 0, 0x0017 },
+	{ 0, 0x0016 },
+	{ 43 << 1, 0 },
+	{ 40 << 1, 0 },
+	{ 42 << 1, 0 },
+	{ 41 << 1, 0 },
+	{ 0, 0x0019 },
+	{ 0, 0x0018 },
+	{ 0, 0x001b },
+	{ 0, 0x001a },
+	{ 45 << 1, 0 },
+	{ 44 << 1, 0 },
+	{ 0, 0x001d },
+	{ 0, 0x001c },
+	{ 0, 0x001f },
+	{ 0, 0x001e },
+	{ 72 << 1, 0 },
+	{ 47 << 1, 0 },
+	{ 51 << 1, 0 },
+	{ 48 << 1, 0 },
+	{ 49 << 1, 0 },
+	{ 68 << 1, 0 },
+	{ 50 << 1, 0 },
+	{ 71 << 1, 0 },
+	{ 0, 0x0020 },
+	{ 0, 0x010e },
+	{ 55 << 1, 0 },
+	{ 52 << 1, 0 },
+	{ 54 << 1, 0 },
+	{ 53 << 1, 0 },
+	{ 0, 0x0022 },
+	{ 0, 0x0021 },
+	{ 0, 0x0024 },
+	{ 0, 0x0023 },
+	{ 57 << 1, 0 },
+	{ 56 << 1, 0 },
+	{ 0, 0x0026 },
+	{ 0, 0x0025 },
+	{ 0, 0x0028 },
+	{ 0, 0x0027 },
+	{ 0, 0x0102 },
+	{ 0, 0x0301 },
+	{ 0, 0x0901 },
+	{ 0, 0x0103 },
+	{ 106 << 1, 0 },
+	{ 61 << 1, 0 },
+	{ 0, 0x0302 },
+	{ 0, 0x0104 },
+	{ 0, 0x0105 },
+	{ 0, 0x0b01 },
+	{ 64 << 1, 0 },
+	{ 113 << 1, 0 },
+	{ 88 << 1, 0 },
+	{ 65 << 1, 0 },
+	{ 67 << 1, 0 },
+	{ 66 << 1, 0 },
+	{ 0, 0x0106 },
+	{ 0, 0 },
+	{ 0, 0x0205 },
+	{ 0, 0x0107 },
+	{ 70 << 1, 0 },
+	{ 69 << 1, 0 },
+	{ 0, 0x0109 },
+	{ 0, 0x0108 },
+	{ 0, 0x010b },
+	{ 0, 0x010a },
+	{ 0, 0x010d },
+	{ 0, 0x010c },
+	{ 0, 0 },
+	{ 73 << 1, 0 },
+	{ 74 << 1, 0 },
+	{ 103 << 1, 0 },
+	{ 75 << 1, 0 },
+	{ 96 << 1, 0 },
+	{ 77 << 1, 0 },
+	{ 76 << 1, 0 },
+	{ 0, 0x0110 },
+	{ 0, 0x010f },
+	{ 0, 0x0112 },
+	{ 0, 0x0111 },
+	{ 98 << 1, 0 },
+	{ 79 << 1, 0 },
+	{ 0, 0x0601 },
+	{ 0, 0x0202 },
+	{ 0, 0x0203 },
+	{ 0, 0x0402 },
+	{ 94 << 1, 0 },
+	{ 82 << 1, 0 },
+	{ 83 << 1, 0 },
+	{ 0, 0x0f01 },
+	{ 0, 0x0204 },
+	{ 0, 0x1001 },
+	{ 91 << 1, 0 },
+	{ 85 << 1, 0 },
+	{ 109 << 1, 0 },
+	{ 86 << 1, 0 },
+	{ 87 << 1, 0 },
+	{ 95 << 1, 0 },
+	{ 0, 0x0303 },
+	{ 0, 0 },
+	{ 102 << 1, 0 },
+	{ 89 << 1, 0 },
+	{ 0, 0x0503 },
+	{ 0, 0x0304 },
+	{ 0, 0x0401 },
+	{ 0, 0x0501 },
+	{ 92 << 1, 0 },
+	{ 99 << 1, 0 },
+	{ 101 << 1, 0 },
+	{ 93 << 1, 0 },
+	{ 0, 0x0403 },
+	{ 0, 0 },
+	{ 0, 0x0502 },
+	{ 0, 0x0e01 },
+	{ 0, 0x0602 },
+	{ 0, 0x1101 },
+	{ 97 << 1, 0 },
+	{ 108 << 1, 0 },
+	{ 0, 0x0603 },
+	{ 0, 0x1002 },
+	{ 0, 0x0701 },
+	{ 0, 0x0801 },
+	{ 100 << 1, 0 },
+	{ 112 << 1, 0 },
+	{ 0, 0 },
+	{ 0, 0x0702 },
+	{ 0, 0 },
+	{ 0, 0x0802 },
+	{ 0, 0x0a02 },
+	{ 0, 0x0902 },
+	{ 104 << 1, 0 },
+	{ 119 << 1, 0 },
+	{ 107 << 1, 0 },
+	{ 105 << 1, 0 },
+	{ 0, 0x0b02 },
+	{ 0, 0x1f01 },
+	{ 0, 0x0d01 },
+	{ 0, 0x0c01 },
+	{ 0, 0x0d02 },
+	{ 0, 0x0c02 },
+	{ 0, 0x0f02 },
+	{ 0, 0x0e02 },
+	{ 111 << 1, 0 },
+	{ 110 << 1, 0 },
+	{ 0, 0x1201 },
+	{ 0, 0 },
+	{ 0, 0 },
+	{ 0, 0x1301 },
+	{ 0, 0x1501 },
+	{ 0, 0x1401 },
+	{ 117 << 1, 0 },
+	{ 114 << 1, 0 },
+	{ 116 << 1, 0 },
+	{ 115 << 1, 0 },
+	{ 0, 0x1701 },
+	{ 0, 0x1601 },
+	{ 0, 0x1901 },
+	{ 0, 0x1801 },
+	{ 0, 0 },
+	{ 118 << 1, 0 },
+	{ 0, 0 },
+	{ 0, 0x1a01 },
+	{ 121 << 1, 0 },
+	{ 120 << 1, 0 },
+	{ 0, 0x1c01 },
+	{ 0, 0x1b01 },
+	{ 0, 0x1e01 },
+	{ 0, 0x1d01 },
+};
+
 
 static const uint8_t PLM_VIDEO_INTRA_QUANT_MATRIX[] = {
 	 8, 16, 19, 22, 26, 27, 29, 34,
@@ -2750,6 +3240,18 @@ struct plm_video_t {
 
 	int has_reference_frame;
 	int assume_no_b_frames;
+	int mpeg2;
+	int progressive_sequence;
+	int chroma_format;
+	int intra_dc_precision;
+	int q_scale_type;
+	int intra_vlc_format;
+	int alternate_scan;
+	int frame_pred_frame_dct;
+	int picture_structure;
+	int repeat_first_field;
+	int progressive_frame;
+	int field_coded;
 };
 
 static inline uint8_t plm_clamp(int n) {
@@ -2764,6 +3266,7 @@ static inline uint8_t plm_clamp(int n) {
 
 int plm_video_decode_sequence_header(plm_video_t *self);
 void plm_video_init_frame(plm_video_t *self, plm_frame_t *frame, uint8_t *base);
+int plm_video_decode_extension(plm_video_t *self);
 void plm_video_decode_picture(plm_video_t *self);
 void plm_video_decode_slice(plm_video_t *self, int slice);
 void plm_video_decode_macroblock(plm_video_t *self);
@@ -2993,6 +3496,14 @@ int plm_video_decode_sequence_header(plm_video_t *self) {
 		memcpy(self->non_intra_quant_matrix, PLM_VIDEO_NON_INTRA_QUANT_MATRIX, 64);
 	}
 
+	/* MPEG-2 sequence header is followed by the sequence extension, which
+	 * carries the upper width/height bits. Apply it before deriving the
+	 * macroblock grid from width/height. */
+	self->mpeg2 = FALSE;
+	self->start_code = plm_buffer_next_start_code(self->buffer);
+	if (self->start_code == PLM_START_EXTENSION)
+		plm_video_decode_extension(self);
+
 	self->mb_width = (self->width + 15) >> 4;
 	self->mb_height = (self->height + 15) >> 4;
 	self->mb_size = self->mb_width * self->mb_height;
@@ -3037,6 +3548,52 @@ void plm_video_init_frame(plm_video_t *self, plm_frame_t *frame, uint8_t *base) 
 	frame->cb.data = base + luma_plane_size + chroma_plane_size;
 }
 
+
+/* Parse an MPEG-2 extension start code payload (the start code was consumed
+ * by the caller). Returns TRUE for a known MPEG-2 extension. */
+int plm_video_decode_extension(plm_video_t *self) {
+	int id = plm_buffer_read(self->buffer, 4);
+	if (id == 1) { // sequence extension
+		self->mpeg2 = TRUE;
+		plm_buffer_read(self->buffer, 8); // profile_and_level_indication
+		self->progressive_sequence = plm_buffer_read(self->buffer, 1);
+		self->chroma_format = plm_buffer_read(self->buffer, 2);
+		int width_ext = plm_buffer_read(self->buffer, 2);
+		int height_ext = plm_buffer_read(self->buffer, 2);
+		self->width += width_ext << 12;
+		self->height += height_ext << 12;
+		plm_buffer_skip(self->buffer, 12 + 1 + 8 + 1); // bit_rate, marker, vbv, low_delay
+		int fr_n = plm_buffer_read(self->buffer, 2);
+		int fr_d = plm_buffer_read(self->buffer, 5);
+		if (fr_n && fr_d)
+			self->framerate *= (double)(fr_n + 1) / (double)(fr_d + 1);
+		return 1;
+	}
+	if (id == 8) { // picture coding extension
+		self->field_coded = 0;
+		int f_code[4];
+		for (int i = 0; i < 4; i++)
+			f_code[i] = plm_buffer_read(self->buffer, 4);
+		self->motion_forward.r_size = f_code[0] - 1;
+		self->motion_backward.r_size = f_code[1] - 1;
+		self->intra_dc_precision = plm_buffer_read(self->buffer, 2);
+		self->picture_structure = plm_buffer_read(self->buffer, 2);
+		plm_buffer_skip(self->buffer, 1); // top_field_first
+		self->frame_pred_frame_dct = plm_buffer_read(self->buffer, 1);
+		plm_buffer_skip(self->buffer, 1); // concealment_motion_vectors
+		self->q_scale_type = plm_buffer_read(self->buffer, 1);
+		self->intra_vlc_format = plm_buffer_read(self->buffer, 1);
+		self->alternate_scan = plm_buffer_read(self->buffer, 1);
+		self->repeat_first_field = plm_buffer_read(self->buffer, 1);
+		plm_buffer_skip(self->buffer, 1); // chroma_420_type
+		self->progressive_frame = plm_buffer_read(self->buffer, 1);
+		if (self->picture_structure != 3)
+			self->field_coded = 1;
+		return 1;
+	}
+	return 0;
+}
+
 void plm_video_decode_picture(plm_video_t *self) {
 	plm_buffer_skip(self->buffer, 10); // skip temporalReference
 	self->picture_type = plm_buffer_read(self->buffer, 3);
@@ -3047,29 +3604,58 @@ void plm_video_decode_picture(plm_video_t *self) {
 		return;
 	}
 
-	// Forward full_px, f_code
-	if (
-		self->picture_type == PLM_VIDEO_PICTURE_TYPE_PREDICTIVE ||
-		self->picture_type == PLM_VIDEO_PICTURE_TYPE_B
-	) {
-		self->motion_forward.full_px = plm_buffer_read(self->buffer, 1);
-		int f_code = plm_buffer_read(self->buffer, 3);
-		if (f_code == 0) {
-			// Ignore picture with zero f_code
-			return;
+	// MPEG-2: the f_code values and the picture coding mode come from the
+	// picture coding extension that follows the picture header.
+	if (self->mpeg2) {
+		self->intra_dc_precision = 0;
+		self->q_scale_type = 0;
+		self->intra_vlc_format = 0;
+		self->alternate_scan = 0;
+		self->frame_pred_frame_dct = 1;
+		self->picture_structure = 3;
+		self->progressive_frame = 1;
+		self->field_coded = 0;
+		self->motion_forward.r_size = 0;
+		self->motion_backward.r_size = 0;
+		for (;;) {
+			self->start_code = plm_buffer_next_start_code(self->buffer);
+			if (self->start_code != PLM_START_EXTENSION)
+				break;
+			plm_video_decode_extension(self);
 		}
-		self->motion_forward.r_size = f_code - 1;
+		if (self->field_coded || !self->frame_pred_frame_dct)
+			return;
+		if (self->picture_type != PLM_VIDEO_PICTURE_TYPE_INTRA) {
+			if (self->motion_forward.r_size < 0 ||
+				(self->picture_type == PLM_VIDEO_PICTURE_TYPE_B && self->motion_backward.r_size < 0))
+				return;
+		}
 	}
-
-	// Backward full_px, f_code
-	if (self->picture_type == PLM_VIDEO_PICTURE_TYPE_B) {
-		self->motion_backward.full_px = plm_buffer_read(self->buffer, 1);
-		int f_code = plm_buffer_read(self->buffer, 3);
-		if (f_code == 0) {
-			// Ignore picture with zero f_code
-			return;
+	else {
+		// Forward full_px, f_code
+		if (
+			self->picture_type == PLM_VIDEO_PICTURE_TYPE_PREDICTIVE ||
+			self->picture_type == PLM_VIDEO_PICTURE_TYPE_B
+		) {
+			self->motion_forward.full_px = plm_buffer_read(self->buffer, 1);
+			int f_code = plm_buffer_read(self->buffer, 3);
+			if (f_code == 0) {
+				// Ignore picture with zero f_code
+				return;
+			}
+			self->motion_forward.r_size = f_code - 1;
 		}
-		self->motion_backward.r_size = f_code - 1;
+
+		// Backward full_px, f_code
+		if (self->picture_type == PLM_VIDEO_PICTURE_TYPE_B) {
+			self->motion_backward.full_px = plm_buffer_read(self->buffer, 1);
+			int f_code = plm_buffer_read(self->buffer, 3);
+			if (f_code == 0) {
+				// Ignore picture with zero f_code
+				return;
+			}
+			self->motion_backward.r_size = f_code - 1;
+		}
 	}
 
 	plm_frame_t frame_temp = self->frame_forward;
@@ -3115,11 +3701,13 @@ void plm_video_decode_slice(plm_video_t *self, int slice) {
 	// Reset motion vectors and DC predictors
 	self->motion_backward.h = self->motion_forward.h = 0;
 	self->motion_backward.v = self->motion_forward.v = 0;
-	self->dc_predictor[0] = 128;
-	self->dc_predictor[1] = 128;
-	self->dc_predictor[2] = 128;
+	self->dc_predictor[0] = 128 << self->intra_dc_precision;
+	self->dc_predictor[1] = 128 << self->intra_dc_precision;
+	self->dc_predictor[2] = 128 << self->intra_dc_precision;
 
 	self->quantizer_scale = plm_buffer_read(self->buffer, 5);
+	if (self->mpeg2)
+		self->quantizer_scale = self->q_scale_type ? PLM_VIDEO_QUANT_SCALE_NONLINEAR[self->quantizer_scale] : (self->quantizer_scale << 1);
 
 	// Skip extra
 	while (plm_buffer_read(self->buffer, 1)) {
@@ -3163,9 +3751,9 @@ void plm_video_decode_macroblock(plm_video_t *self) {
 		}
 		if (increment > 1) {
 			// Skipped macroblocks reset DC predictors
-			self->dc_predictor[0] = 128;
-			self->dc_predictor[1] = 128;
-			self->dc_predictor[2] = 128;
+			self->dc_predictor[0] = 128 << self->intra_dc_precision;
+			self->dc_predictor[1] = 128 << self->intra_dc_precision;
+			self->dc_predictor[2] = 128 << self->intra_dc_precision;
 
 			// Skipped macroblocks in P-pictures reset motion vectors
 			if (self->picture_type == PLM_VIDEO_PICTURE_TYPE_PREDICTIVE) {
@@ -3204,6 +3792,8 @@ void plm_video_decode_macroblock(plm_video_t *self) {
 	// Quantizer scale
 	if ((self->macroblock_type & 0x10) != 0) {
 		self->quantizer_scale = plm_buffer_read(self->buffer, 5);
+		if (self->mpeg2)
+			self->quantizer_scale = self->q_scale_type ? PLM_VIDEO_QUANT_SCALE_NONLINEAR[self->quantizer_scale] : (self->quantizer_scale << 1);
 	}
 
 	if (self->macroblock_intra) {
@@ -3213,9 +3803,9 @@ void plm_video_decode_macroblock(plm_video_t *self) {
 	}
 	else {
 		// Non-intra macroblocks reset DC predictors
-		self->dc_predictor[0] = 128;
-		self->dc_predictor[1] = 128;
-		self->dc_predictor[2] = 128;
+		self->dc_predictor[0] = 128 << self->intra_dc_precision;
+		self->dc_predictor[1] = 128 << self->intra_dc_precision;
+		self->dc_predictor[2] = 128 << self->intra_dc_precision;
 
 		plm_video_decode_motion_vectors(self);
 		plm_video_predict_macroblock(self);
@@ -3427,7 +4017,7 @@ void plm_video_decode_block(plm_video_t *self, int block) {
 	int level = 0;
 	while (TRUE) {
 		int run = 0;
-		uint16_t coeff = plm_buffer_read_vlc_uint(self->buffer, PLM_VIDEO_DCT_COEFF);
+		uint16_t coeff = plm_buffer_read_vlc_uint(self->buffer, self->mpeg2 && self->intra_vlc_format && self->macroblock_intra ? PLM_VIDEO_DCT_COEFF_MPEG2 : PLM_VIDEO_DCT_COEFF);
 
 		if ((coeff == 0x0001) && (n > 0) && (plm_buffer_read(self->buffer, 1) == 0)) {
 			// end_of_block
@@ -3460,7 +4050,7 @@ void plm_video_decode_block(plm_video_t *self, int block) {
 			return; // invalid
 		}
 
-		int de_zig_zagged = PLM_VIDEO_ZIG_ZAG[n];
+		int de_zig_zagged = (self->mpeg2 && self->alternate_scan) ? PLM_VIDEO_ZIG_ZAG_ALTERNATE[n] : PLM_VIDEO_ZIG_ZAG[n];
 		n++;
 
 		// Dequantize, oddify, clip
@@ -4018,10 +4608,13 @@ int plm_audio_decode_header(plm_audio_t *self) {
 	self->layer = plm_buffer_read(self->buffer, 2);
 	int hasCRC = !plm_buffer_read(self->buffer, 1);
 
-	if (
-		self->version != PLM_AUDIO_MPEG_1 ||
-		self->layer != PLM_AUDIO_LAYER_II
-	) {
+	if (self->version != PLM_AUDIO_MPEG_1) {
+		return 0;
+	}
+	if (self->layer == PLM_AUDIO_LAYER_III) {
+		return 0; /* also recognised by dr_mp3; never demux as Layer II */
+	}
+	if (self->layer != PLM_AUDIO_LAYER_II) {
 		return 0;
 	}
 
