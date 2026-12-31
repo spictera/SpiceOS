@@ -4,18 +4,15 @@ import time
 import threading
 
 
-def check_parallel_sharing(trace):
-    # This fixture delivers only small CSS and script bodies. Compare the
-    # queue's payload total with bytes adopted by WebCore for this page.
-    lines = trace.splitlines()
-    deliveries = [dict(item.split('=', 1) for item in line.split()[3:])
-                  for line in lines if line.startswith('WebCore delivery ')]
-    profiles = [line for line in lines if line.startswith('WebCore profile ') and 'shared_bytes=' in line]
-    if deliveries and profiles:
-        received = sum(int(row['bytes']) for row in deliveries)
+def check_parallel_sharing(trace, expected):
+    # Ready prefetches bypass the reply queue. Count the decoded fixture
+    # bodies so every byte must be shared under either scheduling order.
+    profiles = [line for line in trace.splitlines()
+                if line.startswith('WebCore profile ') and 'shared_bytes=' in line]
+    if profiles:
         shared = sum(int(line.split('shared_bytes=')[1].split()[0]) for line in profiles)
-        if not received or shared != received:
-            raise AssertionError(f'WebCore shared {shared} of {received} parallel response bytes')
+        if not expected or shared != expected:
+            raise AssertionError(f'WebCore shared {shared} of {expected} parallel response bytes')
 
 
 def check_live_frame(path):
@@ -30,7 +27,7 @@ def check_live_frame(path):
         raise AssertionError(f'Live viewport is a single solid color in {path}')
 
 
-def verify_preview(process, work, serial, deadline, *, standalone=False, builtin=False, installed=False, frontend=None, parallel_only=False, image_formats=False, early_frame=False, live_host=None, rejected_script=False):
+def verify_preview(process, work, serial, deadline, *, standalone=False, builtin=False, installed=False, frontend=None, parallel_only=False, layout_profile=False, image_formats=False, early_frame=False, live_host=None, rejected_script=False, idle_elf=None):
     cursor = [320, 240]
 
     def command(text, delay=.2):
@@ -51,6 +48,41 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
                 return
             time.sleep(.2)
         raise AssertionError(f'Waiting for {marker} failed\n{serial.read_text(errors="replace")}')
+
+    def check_idle(phase):
+        # The Workbench image is fixed-address. Sample existing diagnostics
+        # without touching LVGL or waking the guest through a test callback.
+        import subprocess
+        symbols = subprocess.check_output(['nm', '-an', str(idle_elf)], text=True)
+        addresses = {}
+        for line in symbols.splitlines():
+            fields = line.split()
+            if len(fields) == 3 and fields[2] in ('presented_pointer', 'wb_input_diagnostics'):
+                addresses[fields[2]] = int(fields[0], 16)
+        if len(addresses) != 2:
+            raise AssertionError(f'Missing Workbench diagnostics in {idle_elf}')
+
+        def read(name, offset, sample):
+            path = work / f'{phase}-{name}-{sample}.bin'
+            command(f'pmemsave {addresses[name] + offset:#x} 4 "{path}"', .05)
+            until = min(deadline, time.monotonic() + 5)
+            while process.poll() is None and time.monotonic() < until:
+                if path.exists() and path.stat().st_size == 4:
+                    return int.from_bytes(path.read_bytes(), 'little')
+                time.sleep(.05)
+            raise AssertionError(f'No {phase} sample for {name}')
+
+        def sample(label):
+            # presented_pointer is {x, y, state, serial}, all 32-bit.
+            return read('presented_pointer', 12, label), read('wb_input_diagnostics', 0, label)
+
+        before = sample('start')
+        time.sleep(6)
+        after = sample('end')
+        frames, polls = ((b - a) % (1 << 32) for a, b in zip(before, after))
+        if not before[0] or frames or polls < 2:
+            raise AssertionError(f'{phase} idle check failed: {frames} frames, {polls} UI polls')
+        print(f'PASS: {phase} idle for 6 s, {polls} UI polls, no display frames', flush=True)
 
     def move(x, y):
         command(f'mouse_move {x - cursor[0]} {y - cursor[1]}', 1)
@@ -80,7 +112,12 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
 
     if standalone:
         wait_for('Workbench: directory /')
-        time.sleep(2)
+        if idle_elf:
+            wait_for('networking.service: DHCP address acquired')
+            time.sleep(3)  # Allow the 2 s network indicator update to reach the display.
+            check_idle('desktop')
+        else:
+            time.sleep(2)
     if standalone and not builtin:
         if installed:
             # Standard Workbench starts the browser on demand from the dock.
@@ -181,6 +218,16 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             command(f'screendump "{work}/failed.ppm"', 1)
         raise AssertionError(f'No WebCore paint for {address}. See {serial}')
 
+    def scroll_down():
+        move(200, 350)
+        command('mouse_button 1', .25)
+        command('mouse_move 0 -180', .3)
+        command('mouse_move 0 -80', .3)
+        cursor[:] = [200, 90]
+        command('mouse_button 0', .25)
+        time.sleep(1)
+
+
     if image_formats:
         requests = []
         release = threading.Event()
@@ -225,11 +272,37 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
                     break
             else:
                 raise AssertionError(f'Late image repaint failed, requests={requests}')
-            images = ['/pink.webp', '/blue.gif', '/amber.gif'] + [f'/small{i}.gif' for i in range(1, 5)]
+            images = ['/pink.webp', '/blue.gif', '/amber.gif', '/below.gif'] + [f'/small{i}.gif' for i in range(1, 5)]
             if any(requests.count(path) != 1 for path in images):
                 raise AssertionError(f'Unexpected image requests={requests}')
             if '/unsupported.woff' in requests or 'reason=unsupported transport' not in serial.read_text(errors='replace'):
                 raise AssertionError(f'Expected font fallback without an unsupported fetch, requests={requests}')
+            # This image starts below WebCore's 480px viewport. A taller
+            # surface alone cannot expose it if painting clips to the view.
+            marker = bytes.fromhex('874abc') * 120
+            if marker in pixels:
+                raise AssertionError('Offscreen image was visible before scrolling')
+            for _ in range(3):
+                scroll_down()
+                command(f'screendump "{work}/below.ppm"', 1)
+                if marker in (work / 'below.ppm').read_bytes():
+                    break
+            else:
+                raise AssertionError(f'No image below the viewport after scrolling, requests={requests}')
+            # The vertical stripe spans all bands. The orange block
+            # begins beyond the first 1,200 rows and requires a new band.
+            for i in range(6):
+                scroll_down()
+                command(f'screendump "{work}/band{i}.ppm"', 1)
+                pixels = (work / f'band{i}.ppm').read_bytes().split(b'\n', 3)[-1]
+                if bytes.fromhex('158461') * 40 not in pixels:
+                    raise AssertionError('Blank viewport during band transition')
+                if bytes.fromhex('bd482a') * 120 in pixels:
+                    break
+            else:
+                raise AssertionError('Scrolling did not expose a new WebCore band')
+            print('PASS: scrolling crossed the first cached band with the stripe visible')
+            print('PASS: decoded GIF below the original viewport visible after scrolling')
             print('PASS: first paint before WebP reply, then WebP and seventh image visible without reload')
         return
     if early_frame:
@@ -266,7 +339,24 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
                 release.set()
             wait_for('Browser: WebCore painted ' + url)
             check_color('painted', '318c67')
+            completion = serial.read_text(errors='replace').split('Browser: WebCore painted ' + url)[0]
+            if completion.count('WebCore render slices completion=1 ') != 1:
+                raise AssertionError('Expected exactly one parser handoff after the blocked script')
+            for line in completion.splitlines():
+                if line.startswith('WebCore delivery script ') and ' document_ms=0 ' not in line:
+                    raise AssertionError('Document completion ran inside script delivery')
+            if bytes.fromhex('a84336') * 240 in (work / 'painted.ppm').read_bytes():
+                raise AssertionError('Generated content survived removal of its matching class')
             print('PASS: provisional frame visible during download and updated by the script')
+            full = url.removesuffix('/early') + '/fullpreview'
+            before = len(serial.read_text(errors='replace'))
+            navigate(url, full)
+            wait_for('Browser: WebCore painted ' + full)
+            check_color('fullpreview', '4169ad')
+            log = serial.read_text(errors='replace')[before:]
+            if 'WebCore retaining full article preview until paint' not in log or 'WebCore snapshot offset=' in log:
+                raise AssertionError('Expected full article preview without intermediate layout')
+            print('PASS: full article preview retained until final graphical paint')
         return
     if live_host:
         return check_navigation(live_host, 'https://')
@@ -301,7 +391,10 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
 
         peers = []
 
-        def hold_parallel(path, peer):
+        response_sizes = {}
+
+        def hold_parallel(path, peer, decoded_size):
+            response_sizes[path] = decoded_size
             peers.append(peer)
             if path in ('/demand1.css', '/demand2.css'):
                 try:
@@ -320,7 +413,7 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             except threading.BrokenBarrierError:
                 pass
 
-        with serve(request_log, parallel=hold_parallel) as metadata:
+        with serve(request_log, parallel=hold_parallel, layout_profile=layout_profile) as metadata:
             origin = f'http://10.0.2.2:{int(metadata.split()[0])}'
             parallel_url = origin + '/parallel'
             navigate(previous, parallel_url)
@@ -341,7 +434,7 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             if (int(counts['submitted']) != expected or int(counts['completed']) != expected
                     or int(counts['failed']) or int(counts['discarded'])):
                 raise AssertionError(f'Expected two demand completions plus joined prefetches: {counts}')
-            check_parallel_sharing(trace)
+            check_parallel_sharing(trace, sum(response_sizes.values()))
             if 'WebCore speculative started=7 reused=7 ' not in trace:
                 raise AssertionError(f'Parallel resources were not all reused: {trace[-800:]}')
             time.sleep(1)
@@ -349,10 +442,15 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
             pixels = (work / 'parallel.ppm').read_bytes().split(b'\n', 3)[-1]
             if bytes.fromhex('318c67') * 240 not in pixels:
                 raise AssertionError('Stylesheets and deferred script did not render together')
+            # The absolute child starts halfway across its containing block.
+            # Paint containment clips its final 60 pixels.
+            for color in ('a655c1', '278fad'):
+                if pixels.count(bytes.fromhex(color)) != 120 * 24:
+                    raise AssertionError(f'Unexpected containing block or clipping for {color}')
             print(f'PASS: six concurrent fetches, queue refill and two demand loads over {len(set(peers))} sockets')
             return parallel_url
 
-    if parallel_only:
+    if parallel_only or layout_profile:
         wait_for('networking.service: DHCP address acquired')
         final = check_parallel('about:welcome')
         navigate(final, 'about:webkit/stop')
@@ -389,6 +487,9 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
         offset = start + (y * 640 + x) * 3
         if rgb[offset:offset + 3] != bytes.fromhex(color):
             raise AssertionError(f'WebCore preview pixel mismatch at {x + 12},{y}')
+    if idle_elf:
+        check_idle('webcore')
+        return
     # Maximize and restore without navigating. The frame grows by 88px.
     for name, x, y, expected in [('maximized', 581, 64, width + 44), ('restored', 597, 44, width)]:
         click(x - cursor[0], y - cursor[1])
@@ -416,15 +517,6 @@ def verify_preview(process, work, serial, deadline, *, standalone=False, builtin
     command(f'screendump "{work}/details.ppm"', 1)
     click(94 - 159, 101 - chart_link_y)
     wait_for(displayed, 4)
-    def scroll_down():
-        move(200, 350)
-        command('mouse_button 1', .25)
-        command('mouse_move 0 -180', .3)
-        command('mouse_move 0 -80', .3)
-        cursor[:] = [200, 90]
-        command('mouse_button 0', .25)
-        time.sleep(1)
-
     scroll_down()
     scrolled = work / 'scrolled.ppm'
     command(f'screendump "{scrolled}"', 1)

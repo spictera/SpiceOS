@@ -21,7 +21,7 @@ def png_chunk(kind, data):
 
 
 @contextmanager
-def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_script=None, hold_image=None, parallel=None, script_port=None):
+def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_script=None, hold_image=None, parallel=None, script_port=None, layout_profile=False):
     # Force growth of both encoded and decoded buffers. The PNG also
     # exercises the uncompressed binary path with embedded zero bytes.
     rng = random.Random(42)
@@ -203,13 +203,19 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
             b'<p><a href="javascript:void(0)">No script</a></p>'
             b'<p>Mixed <a href="three">text</a></p></article>'
             b'<script src="/hold.js"></script><!--' + b'z' * 48000 + b'-->'),
+        '/fullpreview': ('text/html; charset=utf-8',
+            b'<!doctype html><body><div style="height:100px;background:#4169ad"></div><article>'
+            + b''.join(f'<p>Story {i}</p>'.encode() for i in range(24))
+            + b'</article><!--' + b'x' * 64000 + b'-->'),
         '/early': ('text/html; charset=utf-8',
-            b'<!doctype html><body><div id="early" style="height:100px;background:#a84336"></div>'
+            b'<!doctype html><style>#early{height:100px;background:#318c67}'
+            b'.waiting::before,.waiting::after{content:"";display:block;height:50px;background:#a84336}'
+            b'</style><body><div id="early" class="waiting"></div>'
             b'<script src="/early.js"></script>'
             # Resume past the scheduler's 4096-token checkpoint. The final
             # color requires both script execution and parsing the tail.
             + b'<!--buffered-->' * 4200
-            + b'<script>if(window.earlyReady)document.getElementById("early").style.background="#318c67";'
+            + b'<script>if(window.earlyReady)document.getElementById("early").className="";'
             + b' ' * 1100 + b'</script></body>'),
         '/early.js': ('text/javascript', b'window.earlyReady=true;'),
         '/hold.js': ('text/javascript', b'document.title="done";'),
@@ -241,14 +247,36 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
                            # A blocking inline script must resume after the
                            # sheets arrive, before the body is constructed.
                            b'<script>window.sheetsReady=true;</script></head>'
-                           b'<body><div id="box"></div></body>')
+                           b'<body id="outer"><main class="feed"><section><div class="feed">'
+                           b'<aside><div id="box"></div></aside></div></section></main>'
+                           b'<div style="width:240px;contain:layout paint;height:48px">'
+                           b'<div style="width:50%;height:24px;background:#a655c1"></div>'
+                           b'<div style="position:absolute;left:50%;top:24px;width:75%;height:24px;'
+                           b'background:#278fad"></div></div></body>')
+    if layout_profile:
+        card = (b'<article><div><span>Local rendering test</span></div>'
+                b'<div style="width:60%;height:12px"><b>nested</b></div></article>')
+        rules = (b'<style>article{width:80%;margin:2px;position:relative}'
+                 b'article:nth-child(3n){overflow:hidden}article:nth-child(5n){contain:layout paint}'
+                 b'article:nth-child(7n){display:flow-root}</style>')
+        mime, html = routes['/parallel']
+        routes['/parallel'] = (mime, html.replace(b'</body>', rules + card * 160 + b'</body>'))
     routes['/first.css'] = ('text/css', gzip.compress(b'#box{height:80px;background:#d34458}', mtime=0))
-    routes['/second.css'] = ('text/css', gzip.compress(b'#box.ready{background:#318c67}', mtime=0))
+    # The nearest .feed fails the child relation. Continue up to main,
+    # and reject reversed ancestors even though both names are present.
+    routes['/second.css'] = ('text/css', gzip.compress(
+        b'#outer > .feed #box.ready{background:#318c67}'
+        b'.feed #outer #box.ready,#outer > .feed > #box.ready{background:#d34458}', mtime=0))
     for i in range(3):
         routes[f'/extra{i}.css'] = ('text/css', gzip.compress(b'#box{border:0}', mtime=0))
     routes['/demand1.css'] = ('text/css', gzip.compress(b'#box{width:260px}', mtime=0))
     routes['/demand2.css'] = ('text/css', gzip.compress(b'#box{margin:0}', mtime=0))
-    routes['/ready.js'] = ('text/javascript', b'window.readyClass="ready";')
+    # Force the parser past the six inline variable sets, then verify
+    # captures, default parameters and shadowing after the scope exits.
+    routes['/ready.js'] = ('text/javascript',
+        b'function outer(x){let y=(((((((x+1)))))));'
+        b'return (z=2)=>{let x=(y+z);return ()=>x;};}'
+        b'if(outer(39)()()===42)window.readyClass="ready";')
     routes['/finish.js'] = ('text/javascript', b'if(window.sheetsReady)document.getElementById("box").className=window.readyClass;')
     routes['/containers'] = ('text/html; charset=utf-8',
                              b'<!doctype html><style>body{margin:0}section{container-type:inline-size}'
@@ -276,11 +304,16 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
         b'<img width="8" height="8" src="/small2.gif">'
         b'<img width="8" height="8" src="/small3.gif">'
         b'<img width="8" height="8" src="/small4.gif">'
-        b'<img width="80" height="80" src="/amber.gif"><p>Font fallback</p>')
+        b'<img width="80" height="80" src="/amber.gif"><p>Font fallback</p>'
+        b'<img decoding="async" loading="lazy" style="position:absolute;left:8px;top:500px;width:210px;height:400px" src="/below.gif">'
+        b'<div style="position:absolute;top:0;left:440px;width:50px;height:3400px;background:#158461"></div>'
+        b'<div style="position:absolute;top:1350px;left:8px;width:180px;height:2050px;background:#bd482a"></div>')
     routes['/pink.webp'] = ('image/webp', bytes.fromhex(
         '524946461e000000574542505650384c110000002f07c0010007509592d7b2ff8188e87f0000'))
     routes['/blue.gif'] = ('image/gif', bytes.fromhex(
         '47494638376108000800810000178dba0000000000000000002c000000000800080000080f0001081c48b0a0c18308132a4c1810003b'))
+    routes['/below.gif'] = ('image/gif', routes['/blue.gif'][1].replace(
+        bytes.fromhex('178dba'), bytes.fromhex('874abc')))
     # A seventh distinct image exceeds the six HTTP workers.
     for i in range(1, 5):
         routes[f'/small{i}.gif'] = routes['/blue.gif']
@@ -307,7 +340,9 @@ def serve(request_log=None, before_tail=None, *, gzip_document=False, hold_scrip
             if request_log is not None:
                 request_log.append(self.path)
             if parallel and self.path in ('/demand1.css', '/demand2.css', '/first.css', '/second.css', '/extra0.css', '/extra1.css', '/extra2.css', '/ready.js', '/finish.js'):
-                parallel(self.path, self.client_address)
+                mime, payload = routes[self.path]
+                decoded = gzip.decompress(payload) if mime.startswith('text/css') else payload
+                parallel(self.path, self.client_address, len(decoded))
             if self.path == '/pink.webp' and hold_image:
                 hold_image()
             if self.path in ('/hold.js', '/early.js') and hold_script:

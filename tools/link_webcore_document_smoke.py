@@ -27,7 +27,7 @@ def font_wrapper():
 def completion_wrappers():
     header = ROOT / 'apps/browser/webkit/CompletionProfile.h'
     symbols = re.findall(r'^#define SPICE_\w+ "(_Z\w+)"', header.read_text(), re.MULTILINE)
-    if len(symbols) != 7:
+    if len(symbols) != 13:
         raise SystemExit('Missing WebCore completion profiling symbols')
     return [f'-Wl,--wrap={symbol}' for symbol in symbols]
 

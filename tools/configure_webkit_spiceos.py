@@ -234,11 +234,26 @@ def stage_cmake_source(source, destination, overlay, build_pal=False, configure_
                 subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', nesting_patch],
                                cwd=staging, check=True)
                 webcore_inputs.extend((nesting_patch, webcore/'css/parser/CSSParser.h'))
+                selector_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-selector-walk.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', selector_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((selector_patch, webcore/'css/SelectorChecker.cpp'))
+                layout_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-tree-layout.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', layout_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((layout_patch, webcore/'style/StyleTreeResolver.cpp',
+                                       webcore/'rendering/updating/RenderTreeUpdater.cpp',
+                                       webcore/'rendering/updating/RenderTreeUpdaterGeneratedContent.cpp',
+                                       webcore/'rendering/RenderBlock.cpp', webcore/'rendering/RenderObject.cpp'))
                 parser_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-parser-resume.patch'
                 subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', parser_patch],
                                cwd=staging, check=True)
                 webcore_inputs.extend((parser_patch, webcore/'html/parser/HTMLDocumentParser.cpp',
                                        webcore/'dom/ScriptableDocumentParser.h'))
+                work_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-render-work.patch'
+                subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', work_patch],
+                               cwd=staging, check=True)
+                webcore_inputs.extend((work_patch, webcore/'rendering/RenderBlockFlow.cpp'))
                 loader_patch = ROOT/'apps/browser/webkit/patches/spiceos-webcore-subresource-loader.patch'
                 subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', loader_patch],
                                cwd=staging, check=True)

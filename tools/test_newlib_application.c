@@ -187,6 +187,14 @@ static int Main(int argc,char **argv)
 #ifdef SPICEOS_NEWLIB_BROTLI_TEST
     CHECK(NewlibBrotliSelfTest());
 #endif
+#ifdef SPICEOS_LADYBIRD_TOKEN_TEST
+    extern int LadybirdTokenTest(void);
+    CHECK(LadybirdTokenTest());
+#endif
+#ifdef SPICEOS_LADYBIRD_TEST
+    extern int LadybirdBenchmark(void);
+    CHECK(LadybirdBenchmark());
+#endif
 #ifdef SPICEOS_NEWLIB_CXX_TEST
     CHECK(NewlibCxxSelfTest());
 #endif

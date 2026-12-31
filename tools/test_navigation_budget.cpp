@@ -60,6 +60,16 @@ static void received(void* handle, char* body, const HttpResult* result, int aba
 		assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received, 0));
 }
 
+// A slow renderer callback must not hold up an eligible transfer.
+static void expectConcurrentFetch(void* handle, char* body, const HttpResult* result, int abandon)
+{
+	received(handle, body, result, abandon);
+	for (int i = 0; i < 500 && !slowStarted; ++i)
+		usleep(1000);
+	assert(slowStarted);
+	releaseSlow = true;
+}
+
 // Publish the second reply while the first callback still owns its slot.
 static void releaseDuringCallback(void* handle, char* body, const HttpResult* result, int abandon)
 {
@@ -475,5 +485,166 @@ int main()
 			assert(queue.settle() == 65);
 		assert(callbacks == before + 65 && !queue.hasPending());
 		assert(displacedFetches == 1);
+	}
+	// Force one ready response and another request blocked by the shared
+	// cap. Release capacity before delivery, without another submission.
+	for (bool fullPool : {false, true}) {
+		while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE)) usleep(1000);
+		session.progressive = 0;
+		slowStarted = releaseSlow = false;
+		NavigationBudget budget(&session);
+		ResourceQueue queue(budget, false);
+		unsigned before = callbacks;
+		if (fullPool) {
+			// Complete one slot first. Its refill must start the backlogged
+			// request before any of the other 63 callbacks run.
+			assert(spiceOSFetchEnqueue("http://example.test/fast", &session, received, 0));
+			while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE)) usleep(1000);
+		}
+		unsigned count = fullPool ? 63 : 1;
+		for (unsigned i = 0; i < count; ++i)
+			assert(spiceOSFetchEnqueue("http://example.test/fast", &session, expectConcurrentFetch, 0));
+		while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE)) usleep(1000);
+		__atomic_store_n(&NavigationBudget::running, NavigationBudget::maxFetches, __ATOMIC_RELEASE);
+		assert(spiceOSFetchEnqueue("http://example.test/async-slow", &session, received, 0));
+		assert(!slowStarted && queue.repliesReady());
+		__atomic_store_n(&NavigationBudget::running, 0, __ATOMIC_RELEASE);
+		queue.pump();
+		assert(slowStarted && releaseSlow);
+		assert(queue.settle() == 1 && callbacks == before + (fullPool ? 65 : 2));
+	}
+
+	// Saturate TLS with prefetches, then stop servicing the renderer.
+	// A finishing prefetch worker must pick up ordinary demand itself.
+	for (bool abandon : { false, true }) {
+		while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE)) usleep(1000);
+		NavigationBudget budget(&session);
+		ResourceQueue queue(budget, true);
+		releaseTLS = slowStarted = releaseSlow = false;
+		auto initial = entered.load();
+		for (auto path : { "/a.css", "/b.css", "/c.css" })
+			budget.speculate("https://example.test/", path, false);
+		budget.startWorkers();
+		for (int i = 0; i < 1000 && entered < initial + 3; ++i) usleep(1000);
+		assert(entered == initial + 3);
+		assert(spiceOSFetchEnqueue("https://example.test/async-slow", &session, received, 0));
+		assert(!slowStarted);
+		// In the second run discard the queue and budget before the
+		// speculative workers return. No demand transfer may start.
+		if (abandon) break;
+		releaseTLS = true;
+		for (int i = 0; i < 500 && !slowStarted; ++i) usleep(1000);
+		assert(slowStarted);
+		releaseSlow = true;
+		assert(queue.settle() == 1 && !queue.hasPending());
+	}
+	releaseSlow = true; // A late start should fail the assertion without hanging.
+	releaseTLS = true;
+	while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE)) usleep(1000);
+	assert(!slowStarted);
+	// A second ready script gets a fresh cancellation check before it runs.
+	for (bool cancel : { false, true }) {
+		using namespace SpiceOSRenderWork;
+		static unsigned long now;
+		now = 0;
+		unsigned calls = 0;
+		Work work { nullptr, [] { return now; }, [] { }, 0 };
+		active = &work;
+		work.deferredParser = &calls;
+		work.runNext = [](void* context, bool cancelled) {
+			assert(active->runningDeferred && !active->runNext && !active->deferredParser);
+			auto& count = *static_cast<unsigned*>(context);
+			++count;
+			if (cancelled) return false;
+			now += 40;
+			return count == 1;
+		};
+		finishReply([&] { return cancel && calls == 1; });
+		assert(calls == 2 && !work.runningDeferred);
+		assert(work.deferredMs == (cancel ? 40 : 80) && work.longestDeferred == 40);
+		assert(work.yields[Deferred] == (cancel ? 0u : 1u));
+		active = nullptr;
+	}
+	// A continuation runs between replies, after the response slot is
+	// released. Cancellation during a yield must be observed on resume.
+	for (bool cancel : { false, true }) {
+		using namespace SpiceOSRenderWork;
+		NavigationBudget budget(&session);
+		ResourceQueue queue(budget, false);
+		static unsigned long clockMs;
+		static unsigned resumed;
+		static bool cancelOnYield;
+		cancelOnYield = cancel;
+		resumed = 0;
+		clockMs = 0;
+		Work work { &session, [] { return clockMs; }, [] {
+			assert(!active->delivering && !active->resume);
+			if (cancelOnYield) session.cancel_render = 1;
+		}, 0 };
+		active = &work;
+		auto finish = [](void* handle, char* body, const HttpResult* result, int abandon) {
+			assert(!abandon && result && active->delivering && !active->resume);
+			spiceOSFetchFree(body);
+			active->parser = handle;
+			active->resume = [](void* parser, bool cancelled) {
+				assert(!active->delivering && !active->parser && !active->resume);
+				assert(!static_cast<ResourceQueue*>(parser)->hasPending());
+				assert(cancelled == cancelOnYield);
+				++resumed;
+			};
+		};
+		assert(spiceOSFetchEnqueue("http://example.test/fast", &queue, finish, 0));
+		while (!queue.repliesReady()) usleep(1000);
+		queue.pump();
+		assert(resumed == 1 && work.yields[Completion] == 1);
+		session.cancel_render = 0;
+		cancelOnYield = false;
+		clockMs = 31;
+		for (int i = 0; i < 8; ++i) checkpoint(Style);
+		assert(!work.yields[Style]);
+		for (auto stage : { Style, Tree, Layout }) {
+			clockMs += 32;
+			for (int i = 0; i < 8; ++i) checkpoint(stage);
+			assert(work.yields[stage] == 1);
+		}
+		active = nullptr;
+	}
+	// Both replies are ready before the pump starts. Neither another
+	// delivery nor a worker may run the continuation out of order.
+	{
+		using namespace SpiceOSRenderWork;
+		NavigationBudget budget(&session);
+		ResourceQueue queue(budget, false);
+		static unsigned step;
+		Work work { &session, [] { return 0UL; }, [] {
+			assert(step == 1 && !active->delivering);
+			++step;
+			ResourceQueue::serviceTransfers();
+		}, 0 };
+		active = &work;
+		auto deliver = [](void* handle, char* body, const HttpResult* result, int abandon) {
+			assert(!abandon && result && active->delivering);
+			spiceOSFetchFree(body);
+			if (handle == &session) {
+				assert(step == 0);
+				++step;
+				active->parser = handle;
+				active->resume = [](void* parser, bool cancelled) {
+					assert(parser == &session && !cancelled && step == 2);
+					assert(pthread_equal(renderer, pthread_self()));
+					++step;
+				};
+			} else {
+				assert(step == 3);
+				++step;
+			}
+		};
+		for (void* handle : { static_cast<void*>(&session), static_cast<void*>(&queue) }) {
+			assert(spiceOSFetchEnqueue("http://example.test/fast", handle, deliver, 0));
+			while (__atomic_load_n(&NavigationBudget::running, __ATOMIC_ACQUIRE)) usleep(1000);
+		}
+		queue.pump();
+		assert(step == 4 && !queue.hasPending());
+		active = nullptr;
 	}
 }

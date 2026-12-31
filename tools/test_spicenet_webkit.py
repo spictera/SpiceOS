@@ -29,12 +29,17 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--frontend-input', action='store_true', help='Test the SDL desktop shortcut under xvfb-run')
     mode.add_argument('--parallel-only', action='store_true', help='Check concurrent WebCore loading on a cold navigation')
+    mode.add_argument('--idle-check', action='store_true',
+                      help='Check idle desktop and WebCore frames with --desktop . and --renderer')
+    mode.add_argument('--layout-profile', action='store_true', help='Exercise tree construction and containment on 160 local cards')
     mode.add_argument('--image-formats', action='store_true', help='Verify WebP and GIF pixels on a local page')
     mode.add_argument('--early-frame', action='store_true', help='Verify a visible frame before a blocked script completes')
     mode.add_argument('--rejected-script', action='store_true', help='Verify cancellation of a cross-origin response')
     mode.add_argument('--live-host', help='Navigate to a bare hostname and capture the first WebCore paint')
     mode.add_argument('--interactive', action='store_true', help='Open QEMU for manual browsing')
     args = parser.parse_args()
+    if args.idle_check and not args.renderer:
+        parser.error('--idle-check needs --renderer and a normal desktop with matching workbench.elf')
     if args.image_formats and args.builtin:
         parser.error('--image-formats requires WebCore')
     if args.early_frame and args.builtin:
@@ -44,8 +49,8 @@ def main():
     if args.live_host is not None:
         if args.builtin or not re.fullmatch(r'[a-z0-9][a-z0-9.-]{0,244}', args.live_host):
             parser.error('--live-host requires WebCore and a lowercase hostname')
-    if args.parallel_only and args.builtin:
-        parser.error('--parallel-only requires WebCore')
+    if (args.parallel_only or args.layout_profile) and args.builtin:
+        parser.error('--parallel-only and --layout-profile require WebCore')
     if args.frontend_input and args.builtin:
         parser.error('--frontend-input tests the WebKit desktop')
     pointer = 'virtio-tablet-device' if args.interactive or args.frontend_input else 'virtio-mouse-device'
@@ -105,8 +110,10 @@ def main():
                     time.sleep(.2)
                 frontend = QemuX11Input(640, 480, process.pid, absolute_motion=True)
             verify_preview(process, work, serial, deadline, standalone=True,
-                           builtin=args.builtin is not None, installed=args.installed is not None, frontend=frontend,
-                           parallel_only=args.parallel_only, image_formats=args.image_formats, early_frame=args.early_frame, live_host=args.live_host, rejected_script=args.rejected_script)
+                           builtin=args.builtin is not None, installed=args.installed is not None or args.idle_check, frontend=frontend,
+                           idle_elf=args.desktop / 'workbench.elf' if args.idle_check else None,
+                           parallel_only=args.parallel_only, layout_profile=args.layout_profile,
+                           image_formats=args.image_formats, early_frame=args.early_frame, live_host=args.live_host, rejected_script=args.rejected_script)
         finally:
             if frontend:
                 frontend.close()
@@ -117,7 +124,7 @@ def main():
                 process.kill()
                 process.wait()
     (work / 'result.json').write_text(json.dumps({'passed': True, 'renderer': str(args.renderer.resolve()) if args.renderer else ('installed' if args.installed else 'builtin'),
-                                                 'live_host': args.live_host, 'rejected_script': args.rejected_script,
+                                                 'idle_check': args.idle_check, 'layout_profile': args.layout_profile, 'live_host': args.live_host, 'rejected_script': args.rejected_script,
                                                  'guest_harts': args.harts, 'serial_log': str(serial)}, indent=2) + '\n')
 
 
